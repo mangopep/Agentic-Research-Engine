@@ -253,19 +253,17 @@ docs/                     design, decisions and operations
 infra/                    local deployment
 ```
 
-## Engineering standards
+## Engineering targets
 
-- [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
-- Formatting, linting, type checks and tests pass before merge.
 - Unit, contract, integration, end-to-end, evaluation, security, load and failure-injection testing.
 - Secret scanning, static analysis and dependency auditing.
 - Architecture Decision Records for significant decisions.
 
-Detailed design, decision records and operating guides belong in `docs/`. The HTTP API is described by an OpenAPI schema generated from the code.
+Detailed design, decision records and operating guides belong in `docs/`. The HTTP API is to be described by an OpenAPI schema generated from the code.
 
 ## Contributing
 
-Open an issue before a substantial change. Keep pull requests focused, include tests and documentation, and explain the reasoning. Never include secrets, private data or material you may not redistribute.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, commit and pull request guidelines, and [SUPPORT.md](SUPPORT.md) for help. Related policies: [versioning and changelog](VERSIONING.md), [dependencies and licensing](docs/dependencies.md).
 
 ## Code of Conduct
 
@@ -273,7 +271,7 @@ Be respectful, assume good faith and keep criticism about the work. A formal pol
 
 ## Security policy
 
-Do not report vulnerabilities in public issues, pull requests or discussions. Report them privately through [GitHub security advisories](https://github.com/mangopep/Agentic-Research-Engine/security/advisories/new), with affected versions, reproduction steps and impact. Please allow time for a fix before disclosure.
+Do not report vulnerabilities in public. See [SECURITY.md](SECURITY.md) for private reporting.
 
 ## License
 

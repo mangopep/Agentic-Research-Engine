@@ -1,0 +1,44 @@
+# Dependency and Licensing Policy
+
+The project is licensed under the [Apache License 2.0](../LICENSE). This policy covers the third-party software, models and data it relies on.
+
+## Adding a dependency
+
+Explain in the pull request:
+
+- why it is needed, and why the standard library or an existing dependency is not enough
+- its license, including the licenses of what it pulls in
+- whether it is maintained and has unresolved security advisories
+- its effect on installation size and supported platforms
+
+`uv tree --locked` shows what a dependency brings with it. Licenses are currently checked by the author and reviewer; there is no automated license check.
+
+## Versions and locking
+
+- Direct dependencies are declared in `pyproject.toml`, and exact versions are recorded in `uv.lock`.
+- Add a runtime dependency in the change that first imports it. Keep development tools in dependency groups.
+- Run `make lock` after editing dependencies and commit both files together.
+- Every dependency must be installable on all platforms listed in `pyproject.toml`.
+- Downloaded tools and third-party automation are pinned to an exact version, with a checksum or commit hash.
+
+Security updates take priority over other upgrades.
+
+## Licenses
+
+| Category | Examples | Rule |
+|---|---|---|
+| Permissive | MIT, BSD, Apache-2.0, ISC, PSF-2.0 | Allowed |
+| File-level copyleft | MPL-2.0 | Allowed, subject to its obligations; changes to MPL-licensed files need review |
+| Library copyleft | LGPL | Needs explicit maintainer review, with a recorded reason |
+| Strong or network copyleft, and SSPL | GPL, AGPL, SSPL | Excluded from distributed dependencies by project policy |
+| Other restricted or unclear | Non-commercial terms, no license | Needs explicit maintainer review before any use |
+
+Permissive licenses are preferred. A development tool that is only run, and never distributed with the project, may be approved as an exception with a recorded reason.
+
+## Copied code
+
+Prefer a dependency to copying. If copying is necessary, confirm the license permits it, keep the copyright and license notices, and record the source.
+
+## Models and data
+
+Model weights, datasets and documents have their own terms, separate from this project's license. Do not commit them unless redistribution is clearly permitted. Operators are responsible for the terms of whatever they download or index.
