@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import os
+import sys
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -44,6 +46,9 @@ def json_logs() -> Iterator[Callable[..., CapturedLogs]]:
         configure_logging("DEBUG", secrets, captured.stream)
         return captured
 
+    hooks = sys.excepthook, threading.excepthook
     yield configure
     root.handlers[:] = handlers
     root.setLevel(level)
+    logging.captureWarnings(False)
+    sys.excepthook, threading.excepthook = hooks

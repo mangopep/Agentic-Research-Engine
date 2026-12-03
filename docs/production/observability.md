@@ -7,9 +7,28 @@
 
 - One JSON object per line: `time`, `level`, `logger`, `message`, fields passed with `extra`, `request_id`, `correlation_id` and `exception`.
 - Identifiers are local to each task and thread. Incoming ones are accepted only if short and made of letters, digits, `.`, `_` or `-`.
-- Redaction hides configured secrets, fields with secret-like names, bearer tokens, passwords in URLs and `key=value` secrets, including in tracebacks.
+- Warnings and uncaught exceptions, including those in threads, go through the same handler.
+- If a record cannot be formatted, only its level, logger and source location are written, never its raw arguments.
 
-Redaction is a safety net with limits: it cannot recognise an unlabelled secret it was not told about, a secret under an unusual field name, or document content. Do not log those.
+### What redaction covers
+
+| Covered | How |
+|---|---|
+| Configured secrets, plain or escaped by `repr` or JSON | Removed from every part of the line, including keys, field names and tracebacks |
+| Values of fields named like secrets (`password`, `api_key`, `access_token`, `authorization`, `cookie`, `dsn`) | Hidden at any depth |
+| Bearer and basic tokens, passwords in URLs, `name=value` and quoted forms | Pattern match in text |
+
+### What it cannot cover
+
+Redaction is a safety net, not a guarantee. It does **not** protect:
+
+- a secret it was not told about that has no recognisable label, or sits under an unusual field name
+- an encoded, hashed, truncated or split form of a secret, such as base64, or one escaped more than once
+- document, question or answer text, and personal data
+- text after the first value of a list, such as later cookies in a header
+- output that bypasses this handler: `print`, other handlers, loggers with their own handlers and `propagate` off, subprocesses, interpreter crashes, or failures before logging is configured
+
+Do not log secrets or content.
 
 ```mermaid
 flowchart LR

@@ -1,5 +1,9 @@
 import asyncio
+import json
 import logging
+import sys
+import threading
+import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -111,3 +115,111 @@ def test_configured_secret_is_redacted_anywhere_including_tracebacks(json_logs: 
         log.exception("while using %s", SECRET, extra={"detail": {"value": [SECRET]}})
     assert SECRET not in logs.text
     assert "RuntimeError" in logs.entries[0]["exception"]
+
+
+# A secret with characters that repr() and JSON write differently.
+AWKWARD = "tricky\\with'quote\"and\nnewline-0123456789"
+UNLABELLED = "Unlabelled0123456789Unlabelled"
+
+
+class Unprintable:
+    def __str__(self) -> str:
+        raise ValueError("no string form")
+
+
+def cyclic() -> dict[str, Any]:
+    value: dict[str, Any] = {"v": SECRET}
+    value["self"] = value
+    return value
+
+
+@pytest.mark.parametrize(
+    "emit",
+    [
+        lambda: log.info("x", extra={"d": {SECRET: 1}}),
+        lambda: log.info("x", extra={SECRET: 1}),
+        lambda: logging.getLogger(SECRET).info("x"),
+        lambda: log.info("x", extra={"b": SECRET.encode()}),
+        lambda: log.info("value %d", SECRET),  # formatting fails
+        lambda: log.info("%s %s", SECRET),  # too few arguments
+        lambda: log.info(f"m {SECRET}", extra={"o": Unprintable()}),
+        lambda: log.info("x", extra={"d": cyclic()}),
+        lambda: warnings.warn(f"deprecated {SECRET}", stacklevel=1),
+    ],
+    ids=[
+        "dict-key",
+        "field-name",
+        "logger-name",
+        "bytes",
+        "bad-type",
+        "bad-count",
+        "unprintable",
+        "cycle",
+        "warning",
+    ],
+)
+def test_known_secret_never_reaches_output(
+    json_logs: Configure, capsys: pytest.CaptureFixture[str], emit: Callable[[], None]
+) -> None:
+    logs = json_logs(SECRET)
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = logging._showwarning  # type: ignore[attr-defined]  # pytest replaces it
+        emit()
+    captured = capsys.readouterr()
+    assert SECRET not in logs.text + captured.out + captured.err
+    assert logs.entries  # the event is still recorded
+
+
+@pytest.mark.parametrize("form", [repr, json.dumps, str], ids=["repr", "json", "plain"])
+def test_escaped_forms_of_a_known_secret_are_redacted(
+    json_logs: Configure, form: Callable[[str], str]
+) -> None:
+    logs = json_logs(AWKWARD)
+    log.info(form(AWKWARD), extra={"nested": [{"v": form(AWKWARD)}]})
+    assert "0123456789" not in logs.text
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        str({"password": UNLABELLED}),
+        json.dumps({"api_key": UNLABELLED}),
+        f"Login(password='{UNLABELLED}')",
+        f'client_secret = "{UNLABELLED} with spaces"',
+    ],
+)
+def test_quoted_secret_shapes_are_redacted(json_logs: Configure, message: str) -> None:
+    logs = json_logs()
+    log.info(message)
+    assert UNLABELLED not in logs.text
+
+
+def test_uncaught_exceptions_are_logged_and_redacted(
+    json_logs: Configure, capsys: pytest.CaptureFixture[str]
+) -> None:
+    logs = json_logs(SECRET)
+
+    def fail() -> None:
+        raise RuntimeError(SECRET)
+
+    try:
+        fail()
+    except RuntimeError as error:
+        sys.excepthook(RuntimeError, error, error.__traceback__)
+    thread = threading.Thread(target=fail)
+    thread.start()
+    thread.join()
+    captured = capsys.readouterr()
+    assert [entry["message"] for entry in logs.entries] == ["uncaught exception"] * 2
+    assert SECRET not in logs.text + captured.err
+
+
+def test_write_failure_does_not_print_the_record(
+    json_logs: Configure, capfd: pytest.CaptureFixture[str]
+) -> None:
+    logs = json_logs()
+    logs.stream.close()
+    log.info("value %s", UNLABELLED)
+    captured = capfd.readouterr()
+    assert UNLABELLED not in captured.out + captured.err
