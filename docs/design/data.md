@@ -31,7 +31,7 @@ erDiagram
 
 Each registration carries the time the source was read. A job keeps that time, so a late retry for old content cannot replace newer content.
 
-Isolation is READ COMMITTED. Row locks and constraints give the guarantees above. A deadlock, serialisation failure, lost connection or exhausted server is reported as retryable. Waiting for one of the five pooled connections is bounded. Five more are reserved for [storage locks](storage.md#reconciliation).
+Isolation is READ COMMITTED. Row locks and constraints give the guarantees above. A deadlock, serialisation failure, lost connection or exhausted server is reported as retryable. Waiting for one of the five pooled connections is bounded. Five more are reserved for [storage locks](storage.md#reconciliation). Migration `0002` adds the record of reconciliation passes.
 
 Limit: a deleted document cannot be registered again.
 

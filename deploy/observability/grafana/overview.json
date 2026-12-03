@@ -211,7 +211,7 @@
     },
     {
       "id": 8,
-      "title": "Reconciliation results",
+      "title": "Latest reconciliation",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
@@ -231,14 +231,9 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(rag_storage_reconcile_missing_total[1h]))",
-          "legendFormat": "missing",
+          "expr": "rag_storage_reconcile_last",
+          "legendFormat": "{{result}}",
           "refId": "A"
-        },
-        {
-          "expr": "sum(increase(rag_storage_reconcile_removed_total[1h]))",
-          "legendFormat": "removed",
-          "refId": "B"
         }
       ]
     }

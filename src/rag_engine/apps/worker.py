@@ -10,12 +10,14 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
+from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.apps import runtime, telemetry
-from rag_engine.apps.storage import store_from
-from rag_engine.engine.core.errors import DependencyUnavailableError
+from rag_engine.apps.storage import ObservedStore, store_from
+from rag_engine.engine.core.errors import DependencyUnavailableError, EngineError
 
 log = logging.getLogger("rag_engine.worker")
 
@@ -44,6 +46,7 @@ async def run(
     heartbeat: Path = HEARTBEAT,
     interval: float = INTERVAL_SECONDS,
     instruments: telemetry.Telemetry | None = None,
+    report: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Beat while every dependency answers, until asked to stop."""
     for dependency in dependencies:
@@ -64,6 +67,8 @@ async def run(
                 if healthy is not True:
                     log.info("ready")
                 healthy = True
+                if report:
+                    await _try(report)
             beat(heartbeat, healthy)
             try:
                 async with asyncio.timeout(interval):
@@ -78,12 +83,33 @@ async def run(
         log.info("shutdown complete")
 
 
-async def _serve(dependencies: Sequence[runtime.Dependency], instruments: telemetry.Telemetry) -> None:
+async def _try(report: Callable[[], Awaitable[None]]) -> None:
+    try:
+        await report()
+    except EngineError as error:  # reporting must not stop the worker
+        log.warning("could not report", extra={"reason": error.detail})
+
+
+def reconciliation_report(
+    documents: DocumentStore, instruments: telemetry.Telemetry
+) -> Callable[[], Awaitable[None]]:
+    async def report() -> None:
+        if (run := await documents.latest_reconciliation()) and run.finished_at:
+            instruments.reconciliation(run, (datetime.now(UTC) - run.finished_at).total_seconds())
+
+    return report
+
+
+async def _serve(
+    dependencies: Sequence[runtime.Dependency],
+    instruments: telemetry.Telemetry,
+    report: Callable[[], Awaitable[None]] | None = None,
+) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(number, stop.set)
-    await run(dependencies, stop, instruments=instruments)
+    await run(dependencies, stop, instruments=instruments, report=report)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -94,10 +120,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         sys.exit(0 if is_healthy(HEARTBEAT, 3 * INTERVAL_SECONDS) else 1)
     settings = runtime.start(arguments)
     instruments = telemetry.configure(settings.otlp_endpoint, "rag-worker")
-    dependencies: list[runtime.Dependency] = [runtime.database_from(settings)]
-    if store := store_from(settings):
-        dependencies.append(store)
-    asyncio.run(_serve(dependencies, instruments))
+    database = runtime.database_from(settings)
+    dependencies: list[runtime.Dependency] = [database]
+    report = None
+    if store := store_from(settings, on_retry=instruments.storage_retried):
+        dependencies.append(ObservedStore(store, instruments))
+        report = reconciliation_report(DocumentStore(database), instruments)
+    asyncio.run(_serve(dependencies, instruments, report))
 
 
 if __name__ == "__main__":

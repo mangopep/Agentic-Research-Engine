@@ -19,6 +19,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from rag_engine.apps import runtime
 from rag_engine.engine.core.context import current_context
+from rag_engine.engine.core.documents import ReconciliationRun
 from rag_engine.engine.core.errors import DependencyUnavailableError
 
 EXPORT_TIMEOUT_SECONDS = 5
@@ -39,19 +40,24 @@ class Telemetry:
             "rag.storage.operation.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
         )
         self._stored = meter.create_counter("rag.storage.transferred", unit="By")
-        self._removed = meter.create_counter("rag.storage.reconcile.removed")
-        self._missing = meter.create_counter("rag.storage.reconcile.missing")
+        self._reconciled = meter.create_gauge("rag.storage.reconcile.last")
+        self._reconcile_age = meter.create_gauge("rag.storage.reconcile.age", unit="s")
         self._retries = meter.create_counter("rag.storage.retries")
+
+    def start_span(self, name: str) -> trace.Span:
+        """A span the caller ends. It is not made current."""
+        span = self._tracer.start_span(name, record_exception=False, set_status_on_exception=False)
+        if context := current_context():
+            span.set_attribute("rag.request_id", context.request_id)
+            span.set_attribute("rag.correlation_id", context.correlation_id)
+        return span
 
     @contextmanager
     def span(self, name: str) -> Iterator[trace.Span]:
         # Exception messages are not recorded: they can carry data the logs would redact.
-        with self._tracer.start_as_current_span(
-            name, record_exception=False, set_status_on_exception=False
+        with trace.use_span(
+            self.start_span(name), end_on_exit=True, record_exception=False, set_status_on_exception=False
         ) as span:
-            if context := current_context():
-                span.set_attribute("rag.request_id", context.request_id)
-                span.set_attribute("rag.correlation_id", context.correlation_id)
             yield span
 
     def request_finished(self, method: str, route: str, status: int, seconds: float) -> None:
@@ -68,9 +74,17 @@ class Telemetry:
     def storage_retried(self) -> None:
         self._retries.add(1)
 
-    def reconciled(self, removed: int, missing: int) -> None:
-        self._removed.add(removed)
-        self._missing.add(missing)
+    def reconciliation(self, run: ReconciliationRun, age_seconds: float) -> None:
+        """The latest recorded pass. Gauges, so they hold until a newer pass replaces them."""
+        for name, value in (
+            ("removed", run.removed),
+            ("missing", run.missing),
+            ("discarded", run.discarded),
+            ("skipped", run.skipped),
+            ("failed", run.failed),
+        ):
+            self._reconciled.set(value, {"result": name})
+        self._reconcile_age.set(age_seconds)
 
     async def check(self, dependency: runtime.Dependency) -> None:
         """Check a dependency and record whether it answered."""

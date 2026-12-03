@@ -6,7 +6,7 @@ new object. No caller chooses a name, so no name can escape its collection.
 """
 
 import re
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -63,15 +63,27 @@ class ObjectStore(Protocol):
         ...
 
 
+# Raises if the lock is no longer held, for example because its database connection was lost.
+StillHeld = Callable[[], Awaitable[None]]
+
+
 class DocumentRegistry(Protocol):
     """What storage consistency needs from the record of documents."""
 
     async def register_version(self, version: NewVersion) -> RegisteredVersion: ...
 
-    async def referenced_object_keys(self, collection_id: UUID) -> set[str]:
-        """Keys of every version of every document that has not been deleted."""
+    async def referenced_object_keys(
+        self, collection_id: UUID, deleted_since: datetime | None = None
+    ) -> set[str]:
+        """Keys of every version of every live document, and of documents deleted after
+        `deleted_since`."""
         ...
 
-    def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AbstractAsyncContextManager[None]:
-        """Held shared while storing and registering, exclusively while removing objects."""
+    def collection_lock(
+        self, collection_id: UUID, *, exclusive: bool
+    ) -> AbstractAsyncContextManager[StillHeld]:
+        """Held shared while storing and registering, exclusively while removing objects.
+
+        A shared holder waits. An exclusive request never waits, so that it cannot queue ahead
+        of new saves: it raises ConflictError if the collection is in use."""
         ...

@@ -38,9 +38,10 @@ def test_credentials_are_private_and_the_engine_is_limited_to_its_bucket(tmp_pat
 
 
 @pytest.mark.parametrize("value", ["", 'x", "actions": ["Admin"], "y": "', "two words"])
-def test_a_key_that_could_alter_the_file_stops_the_start(tmp_path: Path, value: str) -> None:
+@pytest.mark.parametrize("name", ["rag_s3_secret_key", "objectstore_signing_key"])
+def test_a_key_that_could_alter_the_file_stops_the_start(tmp_path: Path, value: str, name: str) -> None:
     create(tmp_path / "secrets")
-    target = tmp_path / "secrets" / "rag_s3_secret_key"
+    target = tmp_path / "secrets" / name
     target.write_text(value)
     done = start(tmp_path / "secrets", tmp_path / "identities.json")
     assert done.returncode != 0
