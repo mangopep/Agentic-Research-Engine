@@ -38,11 +38,20 @@ A faulty release is never replaced. It is marked and followed by a new version.
 
 ## Documentation publishing
 
-The site will be published with GitHub Pages. Nothing is deployed yet.
+A manual workflow, [`pages.yml`](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/pages.yml), publishes the site with GitHub Pages. The site has not been deployed.
 
-1. Pull requests build and check the site, with read-only permissions.
-2. After a merge to `main` passes checks, a build job uploads the site as a Pages artifact.
-3. A separate deploy job, in a protected `github-pages` environment, is the only one allowed to publish.
-4. Rollback is re-running the deployment for an earlier commit.
+- Pull requests build and check the site in continuous integration, with read-only permissions. They never publish.
+- The workflow starts only by hand and runs only from `main`. A push or merge deploys nothing.
+- Its build job has read-only access. It checks the diagrams, builds and checks the site, and uploads it as a Pages artifact.
+- A separate deploy job, in the `github-pages` environment, is the only job that may publish.
+
+Before the first deployment, a maintainer must:
+
+1. In the repository's Pages settings, set the source to **GitHub Actions**.
+2. In the `github-pages` environment, allow deployments from `main` only and require a reviewer's approval. The workflow file cannot enforce either rule, and an environment created by its first use has no protection.
+
+To publish, run **Publish documentation** from the Actions tab on `main`, then approve the deployment. Check the published pages in both colour schemes.
+
+To roll back, revert the faulty change on `main` and run the workflow again. Re-running an earlier run also rebuilds its commit, while GitHub still permits the re-run.
 
 Until releases exist the site describes `main`. Versioned documentation is added only if users need several releases at once.
