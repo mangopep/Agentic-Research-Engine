@@ -1,7 +1,7 @@
 # Continuous Integration and Supply-Chain Security
 
 !!! info "Status: partly implemented"
-    CI, CodeQL and the dependency audit run on GitHub. The two release workflows have not run yet.
+    CI, CodeQL and the dependency audit run on GitHub. Release Please runs on `main`. The release workflow has run only as far as its preflight, and the publishing workflow for documentation has not run.
 
 Workflows call the same `make` targets that contributors run, so a failure can be reproduced locally.
 
