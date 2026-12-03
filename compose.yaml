@@ -66,7 +66,7 @@ services:
     mem_limit: 1g
     pids_limit: 512
     volumes: [objects:/data]
-    secrets: [objectstore_identities, objectstore_signing_key]
+    secrets: [rag_s3_secret_key, rag_s3_admin_secret_key, objectstore_signing_key]
     networks: [storage]
     restart: unless-stopped
     stop_grace_period: 30s
@@ -190,8 +190,6 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_secret_key
   rag_s3_admin_secret_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_admin_secret_key
-  objectstore_identities:
-    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_identities
   objectstore_signing_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_signing_key
 

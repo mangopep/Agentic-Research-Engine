@@ -110,7 +110,7 @@ Three attempts per call with the standard backoff of the AWS library; connect an
 
 ## Deployment
 
-The Compose `app` profile runs one SeaweedFS node: master, volume, filer and S3 gateway in one container, on an internal network, with no published port. `scripts/local_secrets.py` creates the keys. The migration command creates the bucket with the administrator key. The worker uses a key limited to reading, writing and listing that bucket.
+The Compose `app` profile runs one SeaweedFS node: master, volume, filer and S3 gateway in one container, on an internal network, with no published port. `scripts/local_secrets.py` creates the keys. At each start the store builds its credential file from them in memory. The migration command creates the bucket with the administrator key. The worker uses a key limited to reading, writing and listing that bucket.
 
 A distributed deployment would run those parts separately with replication and TLS. It is **not built or tested**. AWS S3 and other S3 services are **untested**; Azure Blob Storage would need a new adapter.
 

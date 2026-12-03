@@ -1,0 +1,48 @@
+"""The object store's start script, run with a stand-in for the server."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from local_secrets import create
+
+SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "objectstore" / "start.sh"
+
+
+def start(secrets: Path, identities: Path) -> subprocess.CompletedProcess[str]:
+    environment = os.environ | {
+        "SECRETS_DIR": str(secrets),
+        "IDENTITIES_FILE": str(identities),
+        "WEED": "/bin/echo",
+    }
+    return subprocess.run(["/bin/sh", str(SCRIPT)], env=environment, capture_output=True, text=True)
+
+
+def test_credentials_are_private_and_the_engine_is_limited_to_its_bucket(tmp_path: Path) -> None:
+    create(tmp_path / "secrets")
+    identities = tmp_path / "identities.json"
+    done = start(tmp_path / "secrets", identities)
+    assert done.returncode == 0, done.stderr
+    assert identities.stat().st_mode & 0o777 == 0o600
+    found = {item["name"]: item for item in json.loads(identities.read_text())["identities"]}
+    assert found["rag-engine"]["actions"] == [f"{a}:rag-documents" for a in ("Read", "Write", "List")]
+    assert found["rag-admin"]["actions"] == ["Admin"]
+    for name, file in (("rag-engine", "rag_s3_secret_key"), ("rag-admin", "rag_s3_admin_secret_key")):
+        secret = (tmp_path / "secrets" / file).read_text()
+        assert found[name]["credentials"] == [{"accessKey": name, "secretKey": secret}]
+        assert secret not in done.stdout + done.stderr
+    assert "-s3.iam=false" in done.stdout
+
+
+@pytest.mark.parametrize("value", ["", 'x", "actions": ["Admin"], "y": "', "two words"])
+def test_a_key_that_could_alter_the_file_stops_the_start(tmp_path: Path, value: str) -> None:
+    create(tmp_path / "secrets")
+    target = tmp_path / "secrets" / "rag_s3_secret_key"
+    target.write_text(value)
+    done = start(tmp_path / "secrets", tmp_path / "identities.json")
+    assert done.returncode != 0
+    assert not (tmp_path / "identities.json").exists()
+    assert "-s3" not in done.stdout

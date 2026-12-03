@@ -73,7 +73,7 @@ The concurrency limit is reached. Check for slow requests first; they hold slots
 
 1. On the dashboard, note which operations and outcomes rose.
 2. `dependency-unavailable`: run `docker compose ps objectstore` and `docker compose logs objectstore`. Check disk space with `df -h`. Start it with `docker compose start objectstore`. Do not delete volumes.
-3. `permission-denied`: the key in `.secrets/` no longer matches `.secrets/objectstore_identities`, or the clocks of the client and the store differ by more than a few minutes. Compare `date -u` on the host with `docker compose exec objectstore date -u`. After a laptop sleeps, restart Docker if its clock lags.
+3. `permission-denied`: the store was started before a key in `.secrets/` changed (restart it), or the clocks of the client and the store differ by more than a few minutes. Compare `date -u` on the host with `docker compose exec objectstore date -u`. After a laptop sleeps, restart Docker if its clock lags.
 4. `integrity-error`: the stored content no longer matches its name. Do not use it. Store the original file again, which replaces the damaged copy.
 
 ## Stored object missing
