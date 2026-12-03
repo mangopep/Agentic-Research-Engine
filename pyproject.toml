@@ -22,7 +22,12 @@ Repository = "https://github.com/mangopep/Agentic-Research-Engine"
 Issues = "https://github.com/mangopep/Agentic-Research-Engine/issues"
 
 [dependency-groups]
-lint = ["mypy>=1.15", "pre-commit>=4.2", "ruff>=0.11"]
+lint = [
+    "import-linter>=2.5",
+    "mypy>=1.15",
+    "pre-commit>=4.2",
+    "ruff>=0.11",
+]
 test = ["pytest>=8.3"]
 dev = [{ include-group = "lint" }, { include-group = "test" }]
 
@@ -79,5 +84,41 @@ minversion = "8.3"
 testpaths = ["tests"]
 pythonpath = ["scripts"]
 addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
+markers = ["network: needs access to the package index (make test-network)"]
 xfail_strict = true
 filterwarnings = ["error"]
+
+# Dependency direction. Rationale: docs/architecture.md
+[tool.importlinter]
+root_package = "rag_engine"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "Dependencies point inward"
+type = "layers"
+containers = ["rag_engine"]
+layers = ["apps", "adapters | domains", "engine"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Core does not depend on services"
+type = "layers"
+containers = ["rag_engine.engine"]
+layers = ["services", "core"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Adapters use engine.core, not engine.services"
+type = "forbidden"
+source_modules = ["rag_engine.adapters"]
+forbidden_modules = ["rag_engine.engine.services"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters are independent of each other"
+type = "independence"
+modules = ["rag_engine.adapters.*"]
+
+[[tool.importlinter.contracts]]
+name = "Domain packs are independent of each other"
+type = "independence"
+modules = ["rag_engine.domains.*"]

@@ -45,6 +45,12 @@ repos:
         language: system
         types_or: [python, pyi, toml]
         pass_filenames: false
+      - id: import-linter
+        name: architecture contracts
+        entry: uv run --locked lint-imports --no-cache
+        language: system
+        types_or: [python, pyi, toml]
+        pass_filenames: false
       - id: gitleaks
         name: gitleaks (staged changes)
         entry: .tools/gitleaks git --redact --verbose --no-banner --pre-commit --staged .

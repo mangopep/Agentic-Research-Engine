@@ -1,4 +1,7 @@
-"""Environment checks against a real, synced copy of this project."""
+"""Environment checks against a real, synced copy of this project.
+
+Tests run uv offline, from the cache that `make setup` fills. Only those marked `network` may reach the index.
+"""
 
 import os
 import shutil
@@ -17,7 +20,11 @@ def uv(root: Path, *args: str) -> None:
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Path:
+    if request.node.get_closest_marker("network") is None:
+        monkeypatch.setenv("UV_OFFLINE", "1")
+    else:
+        monkeypatch.delenv("UV_OFFLINE", raising=False)
     for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"):
         monkeypatch.delenv(name, raising=False)
     root = tmp_path / "project"
@@ -70,9 +77,16 @@ def test_missing_package_is_detected(project: Path) -> None:
     assert statuses(project) == HEALTHY
 
 
+def test_version_change_is_detected(project: Path) -> None:
+    edit(project, 'version = "0.1.0.dev0"', 'version = "0.2.0"')
+    assert doctor.check_installed_project(project).status == "fail"
+
+
+# Re-locking needs index metadata for every supported platform, not only the one installed here.
+@pytest.mark.network
 def test_version_change_is_detected_until_synced(project: Path) -> None:
     edit(project, 'version = "0.1.0.dev0"', 'version = "0.2.0"')
-    uv(project, "lock", "--offline")
+    uv(project, "lock")
     assert statuses(project) == {**HEALTHY, "project install": "fail"}
     uv(project, "sync", "--locked")
     assert statuses(project) == HEALTHY

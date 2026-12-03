@@ -14,8 +14,8 @@ REQUIRE_UV := command -v uv >/dev/null || \
 RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test \
-	secrets commits hooks build check clean
+.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
+	architecture secrets commits hooks build check clean
 
 ##@ Setup
 help: ## Show this help
@@ -65,8 +65,14 @@ lint-fix: ## Apply safe lint fixes
 typecheck: ## Run MyPy in strict mode
 	$(UV_RUN) mypy
 
-test: ## Run tests
-	$(UV_RUN) pytest
+architecture: ## Check dependency direction between packages
+	$(UV_RUN) lint-imports --no-cache
+
+test: ## Run tests that need no network
+	$(UV_RUN) pytest -m "not network"
+
+test-network: ## Run tests that need the package index
+	$(UV_RUN) pytest -m network
 
 ##@ Security and history
 secrets: ## Scan history, uncommitted changes and untracked files for secrets
@@ -83,7 +89,7 @@ commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 hooks: ## Run all pre-commit hooks on tracked files
 	$(UV_RUN) pre-commit run --all-files
 
-check: lock-check format-check lint typecheck test secrets commits hooks ## Run every gate, as CI will
+check: lock-check format-check lint typecheck architecture test test-network secrets commits hooks ## Run every gate, as CI will
 
 build: ## Build the wheel and source distribution
 	uv build

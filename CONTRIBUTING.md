@@ -5,7 +5,7 @@ Thank you for helping. This guide covers setup, testing, commits and pull reques
 ## Before you start
 
 - Open an [issue](https://github.com/mangopep/Agentic-Research-Engine/issues) before a substantial change, so the approach can be agreed first. Small fixes can go straight to a pull request.
-- Read the [architecture](README.md#architecture), including which modules may depend on which.
+- Read the [architecture](README.md#architecture), and the [dependency rules](docs/architecture.md), which are checked automatically.
 
 ## Set up
 
@@ -38,7 +38,9 @@ Create a short-lived branch from `main`. Keep each pull request to one concern.
 | `make format` | Rewrite files to the standard format |
 | `make lint` | Report lint errors |
 | `make typecheck` | Type-check in strict mode |
-| `make test` | Run the tests |
+| `make architecture` | Check dependency direction between packages |
+| `make test` | Run the tests that need no network, after setup |
+| `make test-network` | Run the tests that need the package index |
 | `make secrets` | Scan for secrets, including untracked files |
 | `make check` | Run every local quality gate |
 

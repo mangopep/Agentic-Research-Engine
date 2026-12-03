@@ -58,17 +58,7 @@ flowchart TB
     adapters -->|implement ports| core
 ```
 
-Arrows between code modules show dependencies. The engine never imports a domain pack or an adapter.
-
-| Module | Contains | May depend on |
-|---|---|---|
-| `engine/core` | Document model, ports, policy interfaces | Standard library and validation types |
-| `engine/services` | Use cases and agent runtime | `engine/core` |
-| `adapters` | Provider implementations | `engine/core` and vendor libraries |
-| `domains/<name>` | Configuration, schemas, prompts, policies, workflows, tools, evaluation data | `engine` |
-| `apps` | Composition: loads a domain pack and wires adapters | All of the above |
-
-Adapters do not import each other or any domain pack. Automated import checks are to enforce these rules.
+Arrows between code modules show dependencies. The engine never imports a domain pack or an adapter. Automated checks enforce these rules; see [package structure and dependency rules](docs/architecture.md).
 
 ### Runtime services
 
@@ -242,16 +232,17 @@ Stored records and raw files are backed up, and restores are exercised. Traces, 
 ## Repository layout
 
 ```text
-apps/{api,worker}/
 src/rag_engine/
-  engine/{core,services}/
-  adapters/
-domains/research/
-tests/{unit,contract,integration,e2e,eval,security}/
-notebooks/                experiments by engineering concept
-docs/                     design, decisions and operations
-infra/                    local deployment
+  engine/{core,services}/   reusable engine
+  adapters/                 provider implementations
+  domains/                  domain packs
+  apps/                     API and worker entry points
+tests/                      tooling and architecture tests
+scripts/                    developer tooling
+docs/                       design and policies
 ```
+
+The packages under `src/rag_engine` define boundaries and do not contain functionality yet.
 
 ## Engineering targets
 
