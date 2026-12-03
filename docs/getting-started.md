@@ -14,6 +14,7 @@ An API and a worker connected to PostgreSQL. The API answers health and version 
 | Git and GNU Make | |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.13 | Installs Python 3.12 if needed |
 | Docker with Compose | Docker Desktop or Docker Engine |
+| OpenSSL | Issues the local certificate; present on macOS and most Linux |
 
 ## Run it
 

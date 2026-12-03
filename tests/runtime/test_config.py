@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from rag_engine.apps.config import ConfigurationError, Settings, load_settings
 
@@ -114,3 +115,10 @@ def test_secret_pasted_into_the_wrong_setting_is_not_repeated(
     with pytest.raises(ConfigurationError) as raised:
         load_settings()
     assert TOKEN not in str(raised.value)
+
+
+def test_production_refuses_unencrypted_storage() -> None:
+    with pytest.raises(ValidationError, match="https"):
+        Settings(s3_endpoint="http://objectstore:8333")
+    assert Settings(s3_endpoint="https://objectstore:8333").s3_endpoint
+    assert Settings(environment="development", s3_endpoint="http://localhost:8333").s3_endpoint

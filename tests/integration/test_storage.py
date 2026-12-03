@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import hashlib
 import os
+import ssl
 import subprocess
 import sys
 import time
@@ -39,7 +40,7 @@ pytestmark = pytest.mark.stack
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "rag-engine-storage-test"
 S3_PORT, DATABASE_PORT = 38333, 35433
-ENDPOINT = f"http://127.0.0.1:{S3_PORT}"
+ENDPOINT = f"https://127.0.0.1:{S3_PORT}"
 BUCKET = "rag-documents"
 MIB = 1024 * 1024
 # Set before measuring: moving a 200 MiB object may add this much Python memory.
@@ -87,6 +88,7 @@ class Services:
             "secret_key": self.secret("rag_s3_secret_key"),
             "max_bytes": 300 * MIB,
             "timeout": 10,
+            "ca_file": self.directory / "objectstore_ca",
         }
         return S3ObjectStore(**(options | changes))
 
@@ -219,11 +221,12 @@ def test_a_process_killed_while_uploading_leaves_no_object_and_its_parts_are_fre
 ) -> None:
     collection = uuid4()
     program = f"""
-import asyncio, os, uuid
+import asyncio, os, pathlib, uuid
 from rag_engine.adapters.s3_store import S3ObjectStore
 async def main():
     store = S3ObjectStore(endpoint={ENDPOINT!r}, bucket={BUCKET!r}, access_key="rag-engine",
-                          secret_key=os.environ["KEY"], max_bytes=2**30)
+                          secret_key=os.environ["KEY"], max_bytes=2**30,
+                          ca_file=pathlib.Path(os.environ["CA"]))
     async def content():
         for _ in range(300):
             yield os.urandom(1024 * 1024)
@@ -238,7 +241,11 @@ asyncio.run(main())
 
     with subprocess.Popen(
         [sys.executable, "-c", program],
-        env=os.environ | {"KEY": services.secret("rag_s3_secret_key")},
+        env=os.environ
+        | {
+            "KEY": services.secret("rag_s3_secret_key"),
+            "CA": str(services.directory / "objectstore_ca"),
+        },
     ) as child:
         deadline = time.monotonic() + 60
         while not unfinished():  # kill only once an upload is under way on the server
@@ -324,10 +331,13 @@ def test_access_is_limited_to_what_the_engine_needs(services: Services) -> None:
     run(scenario())
 
 
-def status(url: str, data: bytes | None = None, headers: dict[str, str] | None = None) -> int:
+def status(
+    services: Services, url: str, data: bytes | None = None, headers: dict[str, str] | None = None
+) -> int:
+    trust = ssl.create_default_context(cafile=services.directory / "objectstore_ca")
     request = urllib.request.Request(url, data=data, headers=headers or {})  # noqa: S310  fixed local URL
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=10, context=trust) as response:  # noqa: S310
             return int(response.status)
     except urllib.error.HTTPError as error:
         return error.code
@@ -335,13 +345,13 @@ def status(url: str, data: bytes | None = None, headers: dict[str, str] | None =
 
 def test_features_named_in_open_advisories_are_closed(services: Services) -> None:
     """Anonymous access, token issuing and the table catalog; see docs/adr/0010-object-storage.md."""
-    assert status(f"{ENDPOINT}/") == 403
-    assert status(f"{ENDPOINT}/{BUCKET}") == 403
+    assert status(services, f"{ENDPOINT}/") == 403
+    assert status(services, f"{ENDPOINT}/{BUCKET}") == 403
     sts = b"Action=AssumeRole&Version=2011-06-15&RoleArn=arn:aws:iam::0:role/x&RoleSessionName=x"
-    assert status(f"{ENDPOINT}/", sts, {"Content-Type": "application/x-www-form-urlencoded"}) >= 400
+    assert status(services, f"{ENDPOINT}/", sts, {"Content-Type": "application/x-www-form-urlencoded"}) >= 400
     tables = {"X-Amz-Target": "S3Tables.ListTableBuckets", "Content-Type": "application/x-amz-json-1.1"}
-    assert status(f"{ENDPOINT}/", b"{}", tables) in {401, 403, 404, 405, 501}
-    assert status(f"{ENDPOINT}/buckets") in {401, 403, 404}
+    assert status(services, f"{ENDPOINT}/", b"{}", tables) in {401, 403, 404, 405, 501}
+    assert status(services, f"{ENDPOINT}/buckets") in {401, 403, 404}
     engine = services.store()
     with pytest.raises(ClientError):
         engine._client.get_object_lock_configuration(Bucket=BUCKET)
@@ -465,7 +475,7 @@ def test_the_engine_key_cannot_mint_tokens_or_reach_the_table_catalog(services: 
         aws_secret_access_key=services.secret("rag_s3_secret_key"),
         region_name="us-east-1",
     )
-    sts: Any = session.client("sts", endpoint_url=ENDPOINT)
+    sts: Any = session.client("sts", endpoint_url=ENDPOINT, verify=str(services.directory / "objectstore_ca"))
     role = "arn:aws:iam::000000000000:role/any"
     statuses: list[int] = []
     sts.meta.events.register(
@@ -480,7 +490,9 @@ def test_the_engine_key_cannot_mint_tokens_or_reach_the_table_catalog(services: 
         with pytest.raises(ResponseParserError):  # refused with an empty body: no credentials
             issue()
         assert set(statuses) == {405}
-    catalog: Any = session.client("s3tables", endpoint_url=ENDPOINT)
+    catalog: Any = session.client(
+        "s3tables", endpoint_url=ENDPOINT, verify=str(services.directory / "objectstore_ca")
+    )
     answers = []
     for name in (BUCKET, "never-created"):
         with pytest.raises(ClientError) as refused:
@@ -588,3 +600,72 @@ def test_the_documented_reconcile_command_runs_and_records_its_result(services: 
     found = run(latest())
     assert found is not None, output
     assert found.failed == 0, output
+
+
+def test_only_verified_tls_is_accepted(services: Services, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    create(other)  # a second, unrelated authority
+
+    async def scenario() -> None:
+        await services.store().check()
+        for refused in (
+            services.store(ca_file=other / "objectstore_ca"),
+            services.store(ca_file=None),  # the system's authorities did not issue it
+            services.store(endpoint=ENDPOINT.replace("https", "http")),
+        ):
+            with pytest.raises(errors.DependencyUnavailableError):
+                await refused.check()
+
+    run(scenario())
+
+
+def test_content_is_encrypted_on_the_volume_even_if_the_client_does_not_ask(services: Services) -> None:
+    marker = f"PLAINTEXT-MARKER-{uuid4()}".encode()
+
+    async def scenario() -> None:
+        store = services.store()
+        stored = await store.put(uuid4(), pieces(marker * 3000))
+        assert await read(store, stored.ref) == marker * 3000
+        key = f"{uuid4()}/{'b' * 64}"
+        store._client.put_object(Bucket=BUCKET, Key=key, Body=marker * 3000)  # no encryption asked
+        assert store._client.head_object(Bucket=BUCKET, Key=key)["ServerSideEncryption"] == "AES256"
+
+    run(scenario())
+    found = services.compose(
+        "exec", "-T", "objectstore", "sh", "-c", f"grep -rl {marker.decode()} /data /tmp; true"
+    )
+    assert found == ""
+
+
+def restart_with(services: Services, name: str, value: str) -> None:
+    (services.directory / name).write_text(value)
+    services.compose("restart", "--timeout=10", "objectstore")
+
+
+def test_keys_can_be_rotated_and_the_wrong_encryption_key_reveals_nothing(services: Services) -> None:
+    async def put() -> ObjectRef:
+        return (await services.store().put(collection, pieces(b"rotate me"))).ref
+
+    collection = uuid4()
+    ref = run(put())
+    old_key = services.secret("rag_s3_secret_key")
+    try:
+        restart_with(services, "rag_s3_secret_key", "n" * 40)
+        wait_until(lambda: run(services.store().check()))
+        with pytest.raises(errors.DependencyUnavailableError):
+            run(services.store(secret_key=old_key).check())
+        assert run(read(services.store(), ref)) == b"rotate me"
+    finally:
+        restart_with(services, "rag_s3_secret_key", old_key)
+    wait_until(lambda: run(services.store().check()))
+
+    master = services.secret("objectstore_encryption_key")
+    try:
+        restart_with(services, "objectstore_encryption_key", "0" * 64)
+        wait_until(lambda: run(services.store().check()))
+        with pytest.raises(errors.EngineError):
+            run(read(services.store(), ref))
+    finally:
+        restart_with(services, "objectstore_encryption_key", master)
+    wait_until(lambda: run(services.store().check()))
+    assert run(read(services.store(), ref)) == b"rotate me"

@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -34,6 +35,7 @@ from rag_engine.engine.core.storage import ObjectRef, StoredObject
 
 CHUNK = 1024 * 1024
 PART = 8 * CHUNK
+ENCRYPTION = "AES256"  # server-side encryption, asked for on every upload
 IN_MEMORY = CHUNK  # larger uploads spill to disk
 _MISSING = {"404", "NoSuchKey", "NoSuchBucket", "NoSuchUpload", "NotFound"}
 _BUSY = {"RequestTimeout", "SlowDown", "Throttling", "RequestTimeTooSkewed"}
@@ -55,6 +57,7 @@ class S3ObjectStore:
         max_attempts: int = 3,
         concurrency: int = 4,
         on_retry: Callable[[], None] = lambda: None,
+        ca_file: Path | None = None,
     ) -> None:
         self._bucket = bucket
         self._max_bytes = max_bytes
@@ -62,6 +65,7 @@ class S3ObjectStore:
         self._client: Any = boto3.session.Session().client(
             "s3",
             endpoint_url=endpoint,
+            verify=str(ca_file) if ca_file else True,  # certificates are always verified
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
             region_name="us-east-1",
@@ -112,6 +116,13 @@ class S3ObjectStore:
             await self._head_bucket()
         except NotFoundError:
             await self._call(self._client.create_bucket, Bucket=self._bucket)
+        # So that objects written by any other client are encrypted too.
+        rule = {"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": ENCRYPTION}}
+        await self._call(
+            self._client.put_bucket_encryption,
+            Bucket=self._bucket,
+            ServerSideEncryptionConfiguration={"Rules": [rule]},
+        )
 
     async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
         digest = hashlib.sha256()
@@ -127,9 +138,19 @@ class S3ObjectStore:
             ref = ObjectRef(collection_id, digest.hexdigest())
             # Written even if present: this refreshes its age and repairs a damaged copy.
             # The library aborts a multipart upload that fails.
-            await self._call(self._client.upload_fileobj, spool, self._bucket, ref.key, Config=self._transfer)
-        stored = await self.stat(ref)
-        if stored is None or stored.size != size:
+            await self._call(
+                self._client.upload_fileobj,
+                spool,
+                self._bucket,
+                ref.key,
+                ExtraArgs={"ServerSideEncryption": ENCRYPTION},
+                Config=self._transfer,
+            )
+        head = await self._call(self._client.head_object, Bucket=self._bucket, Key=ref.key)
+        if head.get("ServerSideEncryption") != ENCRYPTION:
+            raise IntegrityError("the store did not encrypt the object")
+        stored = StoredObject(ref, head["ContentLength"], head["LastModified"])
+        if stored.size != size:
             raise IntegrityError("the stored object does not have the uploaded size")
         return stored
 

@@ -14,5 +14,6 @@
 | [0008](0008-documentation-tooling.md) | MkDocs Material for documentation | Accepted | Implemented. |
 | [0009](0009-enforced-package-boundaries.md) | Enforced boundaries in one package | Accepted | Implemented. |
 | [0010](0010-object-storage.md) | SeaweedFS for local object storage | Accepted | Single node. |
+| [0011](0011-collection-isolation-in-storage.md) | A second barrier between collections in object storage | Proposed | Not started. |
 
 Add a record for a decision that is costly to reverse. Do not rewrite an accepted record; add one that supersedes it.

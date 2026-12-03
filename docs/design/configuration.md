@@ -26,12 +26,13 @@ A `.env` file in the working directory is **not** read automatically. A domain p
 | `RAG_DATABASE_NAME` | `rag` | |
 | `RAG_DATABASE_USER` | `rag` | |
 | `RAG_DATABASE_PASSWORD` | none | Secret |
-| `RAG_S3_ENDPOINT` | none | `http` or `https` URL without a path; no object storage without it |
+| `RAG_S3_ENDPOINT` | none | URL without a path, `https` required in production; no object storage without it |
 | `RAG_S3_BUCKET` | `rag-documents` | S3 bucket name |
 | `RAG_S3_ACCESS_KEY` | `rag-engine` | |
 | `RAG_S3_SECRET_KEY` | none | Secret, at least 16 characters |
 | `RAG_S3_ADMIN_ACCESS_KEY` | `rag-admin` | Used only by the migration command |
 | `RAG_S3_ADMIN_SECRET_KEY` | none | Secret, at least 16 characters |
+| `RAG_S3_CA_FILE` | none | Certificate authority for the store; system authorities without it. Verification cannot be disabled |
 | `RAG_OTLP_ENDPOINT` | none | `http` or `https` URL of an OTLP collector; nothing is exported without it |
 | `RAG_BUILD_COMMIT` | `unknown` | Set by the container build |
 
