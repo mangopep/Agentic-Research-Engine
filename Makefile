@@ -112,8 +112,8 @@ docs-build: docs-assets ## Build the site into site/, failing on any warning
 docs-check: docs-build ## Strict build and link tests
 	$(UV_RUN) pytest tests/docs -q
 
-diagrams: ## Check Mermaid syntax (needs Node.js 20 or later)
-	@command -v npm >/dev/null || { echo "Node.js 20 or later is needed: https://nodejs.org/" >&2; exit 1; }
+diagrams: ## Check Mermaid syntax (needs the Node.js version in .node-version)
+	@command -v npm >/dev/null || { echo "Node.js 24 is needed (see .node-version): https://nodejs.org/" >&2; exit 1; }
 	npm ci --prefix tools/mermaid --ignore-scripts --no-audit --no-fund --silent
 	npm audit --prefix tools/mermaid
 	node tools/mermaid/validate.mjs $$(git ls-files '*.md')

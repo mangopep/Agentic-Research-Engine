@@ -8,7 +8,7 @@
 | `make docs` | Preview at `http://127.0.0.1:8000` with reload |
 | `make docs-build` | Build into `site/` |
 | `make docs-check` | Strict build and link tests |
-| `make diagrams` | Check Mermaid syntax (needs Node.js 20 or later) |
+| `make diagrams` | Check Mermaid syntax (needs Node.js 24; CI uses the version in `.node-version`) |
 
 `make check` includes `docs-check`. Continuous integration also runs `make diagrams`.
 
@@ -34,4 +34,4 @@ The theme is overridden in `overrides/` so that pages do not fetch repository st
 
 The site serves Mermaid itself. `make docs-assets` (run by `make setup` and the build targets) downloads the version locked in `tools/mermaid`, checks it against the locked SHA-512 and writes it to `docs/assets/vendor`, which is not committed. After that, building and previewing need no network, and readers load no third-party script.
 
-Mermaid's ready-built bundle contains KaTeX 0.16.47, which has a low-severity advisory ([GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7)). The override in `tools/mermaid` protects only the validator. It is tolerated while the site is only built and previewed locally, because every diagram is written and reviewed in this repository. It must be resolved [before the site is published](../production/release.md#documentation-publishing). Do not render untrusted diagrams with it.
+Mermaid's ready-built bundle includes its own copy of KaTeX, which overrides in `tools/mermaid` cannot change. After upgrading Mermaid, check the bundled KaTeX version against published advisories. `docs/assets/mermaid-config.js` keeps the classic look and theme, because the newer defaults are unreadable in the dark colour scheme. Check diagrams in both schemes after an upgrade. Do not render untrusted diagrams.

@@ -43,6 +43,7 @@ markdown_extensions:
 # Served by the site itself. Fetched by `make docs-assets` at the version in tools/mermaid.
 extra_javascript:
   - assets/vendor/mermaid.min.js
+  - assets/mermaid-config.js
 
 validation:
   nav: { omitted_files: warn, not_found: warn }
