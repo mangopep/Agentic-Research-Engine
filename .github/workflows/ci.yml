@@ -59,6 +59,10 @@ jobs:
           GH_TOKEN: ${{ github.token }} # read-only, and visible to this step alone
         run: make workflows
 
+      - name: Check diagrams
+        if: matrix.runner == 'ubuntu-24.04'
+        run: make diagrams
+
       - name: Run all gates
         env:
           RANGE: ${{ steps.commits.outputs.range }}
