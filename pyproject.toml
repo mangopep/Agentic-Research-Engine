@@ -88,6 +88,7 @@ select = [
 "scripts/install_tools.py" = ["S603"]         # runs the binaries it just verified
 "scripts/doctor.py" = ["S603"]                # runs fixed diagnostic commands
 "scripts/scan_untracked.py" = ["S603", "S607"] # runs git and the verified gitleaks
+"scripts/release.py" = ["S603", "S607"]       # runs git from PATH on commit ids
 
 [tool.mypy]
 strict = true

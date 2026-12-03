@@ -69,7 +69,10 @@ ACTIONLINT = Tool(
         ),
     },
 )
-# Release 0.69.4 was compromised (GHSA-69fq-xp46-6x23). Check advisories before changing the version.
+TOOLS = (GITLEAKS, ACTIONLINT)
+# Scans release images. Installed only on request, by the release workflow.
+# Trivy 0.69.4 was malicious (GHSA-69fq-xp46-6x23). Before changing the version, verify the
+# release's Sigstore bundles as docs/development/ci.md describes.
 TRIVY = Tool(
     name="trivy",
     version="0.76.2",
@@ -90,9 +93,7 @@ TRIVY = Tool(
         ),
     },
 )
-TOOLS = (GITLEAKS, ACTIONLINT)
-# Large, and needed only to scan containers: installed on request.
-OPTIONAL_TOOLS = (TRIVY,)
+OPTIONAL_TOOLS = {TRIVY.name: TRIVY}
 
 
 def asset_for(tool: Tool, system: str, machine: str) -> tuple[str, str]:
@@ -141,9 +142,8 @@ def installed_version(target: Path, version_argument: str) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):  # truncated, wrong architecture or hung
         return None
-    # The first word starting with a digit: some tools label it, as in "Version: 1.2.3".
-    words = [word for word in result.stdout.split() if word[0].isdigit()]
-    return words[0] if result.returncode == 0 and words else None
+    lines = result.stdout.removeprefix("Version:").split()  # Trivy labels its version
+    return lines[0] if result.returncode == 0 and lines else None
 
 
 def install(tool: Tool) -> None:
@@ -162,15 +162,16 @@ def install(tool: Tool) -> None:
     print(f"installed {tool.name} {tool.version} to {tool.target}")
 
 
-def main(names: list[str]) -> int:
-    """Install the default tools, or only the optional ones named."""
-    optional = {tool.name: tool for tool in OPTIONAL_TOOLS}
-    if unknown := set(names) - set(optional):
-        raise SystemExit(f"unknown tool: {', '.join(sorted(unknown))}")
-    for tool in [optional[name] for name in names] or TOOLS:
+def main(argv: list[str] | None = None) -> int:
+    """Install the developer tools, or only the optional tools named as arguments."""
+    names = sys.argv[1:] if argv is None else argv
+    unknown = [name for name in names if name not in OPTIONAL_TOOLS]
+    if unknown:
+        raise SystemExit(f"unknown tool: {', '.join(unknown)}; optional: {', '.join(OPTIONAL_TOOLS)}")
+    for tool in [OPTIONAL_TOOLS[name] for name in names] or TOOLS:
         install(tool)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
