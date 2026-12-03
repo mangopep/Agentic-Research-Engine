@@ -1,7 +1,7 @@
 # Working on Documentation
 
 !!! success "Status: implemented"
-    Publishing is not set up; see [releases](../production/release.md#documentation-publishing).
+    The site is not published yet. Publishing is a manual step; see [releases](../production/release.md#documentation-publishing).
 
 | Command | Purpose |
 |---|---|
