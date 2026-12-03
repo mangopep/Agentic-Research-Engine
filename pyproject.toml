@@ -22,7 +22,7 @@ Repository = "https://github.com/mangopep/Agentic-Research-Engine"
 Issues = "https://github.com/mangopep/Agentic-Research-Engine/issues"
 
 [dependency-groups]
-lint = ["mypy>=1.15", "ruff>=0.11"]
+lint = ["mypy>=1.15", "pre-commit>=4.2", "ruff>=0.11"]
 test = ["pytest>=8.3"]
 dev = [{ include-group = "lint" }, { include-group = "test" }]
 
@@ -43,3 +43,39 @@ required-environments = [
 
 [tool.uv.build-backend]
 module-name = "rag_engine"
+
+[tool.ruff]
+line-length = 110
+src = ["src", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",  # pycodestyle, pyflakes
+    "I", "N", "UP", # import order, naming, modern syntax
+    "B", "SIM",     # likely bugs, simplification
+    "C4", "PT",     # comprehensions, pytest style
+    "ASYNC", "PTH", # blocking calls in async code, pathlib
+    "S",            # security
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607"]    # pytest asserts; tests drive git
+"scripts/check_commits.py" = ["S603", "S607"] # runs git from PATH with fixed arguments
+"scripts/install_gitleaks.py" = ["S603"]      # runs the binary it just verified
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "scripts", "tests"]
+mypy_path = ["scripts"]
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]

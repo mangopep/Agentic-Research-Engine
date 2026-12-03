@@ -1,0 +1,57 @@
+# Python tools run through uv so that uv.lock is the only place their versions live.
+# Third-party hooks are pinned to a commit; the comment records the tag.
+minimum_pre_commit_version: "4.2.0"
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+
+  - repo: local
+    hooks:
+      - id: uv-lock-check
+        name: uv.lock is current
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format --check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy
+        entry: uv run --locked mypy
+        language: system
+        types_or: [python, pyi, toml]
+        pass_filenames: false
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        entry: .tools/gitleaks git --redact --no-banner --pre-commit --staged .
+        language: system
+        pass_filenames: false
+      - id: commit-message
+        name: conventional commit with sign-off
+        entry: uv run --locked python scripts/check_commits.py
+        language: system
+        stages: [commit-msg]

@@ -1,0 +1,71 @@
+# Developer commands. Run `make help`. CI calls these same targets.
+# Compatible with GNU Make 3.81 (macOS) and later.
+
+UV_RUN := uv run --locked
+PYTHON_PATHS := src scripts tests
+GITLEAKS := .tools/gitleaks
+# Commits checked by `make commits`.
+RANGE ?= HEAD
+
+.DEFAULT_GOAL := help
+.PHONY: help setup lock lock-check format format-check lint lint-fix typecheck test \
+	secrets commits hooks build check clean
+
+##@ Setup
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} \
+		/^##@ / {printf "\n%s\n", substr($$0, 5)} \
+		/^[a-z-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+setup: ## Install locked dependencies, Gitleaks and git hooks
+	uv sync --locked
+	$(UV_RUN) python scripts/install_gitleaks.py
+	$(UV_RUN) pre-commit install
+
+lock: ## Update uv.lock after editing dependencies
+	uv lock
+
+lock-check: ## Fail if uv.lock is out of date
+	uv lock --check
+
+##@ Quality
+format: ## Rewrite files to the standard format
+	$(UV_RUN) ruff format $(PYTHON_PATHS)
+
+format-check: ## Fail if any file needs formatting
+	$(UV_RUN) ruff format --check $(PYTHON_PATHS)
+
+lint: ## Report lint errors
+	$(UV_RUN) ruff check $(PYTHON_PATHS)
+
+lint-fix: ## Apply safe lint fixes
+	$(UV_RUN) ruff check --fix $(PYTHON_PATHS)
+
+typecheck: ## Run MyPy in strict mode
+	$(UV_RUN) mypy
+
+test: ## Run tests
+	$(UV_RUN) pytest
+
+##@ Security and history
+secrets: ## Scan git history and uncommitted changes for secrets
+	@test -x $(GITLEAKS) || { echo "gitleaks is missing: run 'make setup'" >&2; exit 1; }
+	$(GITLEAKS) git --redact --no-banner .
+	$(GITLEAKS) git --redact --no-banner --pre-commit .
+	$(GITLEAKS) git --redact --no-banner --pre-commit --staged .
+
+commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
+	$(UV_RUN) python scripts/check_commits.py --range "$(RANGE)"
+
+##@ Everything
+hooks: ## Run all pre-commit hooks on tracked files
+	$(UV_RUN) pre-commit run --all-files
+
+check: lock-check format-check lint typecheck test secrets commits hooks ## Run every gate, as CI will
+
+build: ## Build the wheel and source distribution
+	uv build
+
+clean: ## Remove caches and build output (keeps .venv, .tools and all data)
+	rm -rf .mypy_cache .pytest_cache .ruff_cache dist
+	find $(PYTHON_PATHS) -type d -name __pycache__ -prune -exec rm -rf {} +
