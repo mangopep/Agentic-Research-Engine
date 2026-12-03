@@ -12,11 +12,13 @@ import asyncio
 import logging
 import sys
 from dataclasses import replace
+from uuid import uuid4
 
 from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
 from rag_engine.apps.storage import ObservedStore, store_from
+from rag_engine.engine.core.context import request_context
 from rag_engine.engine.core.documents import ReconciliationRun
 from rag_engine.engine.core.errors import ConflictError, EngineError
 from rag_engine.engine.services.vault import DocumentVault
@@ -81,7 +83,8 @@ async def reconcile(settings: Settings) -> int:
 def main(argv: list[str] | None = None) -> int:
     settings = runtime.start(runtime.argument_parser(__doc__ or "").parse_args(argv))
     try:
-        return asyncio.run(reconcile(settings))
+        with request_context(f"reconcile-{uuid4().hex}"):  # ties its logs and spans together
+            return asyncio.run(reconcile(settings))
     except Exception:
         log.exception("reconciliation failed")
         return 1
