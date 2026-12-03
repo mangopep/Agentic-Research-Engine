@@ -63,6 +63,8 @@ select = [
 "tests/**" = ["S101", "S603", "S607"]    # pytest asserts; tests drive git
 "scripts/check_commits.py" = ["S603", "S607"] # runs git from PATH with fixed arguments
 "scripts/install_gitleaks.py" = ["S603"]      # runs the binary it just verified
+"scripts/doctor.py" = ["S603"]                # runs fixed diagnostic commands
+"scripts/scan_untracked.py" = ["S603", "S607"] # runs git and the verified gitleaks
 
 [tool.mypy]
 strict = true

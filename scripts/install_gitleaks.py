@@ -2,10 +2,12 @@
 
 import hashlib
 import io
+import os
 import platform
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -36,15 +38,30 @@ def extract_verified(archive: bytes, expected_sha256: str, target: Path) -> None
         member = tar.extractfile("gitleaks")
         if member is None:
             raise SystemExit("the archive has no 'gitleaks' binary")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(member.read())
-    target.chmod(0o755)
+        write_executable(target, member.read())
+
+
+def write_executable(target: Path, content: bytes) -> None:
+    """Replace target in one step, so an interrupted install leaves no partial binary."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}-")
+    partial = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(content)
+        partial.chmod(0o755)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def installed_version(target: Path) -> str | None:
     if not target.is_file():
         return None
-    result = subprocess.run([target, "version"], check=False, capture_output=True, text=True)
+    try:
+        result = subprocess.run([target, "version"], check=False, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):  # truncated, wrong architecture or hung
+        return None
     return result.stdout.strip() if result.returncode == 0 else None
 
 

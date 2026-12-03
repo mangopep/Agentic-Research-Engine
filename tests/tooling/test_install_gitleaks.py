@@ -35,3 +35,24 @@ def test_rejects_wrong_checksum_without_writing(tmp_path: Path) -> None:
 def test_rejects_unsupported_platform() -> None:
     with pytest.raises(SystemExit, match="unsupported platform Windows/AMD64"):
         install_gitleaks.asset_for("Windows", "AMD64")
+
+
+def test_interrupted_write_keeps_previous_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "gitleaks"
+    target.write_bytes(b"previous")
+
+    def interrupt(self: Path, destination: Path) -> Path:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        install_gitleaks.write_executable(target, b"new")
+    assert target.read_bytes() == b"previous"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_corrupt_binary_counts_as_not_installed(tmp_path: Path) -> None:
+    target = tmp_path / "gitleaks"
+    target.write_bytes(b"\x00truncated")
+    target.chmod(0o755)
+    assert install_gitleaks.installed_version(target) is None

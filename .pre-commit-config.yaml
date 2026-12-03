@@ -47,7 +47,7 @@ repos:
         pass_filenames: false
       - id: gitleaks
         name: gitleaks (staged changes)
-        entry: .tools/gitleaks git --redact --no-banner --pre-commit --staged .
+        entry: .tools/gitleaks git --redact --verbose --no-banner --pre-commit --staged .
         language: system
         pass_filenames: false
       - id: commit-message

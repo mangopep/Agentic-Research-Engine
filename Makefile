@@ -4,11 +4,17 @@
 UV_RUN := uv run --locked
 PYTHON_PATHS := src scripts tests
 GITLEAKS := .tools/gitleaks
+PYTHON_VERSION := $(shell cat .python-version)
+# Standard library only and no project sync, so it runs even when setup is broken.
+# Downloads are off so that diagnosing never installs anything.
+DOCTOR := UV_PYTHON_DOWNLOADS=never uv run --no-project --python $(PYTHON_VERSION) python scripts/doctor.py
+REQUIRE_UV := command -v uv >/dev/null || \
+	{ echo "uv is missing: https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 1; }
 # Commits checked by `make commits`.
 RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
-.PHONY: help setup lock lock-check format format-check lint lint-fix typecheck test \
+.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test \
 	secrets commits hooks build check clean
 
 ##@ Setup
@@ -16,6 +22,21 @@ help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} \
 		/^##@ / {printf "\n%s\n", substr($$0, 5)} \
 		/^[a-z-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+bootstrap: ## Check prerequisites, set up, then verify (safe to rerun)
+	@$(REQUIRE_UV)
+	@uv python find $(PYTHON_VERSION) >/dev/null 2>&1 || { \
+		echo "Installing Python $(PYTHON_VERSION) with uv, in your user directory only"; \
+		uv python install --no-bin $(PYTHON_VERSION); }
+	$(DOCTOR) --prerequisites
+	$(MAKE) setup
+	$(DOCTOR)
+
+doctor: ## Diagnose the environment without changing it
+	@$(REQUIRE_UV)
+	@uv python find $(PYTHON_VERSION) >/dev/null 2>&1 || \
+		{ echo "Python $(PYTHON_VERSION) is missing: run 'make bootstrap'" >&2; exit 1; }
+	@$(DOCTOR)
 
 setup: ## Install locked dependencies, Gitleaks and git hooks
 	uv sync --locked
@@ -48,11 +69,12 @@ test: ## Run tests
 	$(UV_RUN) pytest
 
 ##@ Security and history
-secrets: ## Scan git history and uncommitted changes for secrets
-	@test -x $(GITLEAKS) || { echo "gitleaks is missing: run 'make setup'" >&2; exit 1; }
-	$(GITLEAKS) git --redact --no-banner .
-	$(GITLEAKS) git --redact --no-banner --pre-commit .
-	$(GITLEAKS) git --redact --no-banner --pre-commit --staged .
+secrets: ## Scan history, uncommitted changes and untracked files for secrets
+	@test -x $(GITLEAKS) || { echo "gitleaks is missing: run 'make bootstrap'" >&2; exit 1; }
+	$(GITLEAKS) git --redact --verbose --no-banner .
+	$(GITLEAKS) git --redact --verbose --no-banner --pre-commit .
+	$(GITLEAKS) git --redact --verbose --no-banner --pre-commit --staged .
+	$(UV_RUN) python scripts/scan_untracked.py
 
 commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 	$(UV_RUN) python scripts/check_commits.py --range "$(RANGE)"
