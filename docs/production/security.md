@@ -59,3 +59,20 @@ Documents and their access rules, questions and conversations, credentials, the 
 ## Out of scope
 
 Protection from a malicious operator or host administrator, and multi-tenant isolation strong enough for mutually hostile tenants.
+
+## Accepted image findings
+
+`make scan`, run in CI, fails on any high or critical finding that has a fix, except those listed per image in `deploy/accepted/`. The entries expire on 2027-01-15, after which the scan fails until they are reviewed.
+
+These remain in the newest upstream releases, in components built into their binaries or, for Grafana, in an image this project deliberately leaves unmodified. All belong to the optional `observability` profile. The assessment rests on how the Compose file configures the services. It has not been tested by attempting exploitation.
+
+| Image | Findings | Exposure here |
+|---|---|---|
+| Jaeger | GHSA-vf52-ppm4-c35w: memory exhaustion before authentication in the gRPC receiver | Reachable by any container on the Compose network. The port is not published to the host, and the container is limited to 512 MiB. Impact: loss of traces |
+| Jaeger, Prometheus, Grafana | CVE-2026-78661: denial of service parsing crafted HTML | These services are not given untrusted HTML to parse |
+| Grafana | CVE-2026-78667, CVE-2026-78669, CVE-2026-97031: denial of service in HTTP and TLS handling | The web port is published on loopback only, without TLS |
+| Grafana | CVE-2026-111943: certificate verification flaw. CVE-2026-137181: authorization flaw in bundled OpenFGA | The only data source is local Prometheus over HTTP, and the only account is the administrator |
+| Grafana | CVE-2026-21728, CVE-2026-28377: flaws in bundled Tempo code | No Tempo server or data source is configured |
+| Grafana | CVE-2026-107494, CVE-2026-124709, CVE-2026-140044: OpenSSL QUIC and the BusyBox web server | Neither is used |
+
+Do not expose these services beyond the local machine.

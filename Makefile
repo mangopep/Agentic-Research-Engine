@@ -109,6 +109,7 @@ test-stack: ## Build the containers and test startup, failure and recovery (need
 image: ## Build the project images for this machine
 	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
 	docker build --pull --tag rag-engine-postgres:local deploy/postgres
+	docker build --pull --tag rag-engine-jaeger:local deploy/jaeger
 
 scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and network)
 	$(UV_RUN) python scripts/install_tools.py trivy
@@ -116,6 +117,9 @@ scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and netw
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/postgres
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine:local
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-postgres:local
+	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/jaeger
+	.tools/trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile deploy/accepted/jaeger.yaml rag-engine-jaeger:local
+	$(UV_RUN) python scripts/scan_images.py linux/$$(docker version --format '{{.Server.Arch}}')
 
 ##@ Documentation
 docs-assets: ## Fetch the pinned Mermaid bundle the site serves

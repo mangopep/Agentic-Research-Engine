@@ -89,6 +89,7 @@ select = [
 "scripts/check_commits.py" = ["S603", "S607"] # runs git from PATH with fixed arguments
 "scripts/install_tools.py" = ["S603"]         # runs the binaries it just verified
 "scripts/doctor.py" = ["S603"]                # runs fixed diagnostic commands
+"scripts/scan_images.py" = ["S603"]           # runs the verified trivy on images from compose.yaml
 "scripts/scan_untracked.py" = ["S603", "S607"] # runs git and the verified gitleaks
 "scripts/release.py" = ["S603", "S607"]       # runs git from PATH on commit ids
 

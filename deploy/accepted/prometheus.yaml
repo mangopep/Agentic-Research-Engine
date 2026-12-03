@@ -1,0 +1,4 @@
+# Accepted until the date shown. Reasons: docs/production/security.md#accepted-image-findings
+vulnerabilities:
+  - id: CVE-2026-78661
+    expired_at: 2027-01-15

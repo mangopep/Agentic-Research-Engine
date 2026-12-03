@@ -92,7 +92,8 @@ services:
 
   jaeger: # traces are held in memory and lost on restart
     <<: *telemetry
-    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    image: rag-engine-jaeger:local
+    build: ./deploy/jaeger
     environment:
       JAEGER_LISTEN_HOST: 0.0.0.0
     ports: ["127.0.0.1:${RAG_JAEGER_PUBLISHED_PORT:-16686}:16686"]
