@@ -82,9 +82,41 @@ The concurrency limit is reached. Check for slow requests first; they hold slots
 A document is recorded but its content is gone. Reconciliation reports the collection and keys in its log.
 
 1. Stop and check the store's volume before changing anything. Do not delete volumes or records.
-2. Restore the store from a backup, or ingest the documents again. Storing the same bytes recreates the same key.
+2. [Restore](#back-up-and-restore), or ingest the documents again. Storing the same bytes recreates the same key.
 3. Run reconciliation again. It exits with status 0 when nothing is missing.
 
 ```bash
 docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile --secrets-dir /run/secrets
 ```
+
+## Back up and restore
+
+A backup holds the database dump, every stored object and a manifest. Redis, search indexes and telemetry are not included.
+
+```bash
+python3 scripts/backup.py backup /safe/place/2026-12-04     # the directory must not exist
+```
+
+The stack keeps running. The database is dumped first and objects are copied afterwards, so every record in the dump has its content, provided the backup finishes within the 24-hour reconciliation grace period.
+
+**Protect the result.** Documents are exported unencrypted; encrypt the directory with your own tool before it leaves the machine. Keep a copy of `.secrets/` separately.
+
+To restore into a new deployment:
+
+```bash
+make local-secrets            # or put the saved .secrets/ back first
+docker compose --profile app up -d --wait postgres objectstore
+docker compose --profile app run --rm migrate
+python3 scripts/backup.py restore /safe/place/2026-12-04
+docker compose --profile app up -d --wait
+```
+
+Restore refuses a database that holds collections, checks the dump against the manifest, checks every object against its digest, and then reads every referenced object. Objects are encrypted again with the new store's key, so the old master key is not needed.
+
+| Objective | Value | State |
+|---|---|---|
+| Recovery point (RPO) | The start of the last backup; target 24 hours | Needs a daily schedule, **not built** |
+| Recovery time (RTO) | Target 1 hour on one host | Tested with 4 objects and 20 MiB (about 11 s); **not measured at scale** |
+| Retention | Keep at least 7 daily backups | Manual; nothing deletes or rotates backups |
+
+If a restore fails, fix the cause and run it again against an empty database; copied objects are skipped over safely.
