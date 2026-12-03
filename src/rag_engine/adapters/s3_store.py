@@ -1,0 +1,217 @@
+"""Object storage over the S3 API: SeaweedFS locally; other S3 services are untested.
+
+The client library blocks, so calls run in threads, a bounded number at a time. Uploads are
+buffered to a temporary file to learn their digest, and downloads are streamed. Neither holds a
+whole object in memory.
+"""
+
+import asyncio
+import hashlib
+import tempfile
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterator
+from contextlib import contextmanager, suppress
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import boto3
+from boto3.exceptions import S3UploadFailedError
+from boto3.s3.transfer import TransferConfig
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+
+from rag_engine.engine.core.errors import (
+    DependencyFailedError,
+    DependencyUnavailableError,
+    IntegrityError,
+    InvalidInputError,
+    NotFoundError,
+    PayloadTooLargeError,
+    PermissionDeniedError,
+)
+from rag_engine.engine.core.storage import ObjectRef, StoredObject
+
+CHUNK = 1024 * 1024
+PART = 8 * CHUNK
+IN_MEMORY = CHUNK  # larger uploads spill to disk
+_MISSING = {"404", "NoSuchKey", "NoSuchBucket", "NoSuchUpload", "NotFound"}
+_BUSY = {"RequestTimeout", "SlowDown", "Throttling", "RequestTimeTooSkewed"}
+_REFUSED = {"403", "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch"}
+
+
+class S3ObjectStore:
+    name = "storage"
+
+    def __init__(
+        self,
+        *,
+        endpoint: str,
+        bucket: str,
+        access_key: str,
+        secret_key: str,
+        max_bytes: int = 100 * CHUNK,
+        timeout: float = 10,
+        max_attempts: int = 3,
+        concurrency: int = 4,
+        on_retry: Callable[[], None] = lambda: None,
+    ) -> None:
+        self._bucket = bucket
+        self._max_bytes = max_bytes
+        self._slots = asyncio.Semaphore(concurrency)
+        self._client: Any = boto3.session.Session().client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            region_name="us-east-1",
+            config=Config(
+                connect_timeout=timeout,
+                read_timeout=timeout,
+                retries={"total_max_attempts": max_attempts, "mode": "standard"},
+                max_pool_connections=concurrency * 2,
+                s3={"addressing_style": "path"},
+                # Integrity is checked against the digest in the name, which every service supports.
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
+        )
+
+        def count_retry(request: Any, **_: Any) -> None:
+            # Every attempt passes here; the header says which attempt it is.
+            attempt = request.headers.get("amz-sdk-request", b"")
+            text = attempt.decode() if isinstance(attempt, bytes) else attempt
+            if text and not text.startswith("attempt=1"):
+                on_retry()
+
+        self._client.meta.events.register("before-send.s3", count_retry)
+        self._transfer = TransferConfig(multipart_threshold=PART, multipart_chunksize=PART, max_concurrency=2)
+        # The library otherwise holds up to ten parts per upload in memory.
+        self._transfer.max_in_memory_upload_chunks = 2
+
+    async def open(self) -> None:
+        """Nothing to do: connections are made when first needed."""
+
+    async def check(self) -> None:
+        await self._call(self._client.head_bucket, Bucket=self._bucket)
+
+    async def close(self) -> None:
+        await asyncio.to_thread(self._client.close)
+
+    async def create_bucket(self) -> None:
+        """For setup, with credentials allowed to administer. Safe to repeat."""
+        try:
+            await self.check()
+        except NotFoundError:
+            await self._call(self._client.create_bucket, Bucket=self._bucket)
+
+    async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
+        digest = hashlib.sha256()
+        size = 0
+        with tempfile.SpooledTemporaryFile(max_size=IN_MEMORY) as spool:
+            async for piece in content:
+                size += len(piece)
+                if size > self._max_bytes:
+                    raise PayloadTooLargeError(f"the object exceeds {self._max_bytes} bytes")
+                digest.update(piece)
+                await asyncio.to_thread(spool.write, piece)
+            spool.seek(0)
+            ref = ObjectRef(collection_id, digest.hexdigest())
+            # Written even if present: this refreshes its age and repairs a damaged copy.
+            # The library aborts a multipart upload that fails.
+            await self._call(self._client.upload_fileobj, spool, self._bucket, ref.key, Config=self._transfer)
+        stored = await self.stat(ref)
+        if stored is None or stored.size != size:
+            raise IntegrityError("the stored object does not have the uploaded size")
+        return stored
+
+    async def get(self, ref: ObjectRef) -> AsyncIterator[bytes]:
+        response = await self._call(self._client.get_object, Bucket=self._bucket, Key=ref.key)
+        body = response["Body"]
+        digest = hashlib.sha256()
+        try:
+            while True:
+                with _translated():
+                    piece = await asyncio.to_thread(body.read, CHUNK)
+                if not piece:
+                    break
+                digest.update(piece)
+                yield piece
+        finally:
+            body.close()
+        if digest.hexdigest() != ref.sha256:
+            raise IntegrityError("the stored content does not match its digest")
+
+    async def stat(self, ref: ObjectRef) -> StoredObject | None:
+        try:
+            head = await self._call(self._client.head_object, Bucket=self._bucket, Key=ref.key)
+        except NotFoundError:
+            return None
+        return StoredObject(ref, head["ContentLength"], head["LastModified"])
+
+    async def delete(self, ref: ObjectRef) -> None:
+        await self._call(self._client.delete_object, Bucket=self._bucket, Key=ref.key)
+
+    async def list(self, collection_id: UUID) -> AsyncIterator[StoredObject]:
+        arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{collection_id}/"}
+        while True:
+            page = await self._call(self._client.list_objects_v2, **arguments)
+            for item in page.get("Contents", []):
+                name = item["Key"].removeprefix(arguments["Prefix"])
+                with suppress(InvalidInputError):  # not written by us, so not ours to manage
+                    yield StoredObject(ObjectRef(collection_id, name), item["Size"], item["LastModified"])
+            if not page.get("IsTruncated"):
+                return
+            arguments["ContinuationToken"] = page["NextContinuationToken"]
+
+    async def discard_partial_uploads(self, collection_id: UUID, before: datetime) -> int:
+        """Remove unfinished uploads started before the given time, left by a killed process."""
+        arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{collection_id}/"}
+        discarded = 0
+        while True:
+            page = await self._call(self._client.list_multipart_uploads, **arguments)
+            for upload in page.get("Uploads", []):
+                if upload["Initiated"] < before:
+                    with suppress(NotFoundError):  # finished or removed meanwhile
+                        await self._call(
+                            self._client.abort_multipart_upload,
+                            Bucket=self._bucket,
+                            Key=upload["Key"],
+                            UploadId=upload["UploadId"],
+                        )
+                        discarded += 1
+            if not page.get("IsTruncated"):
+                return discarded
+            arguments["KeyMarker"] = page["NextKeyMarker"]
+            arguments["UploadIdMarker"] = page["NextUploadIdMarker"]
+
+    async def _call(self, function: Callable[..., Any], *arguments: Any, **options: Any) -> Any:
+        async with self._slots:
+            work = asyncio.ensure_future(asyncio.to_thread(function, *arguments, **options))
+            try:
+                with _translated():
+                    return await asyncio.shield(work)
+            except asyncio.CancelledError:
+                # A thread cannot be stopped. Wait for it, within its timeouts, so that it never
+                # outlives the file or the slot it is using.
+                with suppress(Exception):
+                    await work
+                raise
+
+
+@contextmanager
+def _translated() -> Iterator[None]:
+    """Turn library errors into engine errors. Messages carry no address or credential."""
+    try:
+        yield
+    except ClientError as error:
+        code = str(error.response.get("Error", {}).get("Code", ""))
+        if code in _MISSING:
+            raise NotFoundError("object not found") from error
+        if code in _REFUSED:
+            raise PermissionDeniedError("object storage refused the request") from error
+        status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 500)
+        if status >= 500 or status == 429 or code in _BUSY:
+            raise DependencyUnavailableError("object storage failed") from error
+        raise DependencyFailedError("object storage rejected the request") from error
+    except (BotoCoreError, S3UploadFailedError, OSError) as error:
+        raise DependencyUnavailableError("object storage is unavailable") from error

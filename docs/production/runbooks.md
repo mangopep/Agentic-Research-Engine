@@ -68,3 +68,22 @@ If PostgreSQL runs but authentication fails, the password file no longer matches
 ## Requests rejected
 
 The concurrency limit is reached. Check for slow requests first; they hold slots. Raise `RAG_LIMITS__MAX_CONCURRENT_REQUESTS` only if the host has spare capacity.
+
+## Storage operations failing
+
+1. On the dashboard, note which operations and outcomes rose.
+2. `dependency-unavailable`: run `docker compose ps objectstore` and `docker compose logs objectstore`. Check disk space with `df -h`. Start it with `docker compose start objectstore`. Do not delete volumes.
+3. `permission-denied`: the key in `.secrets/` no longer matches `.secrets/objectstore_identities`, or the clocks of the client and the store differ by more than a few minutes. Compare `date -u` on the host with `docker compose exec objectstore date -u`. After a laptop sleeps, restart Docker if its clock lags.
+4. `integrity-error`: the stored content no longer matches its name. Do not use it. Store the original file again, which replaces the damaged copy.
+
+## Stored object missing
+
+A document is recorded but its content is gone. Reconciliation reports the collection and keys in its log.
+
+1. Stop and check the store's volume before changing anything. Do not delete volumes or records.
+2. Restore the store from a backup, or ingest the documents again. Storing the same bytes recreates the same key.
+3. Run reconciliation again. It exits with status 0 when nothing is missing.
+
+```bash
+docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile
+```

@@ -67,7 +67,7 @@ def smoke(version: str, commit: str) -> None:
             ).stdout
 
         try:
-            compose("build", "postgres")
+            compose("build", "postgres", "objectstore")
             compose("up", "--detach", "--no-build", "--wait", "--wait-timeout=180")
             expect(get("/health/live"), {"status": "ok"}, "liveness")
             expect(get("/health/ready")["status"], "ok", "readiness")
@@ -81,6 +81,8 @@ def smoke(version: str, commit: str) -> None:
             print(compose("logs", "--no-color", "--tail=60"), file=sys.stderr)
             raise
         finally:
+            # Also removes the anonymous volume of the object store, which only this run used.
+            compose("rm", "--stop", "--force", "--volumes", "objectstore")
             compose("down", "--timeout=40")
 
 

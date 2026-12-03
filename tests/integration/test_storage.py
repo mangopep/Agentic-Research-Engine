@@ -1,0 +1,518 @@
+"""Object storage against a real SeaweedFS and PostgreSQL.
+
+Its own Compose project and ports. The volumes it creates are removed afterwards.
+Run with `make test-stack`.
+"""
+
+import asyncio
+import contextlib
+import hashlib
+import os
+import subprocess
+import sys
+import time
+import tracemalloc
+import urllib.error
+import urllib.request
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from botocore.parsers import ResponseParserError
+
+from local_secrets import create
+from rag_engine.adapters.postgres import Database, DocumentStore
+from rag_engine.adapters.postgres.migrate import migrate
+from rag_engine.adapters.s3_store import S3ObjectStore
+from rag_engine.engine.core import errors
+from rag_engine.engine.core.documents import NewVersion
+from rag_engine.engine.core.storage import ObjectRef
+from rag_engine.engine.services.vault import DocumentVault
+
+pytestmark = pytest.mark.stack
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT = "rag-engine-storage-test"
+S3_PORT, DATABASE_PORT = 38333, 35433
+ENDPOINT = f"http://127.0.0.1:{S3_PORT}"
+BUCKET = "rag-documents"
+MIB = 1024 * 1024
+# Set before measuring: moving a 200 MiB object may add this much Python memory.
+MEMORY_LIMIT = 80 * MIB
+COMPOSE = (
+    "docker",
+    "compose",
+    f"--project-name={PROJECT}",
+    "--file=compose.yaml",
+    "--file=tests/integration/compose.test.yaml",
+    "--profile=app",
+)
+
+
+class Services:
+    def __init__(self, directory: Path) -> None:
+        create(directory)
+        self.directory = directory
+        self.environment = os.environ | {
+            "COMPOSE_SECRETS_DIR": str(directory),
+            "RAG_S3_PUBLISHED_PORT": str(S3_PORT),
+            "RAG_POSTGRES_PUBLISHED_PORT": str(DATABASE_PORT),
+        }
+
+    def secret(self, name: str) -> str:
+        return (self.directory / name).read_text()
+
+    def compose(self, *arguments: str) -> str:
+        done = subprocess.run(
+            [*COMPOSE, *arguments],
+            cwd=ROOT,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    def store(self, **changes: Any) -> S3ObjectStore:
+        options: dict[str, Any] = {
+            "endpoint": ENDPOINT,
+            "bucket": BUCKET,
+            "access_key": "rag-engine",
+            "secret_key": self.secret("rag_s3_secret_key"),
+            "max_bytes": 300 * MIB,
+            "timeout": 10,
+        }
+        return S3ObjectStore(**(options | changes))
+
+    def admin(self) -> S3ObjectStore:
+        return self.store(access_key="rag-admin", secret_key=self.secret("rag_s3_admin_secret_key"))
+
+    def database(self) -> dict[str, Any]:
+        return {
+            "host": "127.0.0.1",
+            "port": DATABASE_PORT,
+            "database": "rag",
+            "user": "rag",
+            "password": self.secret("rag_database_password"),
+        }
+
+
+@pytest.fixture(scope="module")
+def services(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Services]:
+    running = Services(tmp_path_factory.mktemp("storage") / "secrets")
+    try:
+        running.compose(
+            "up", "--detach", "--build", "--wait", "--wait-timeout=180", "postgres", "objectstore"
+        )
+        asyncio.run(migrate(**running.database()))
+        wait_until(lambda: asyncio.run(running.admin().create_bucket()))
+        yield running
+    finally:
+        running.compose("down", "--volumes", "--timeout=30")  # only what this project created
+
+
+def wait_until(action: Callable[[], object], seconds: float = 60) -> None:
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            action()
+        except (errors.EngineError, OSError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(1)
+        else:
+            return
+
+
+async def pieces(data: bytes, size: int = 64 * 1024) -> AsyncIterator[bytes]:
+    for start in range(0, len(data), size):
+        yield data[start : start + size]
+
+
+async def read(store: S3ObjectStore, ref: ObjectRef) -> bytes:
+    return b"".join([piece async for piece in store.get(ref)])
+
+
+def run(work: Awaitable[Any]) -> Any:
+    async def main() -> Any:
+        return await work
+
+    return asyncio.run(main())
+
+
+def test_round_trip_for_empty_small_and_multipart_objects(services: Services) -> None:
+    async def scenario() -> None:
+        store, collection = services.store(), uuid4()
+        for data in (b"", b"\x00\xff binary", os.urandom(20 * MIB + 7)):
+            stored = await store.put(collection, pieces(data))
+            assert stored.ref.sha256 == hashlib.sha256(data).hexdigest()
+            assert stored.size == len(data)
+            assert await read(store, stored.ref) == data
+        listed = [item async for item in store.list(collection)]
+        assert len(listed) == 3
+        await store.delete(listed[0].ref)
+        await store.delete(listed[0].ref)  # deleting again succeeds
+        assert await store.stat(listed[0].ref) is None
+        with pytest.raises(errors.NotFoundError):
+            await read(store, listed[0].ref)
+
+    run(scenario())
+
+
+def test_repeated_and_concurrent_uploads_leave_one_intact_object(services: Services) -> None:
+    async def scenario() -> None:
+        store, collection, data = services.store(), uuid4(), os.urandom(9 * MIB)
+        results = await asyncio.gather(*(store.put(collection, pieces(data)) for _ in range(8)))
+        assert len({r.ref for r in results}) == 1
+        assert [i.ref async for i in store.list(collection)] == [results[0].ref]
+        copies = await asyncio.gather(*(read(store, results[0].ref) for _ in range(8)))
+        assert all(copy == data for copy in copies)
+
+    run(scenario())
+
+
+def test_damaged_content_is_detected_and_repaired_by_storing_again(services: Services) -> None:
+    async def scenario() -> None:
+        store, collection = services.store(), uuid4()
+        stored = await store.put(collection, pieces(b"the real content"))
+        store._client.put_object(Bucket=BUCKET, Key=stored.ref.key, Body=b"something else!!")
+        with pytest.raises(errors.IntegrityError):
+            await read(store, stored.ref)
+        await store.put(collection, pieces(b"the real content"))
+        assert await read(store, stored.ref) == b"the real content"
+
+    run(scenario())
+
+
+def test_interrupted_cancelled_and_oversized_uploads_leave_nothing(services: Services) -> None:
+    async def scenario() -> None:
+        store, collection = services.store(max_bytes=12 * MIB), uuid4()
+
+        async def breaks() -> AsyncIterator[bytes]:
+            yield os.urandom(9 * MIB)
+            raise ConnectionResetError("source went away")
+
+        async def stalls() -> AsyncIterator[bytes]:
+            yield os.urandom(MIB)
+            await asyncio.sleep(60)
+
+        with pytest.raises(ConnectionResetError):
+            await store.put(collection, breaks())
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.5):
+                await store.put(collection, stalls())
+        with pytest.raises(errors.PayloadTooLargeError):
+            await store.put(collection, pieces(os.urandom(13 * MIB), MIB))
+        assert [i async for i in store.list(collection)] == []
+
+    run(scenario())
+
+
+def test_a_process_killed_while_uploading_leaves_no_object_and_its_parts_are_freed(
+    services: Services,
+) -> None:
+    collection = uuid4()
+    program = f"""
+import asyncio, os, uuid
+from rag_engine.adapters.s3_store import S3ObjectStore
+async def main():
+    store = S3ObjectStore(endpoint={ENDPOINT!r}, bucket={BUCKET!r}, access_key="rag-engine",
+                          secret_key=os.environ["KEY"], max_bytes=2**30)
+    async def content():
+        for _ in range(300):
+            yield os.urandom(1024 * 1024)
+    await store.put(uuid.UUID({str(collection)!r}), content())
+asyncio.run(main())
+"""
+    store = services.store()
+
+    def unfinished() -> list[Any]:
+        found = store._client.list_multipart_uploads(Bucket=BUCKET, Prefix=f"{collection}/")
+        return list(found.get("Uploads", []))
+
+    with subprocess.Popen(
+        [sys.executable, "-c", program],
+        env=os.environ | {"KEY": services.secret("rag_s3_secret_key")},
+    ) as child:
+        deadline = time.monotonic() + 60
+        while not unfinished():  # kill only once an upload is under way on the server
+            assert child.poll() is None, "the upload finished or failed before it could be killed"
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        child.kill()
+
+    async def listed() -> list[Any]:
+        return [item async for item in store.list(collection)]
+
+    assert run(listed()) == []
+    assert unfinished()
+    assert run(store.discard_partial_uploads(collection, datetime.now(UTC) - timedelta(hours=1))) == 0
+    assert run(store.discard_partial_uploads(collection, datetime.now(UTC) + timedelta(hours=1))) >= 1
+    assert unfinished() == []
+
+
+def test_large_objects_are_streamed_in_bounded_memory(services: Services) -> None:
+    async def scenario() -> None:
+        store, collection = services.store(), uuid4()
+        block = os.urandom(MIB)
+
+        async def content() -> AsyncIterator[bytes]:
+            for _ in range(200):
+                yield block
+
+        tracemalloc.start()
+        stored = await store.put(collection, content())
+        received = 0
+        async for piece in store.get(stored.ref):
+            received += len(piece)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert received == 200 * MIB
+        assert peak < MEMORY_LIMIT, f"peak {peak / MIB:.0f} MiB"
+        await store.delete(stored.ref)
+
+    run(scenario())
+
+
+def test_access_is_limited_to_what_the_engine_needs(services: Services) -> None:
+    async def scenario() -> None:
+        for wrong in (services.store(secret_key="x" * 32), services.store(access_key="nobody")):
+            with pytest.raises(errors.PermissionDeniedError):
+                await wrong.check()
+        engine, admin = services.store(), services.admin()
+        await admin._call(admin._client.create_bucket, Bucket="someone-elses")
+        await admin._call(admin._client.put_object, Bucket="someone-elses", Key="k", Body=b"private")
+        other = services.store(bucket="someone-elses")
+        client = engine._client
+        refused: tuple[Callable[[], Awaitable[Any]], ...] = (
+            lambda: other._call(other._client.get_object, Bucket="someone-elses", Key="k"),
+            lambda: other._call(other._client.list_objects_v2, Bucket="someone-elses"),
+            lambda: other._call(other._client.put_object, Bucket="someone-elses", Key="w", Body=b"x"),
+            lambda: engine._call(
+                client.copy_object,
+                Bucket=BUCKET,
+                Key="taken",
+                CopySource={"Bucket": "someone-elses", "Key": "k"},
+            ),
+            lambda: engine._call(client.create_bucket, Bucket="new-bucket"),
+            lambda: engine._call(client.delete_bucket, Bucket=BUCKET),
+            lambda: engine._call(client.put_bucket_policy, Bucket=BUCKET, Policy="{}"),
+            lambda: engine._call(client.put_bucket_acl, Bucket=BUCKET, ACL="public-read"),
+            lambda: engine._call(
+                client.put_bucket_versioning,
+                Bucket=BUCKET,
+                VersioningConfiguration={"Status": "Enabled"},
+            ),
+        )
+        for forbidden in refused:
+            with pytest.raises(errors.PermissionDeniedError):
+                await forbidden()
+        # SeaweedFS lets this identity ask for the bucket policy. There is none to disclose.
+        with pytest.raises(ClientError, match="NoSuchBucketPolicy"):
+            client.get_bucket_policy(Bucket=BUCKET)
+        assert [b["Name"] for b in client.list_buckets()["Buckets"]] == [BUCKET]
+        await engine.check()
+
+    run(scenario())
+
+
+def status(url: str, data: bytes | None = None, headers: dict[str, str] | None = None) -> int:
+    request = urllib.request.Request(url, data=data, headers=headers or {})  # noqa: S310  fixed local URL
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+            return int(response.status)
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
+def test_features_named_in_open_advisories_are_closed(services: Services) -> None:
+    """Anonymous access, token issuing and the table catalog; see docs/adr/0010-object-storage.md."""
+    assert status(f"{ENDPOINT}/") == 403
+    assert status(f"{ENDPOINT}/{BUCKET}") == 403
+    sts = b"Action=AssumeRole&Version=2011-06-15&RoleArn=arn:aws:iam::0:role/x&RoleSessionName=x"
+    assert status(f"{ENDPOINT}/", sts, {"Content-Type": "application/x-www-form-urlencoded"}) >= 400
+    tables = {"X-Amz-Target": "S3Tables.ListTableBuckets", "Content-Type": "application/x-amz-json-1.1"}
+    assert status(f"{ENDPOINT}/", b"{}", tables) in {401, 403, 404, 405, 501}
+    assert status(f"{ENDPOINT}/buckets") in {401, 403, 404}
+    engine = services.store()
+    with pytest.raises(ClientError):
+        engine._client.get_object_lock_configuration(Bucket=BUCKET)
+
+
+def test_only_the_s3_ports_listen_beyond_the_container_and_nothing_runs_as_root(services: Services) -> None:
+    listening = services.compose("exec", "-T", "objectstore", "netstat", "-ltn")
+    exposed = {
+        line.split()[3].rsplit(":", 1)[1]
+        for line in listening.splitlines()
+        if line.startswith("tcp") and not line.split()[3].startswith(("127.", "::1:"))
+    }
+    assert exposed == {"8333", "18333"}  # S3, and its gRPC port, which requires the signing key
+    assert services.compose("exec", "-T", "objectstore", "id", "-u").strip() == "10002"
+    search = "find / -xdev -type f -perm /6000 2>/dev/null; true"
+    assert services.compose("exec", "-T", "objectstore", "sh", "-c", search) == ""
+    logs = services.compose("logs", "--no-color", "objectstore")
+    for name in ("rag_s3_secret_key", "rag_s3_admin_secret_key", "objectstore_signing_key"):
+        assert services.secret(name) not in logs
+
+
+def test_an_outage_fails_in_bounded_time_and_content_survives_a_restart(services: Services) -> None:
+    async def put(data: bytes) -> ObjectRef:
+        return (await services.store().put(collection, pieces(data))).ref
+
+    collection = uuid4()
+    ref = run(put(b"survives"))
+    retries: list[None] = []
+    quick = services.store(timeout=1, max_attempts=2, on_retry=lambda: retries.append(None))
+    for break_it, mend_it in (("pause", "unpause"), ("stop", "start")):
+        services.compose(break_it, "objectstore")
+        try:
+            retries.clear()
+            started = time.monotonic()
+            with pytest.raises(errors.DependencyUnavailableError):
+                run(quick.check())
+            assert time.monotonic() - started < 15
+            assert len(retries) == 1  # two attempts were allowed
+        finally:
+            services.compose(mend_it, "objectstore")
+        wait_until(lambda: run(services.store(timeout=2).check()))
+        assert run(read(services.store(), ref)) == b"survives"
+    services.compose("restart", "--timeout=1", "objectstore")  # an unclean stop
+    wait_until(lambda: run(read(services.store(), ref)))
+    assert run(read(services.store(), ref)) == b"survives"
+
+
+def test_storage_and_database_stay_consistent_through_failures(services: Services) -> None:
+    async def scenario() -> None:
+        database = Database(**services.database(), timeout=3)
+        await database.open()
+        documents = DocumentStore(database)
+        store = services.store()
+        collection = await documents.ensure_collection(f"c-{uuid4()}")
+        later = DocumentVault(store, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+        vault = DocumentVault(store, documents)
+
+        def describe(ref: ObjectRef) -> NewVersion:
+            return NewVersion(
+                collection, "test", "paper", ref.sha256, "p", "c", datetime.now(UTC), object_key=ref.key
+            )
+
+        # Saved twice, as a duplicated job would: one document, one object.
+        first = await vault.save(collection, pieces(b"kept"), describe)
+        again = await vault.save(collection, pieces(b"kept"), describe)
+        assert first == again
+
+        # Stored, then recording fails.
+        def broken(ref: ObjectRef) -> NewVersion:
+            raise errors.DependencyUnavailableError("database is unavailable")
+
+        with pytest.raises(errors.DependencyUnavailableError):
+            await vault.save(collection, pieces(b"orphan"), broken)
+        assert (await vault.reconcile(collection)).removed == ()  # still within the grace period
+        result = await later.reconcile(collection)
+        assert (len(result.removed), result.missing) == (1, ())
+        assert await read(store, first[0]) == b"kept"
+
+        # The database is down: nothing is stored without a lock.
+        services.compose("pause", "postgres")
+        try:
+            with pytest.raises(errors.DependencyUnavailableError):
+                await vault.save(collection, pieces(b"nowhere"), describe)
+        finally:
+            services.compose("unpause", "postgres")
+        for _ in range(30):
+            with contextlib.suppress(errors.DependencyUnavailableError):
+                await database.check()
+                break
+            await asyncio.sleep(1)
+        assert [i.ref async for i in store.list(collection)] == [first[0]]
+
+        # Reconciliation waits for a save that is between its two steps.
+        gate = asyncio.Event()
+
+        async def slow() -> AsyncIterator[bytes]:
+            yield b"in flight"
+            await gate.wait()
+
+        saving = asyncio.create_task(vault.save(collection, slow(), describe))
+        await asyncio.sleep(0.5)
+        sweeping = asyncio.create_task(later.reconcile(collection))
+        await asyncio.sleep(0.5)
+        assert not sweeping.done()
+        gate.set()
+        ref, _ = await saving
+        await sweeping
+        assert await read(store, ref) == b"in flight"
+
+        # A recorded object that has vanished is reported, not hidden.
+        await store.delete(ref)
+        assert (await later.reconcile(collection)).missing == (ref.key,)
+        await database.close()
+
+    run(scenario())
+
+
+def test_the_engine_key_cannot_mint_tokens_or_reach_the_table_catalog(services: Services) -> None:
+    """GHSA-p983-2j86-34vj needs a session token to exist; GHSA-f27v-hgj3-g9xg a catalog lookup."""
+    session = boto3.session.Session(
+        aws_access_key_id="rag-engine",
+        aws_secret_access_key=services.secret("rag_s3_secret_key"),
+        region_name="us-east-1",
+    )
+    sts: Any = session.client("sts", endpoint_url=ENDPOINT)
+    role = "arn:aws:iam::000000000000:role/any"
+    statuses: list[int] = []
+    sts.meta.events.register(
+        "before-parse.sts", lambda response_dict, **_: statuses.append(response_dict["status_code"])
+    )
+    for issue in (
+        lambda: sts.assume_role(RoleArn=role, RoleSessionName="probe"),
+        sts.get_session_token,
+        lambda: sts.get_federation_token(Name="probe"),
+    ):
+        statuses.clear()
+        with pytest.raises(ResponseParserError):  # refused with an empty body: no credentials
+            issue()
+        assert set(statuses) == {405}
+    catalog: Any = session.client("s3tables", endpoint_url=ENDPOINT)
+    answers = []
+    for name in (BUCKET, "never-created"):
+        with pytest.raises(ClientError) as refused:
+            catalog.get_table_bucket(tableBucketARN=f"arn:aws:s3tables:us-east-1:000000000000:bucket/{name}")
+        answers.append(refused.value.response["ResponseMetadata"]["HTTPStatusCode"])
+    assert answers == [404, 404]  # no table bucket exists, and none can be made:
+    with pytest.raises(ClientError, match="AccessDenied"):
+        catalog.create_table_bucket(name="probe-tables")
+
+
+def test_as_many_saves_as_there_are_connections_do_not_starve_each_other(services: Services) -> None:
+    async def scenario() -> None:
+        database = Database(**services.database(), timeout=3)
+        await database.open()
+        documents = DocumentStore(database)
+        vault = DocumentVault(services.store(), documents)
+        collection = await documents.ensure_collection(f"c-{uuid4()}")
+        gate = asyncio.Event()
+
+        async def content(number: int) -> AsyncIterator[bytes]:
+            yield f"document {number}".encode()
+            await gate.wait()  # every save now holds its lock at once
+
+        def describe(ref: ObjectRef) -> NewVersion:
+            return NewVersion(
+                collection, "test", ref.sha256, ref.sha256, "p", "c", datetime.now(UTC), object_key=ref.key
+            )
+
+        saves = [asyncio.create_task(vault.save(collection, content(n), describe)) for n in range(5)]
+        await asyncio.sleep(1)
+        await database.check()  # other work still gets a connection
+        gate.set()
+        assert len(await asyncio.gather(*saves)) == 5
+        await database.close()
+
+    run(scenario())

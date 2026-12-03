@@ -102,6 +102,8 @@ def stack(secret_dir: Path) -> Iterator[None]:
         compose("up", "--detach", "--build", "--wait", "--wait-timeout=180")
         yield
     finally:
+        # Only the anonymous volumes of these containers: stored test objects.
+        compose("rm", "--stop", "--force", "--volumes", "objectstore")
         compose("down", "--timeout=40")
 
 
@@ -190,6 +192,7 @@ def observed(stack: None) -> Iterator[None]:
     finally:
         ENVIRONMENT["RAG_OTLP_ENDPOINT"] = ""
         ENVIRONMENT["RAG_TRACES_EXPORTER"] = "nop"
+        compose("rm", "--stop", "--force", "--volumes", "objectstore")
         compose(*everything, "down", "--timeout=40")
 
 

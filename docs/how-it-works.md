@@ -22,6 +22,7 @@ flowchart LR
 | Worker | Watches the database. Runs no jobs yet | `src/rag_engine/apps/worker.py` |
 | Migration step | Creates the [database schema](design/data.md), then exits | `src/rag_engine/apps/migrate.py` |
 | PostgreSQL | Database | `deploy/postgres/` |
+| SeaweedFS | [Object storage](design/storage.md) for raw documents. Nothing stores documents yet | `deploy/objectstore/` |
 | Collector, Prometheus, Grafana | Metrics, alerts, dashboard | `deploy/observability/` |
 | Jaeger | Request traces | `deploy/jaeger/` |
 
@@ -30,8 +31,8 @@ flowchart LR
 ```text
 src/rag_engine/
   engine/core/       shared types, errors, limits (no frameworks)
-  engine/services/   use cases (empty today)
-  adapters/          PostgreSQL, local files
+  engine/services/   use cases: storage consistency
+  adapters/          PostgreSQL, S3 storage, local files
   domains/           per-subject packs (empty today)
   apps/              API, worker, settings, logging, telemetry
 tests/               unit, architecture, tooling, docs, container tests

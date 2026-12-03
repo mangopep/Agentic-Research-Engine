@@ -10,6 +10,7 @@ A free, self-hostable engine for retrieval-augmented generation (RAG) and agents
 | Understand what runs today | [How it works](how-it-works.md) |
 | Install a release | [Install](production/install.md) |
 | See what each release contains | [Release history](releases/index.md) |
+| See every product requirement and its state | [Requirements](reference/requirements.md) |
 
 ## Implementation status
 
@@ -28,6 +29,7 @@ Each page states which of these it describes:
 | HTTP and dependency metrics, request traces, alerts, dashboard, [runbooks](production/runbooks.md) | Implemented |
 | [Database schema, migrations and job queue](design/data.md) (no job producers yet) | Implemented |
 | Release pipeline for images and Python packages | Implemented |
+| [Object storage](design/storage.md) on one node and its reconciliation (nothing ingests documents yet) | Implemented, with known gaps |
 | Documentation site | Implemented |
 | Ingestion, retrieval, generation, agents | Target design |
 | Model and agent telemetry, cloud deployment | Target design |

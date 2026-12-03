@@ -46,3 +46,20 @@ groups:
         annotations:
           summary: Requests are rejected as overload
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#requests-rejected
+      - alert: StorageOperationsFailing
+        expr: >-
+          sum(rate(rag_storage_operation_duration_seconds_count{outcome!~"ok|cancelled|not-found"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Object storage operations are failing
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-operations-failing
+      - alert: StoredObjectMissing
+        expr: >-
+          max_over_time(rag_storage_reconcile_missing_total[1h]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: A recorded document has no stored content
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#stored-object-missing

@@ -28,6 +28,8 @@ The image needs a PostgreSQL database and two secrets. It runs the API by defaul
 | `RAG_API_TOKEN` | At least 32 characters |
 | `RAG_DATABASE_HOST`, `RAG_DATABASE_PASSWORD` | Your database |
 
+Object storage is optional and not yet used to ingest documents; see [configuration](../design/configuration.md). It is not part of release 0.1.0.
+
 For the worker, run `python -m rag_engine.apps.worker`.
 
 ## Python package

@@ -61,7 +61,7 @@ curl -H "Authorization: Bearer $(cat .secrets/rag_api_token)" http://127.0.0.1:8
 docker compose --profile app down   # keeps your data
 ```
 
-`docker compose down --volumes` deletes the database. Use it only if you mean to.
+`docker compose down --volumes` deletes the database and stored documents. Use it only if you mean to.
 
 ## Next
 

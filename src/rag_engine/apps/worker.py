@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from rag_engine.apps import runtime, telemetry
+from rag_engine.apps.storage import store_from
 from rag_engine.engine.core.errors import DependencyUnavailableError
 
 log = logging.getLogger("rag_engine.worker")
@@ -93,7 +94,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         sys.exit(0 if is_healthy(HEARTBEAT, 3 * INTERVAL_SECONDS) else 1)
     settings = runtime.start(arguments)
     instruments = telemetry.configure(settings.otlp_endpoint, "rag-worker")
-    asyncio.run(_serve([runtime.database_from(settings)], instruments))
+    dependencies: list[runtime.Dependency] = [runtime.database_from(settings)]
+    if store := store_from(settings):
+        dependencies.append(store)
+    asyncio.run(_serve(dependencies, instruments))
 
 
 if __name__ == "__main__":

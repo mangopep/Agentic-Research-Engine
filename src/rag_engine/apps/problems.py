@@ -17,6 +17,7 @@ STATUS: dict[type[errors.EngineError], int] = {
     errors.ConflictError: 409,
     errors.PayloadTooLargeError: 413,
     errors.OverloadedError: 429,
+    errors.IntegrityError: 500,
     errors.DependencyUnavailableError: 503,
     errors.DependencyFailedError: 502,
     errors.DeadlineExceededError: 504,
@@ -31,7 +32,8 @@ def problem_details(error: BaseException, redactor: Redactor | None = None) -> t
     """
     status = next((STATUS[kind] for kind in type(error).__mro__ if kind in STATUS), 500)
     # Only errors with a mapped status have messages meant for clients.
-    known = error if isinstance(error, errors.EngineError) and status != 500 else errors.EngineError()
+    mapped = any(kind in STATUS for kind in type(error).__mro__)
+    known = error if isinstance(error, errors.EngineError) and mapped else errors.EngineError()
     redactor = redactor or Redactor()
     body: dict[str, Any] = {
         "type": TYPE_PREFIX + known.code,

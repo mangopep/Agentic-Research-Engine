@@ -106,10 +106,14 @@ local-secrets: ## Create missing secret files for Docker Compose (never overwrit
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
 	$(UV_RUN) pytest -m stack
 
+bench-storage: ## Load object storage and compare with targets (needs Docker)
+	$(UV_RUN) python scripts/bench_storage.py
+
 image: ## Build the project images for this machine
 	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
 	docker build --pull --tag rag-engine-postgres:local deploy/postgres
 	docker build --pull --tag rag-engine-jaeger:local deploy/jaeger
+	docker build --pull --tag rag-engine-objectstore:local deploy/objectstore
 
 scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and network)
 	$(UV_RUN) python scripts/install_tools.py trivy
@@ -118,6 +122,8 @@ scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and netw
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine:local
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-postgres:local
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/jaeger
+	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/objectstore
+	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-objectstore:local
 	.tools/trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile deploy/accepted/jaeger.yaml rag-engine-jaeger:local
 	$(UV_RUN) python scripts/scan_images.py linux/$$(docker version --format '{{.Server.Arch}}')
 
