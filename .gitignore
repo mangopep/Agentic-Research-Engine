@@ -18,6 +18,7 @@ htmlcov/
 # Documentation build
 /site/
 node_modules/
+/docs/assets/vendor/
 
 # Local configuration and secrets
 .env

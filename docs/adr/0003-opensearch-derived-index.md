@@ -2,6 +2,8 @@
 
 **Status:** Proposed
 
+**Implementation:** Not started.
+
 ## Context
 
 Hybrid search needs keyword and vector retrieval with filtering.
@@ -21,4 +23,13 @@ OpenSearch holds an index that can always be rebuilt. It is never authoritative.
 
 Good hybrid retrieval, at the price of memory and keeping two stores in step.
 
-**Revisit when:** Evaluation shows pgvector retrieval is good enough, or memory use excludes target machines.
+## Planned comparison with pgvector
+
+Not run yet. It needs working retrieval and an evaluation set.
+
+- Same corpus, chunks, embeddings, queries and hardware for both, behind the `SearchIndex` port.
+- Measure recall@k and nDCG (keyword, vector and hybrid, with and without access filters), p50 and p95 latency, concurrency, indexing time, memory and disk.
+- Agree the acceptable quality and latency margins **before** running it.
+- Publish configuration and results, whichever wins.
+
+**Revisit when:** the comparison meets the agreed margins for pgvector, or memory use excludes target machines.

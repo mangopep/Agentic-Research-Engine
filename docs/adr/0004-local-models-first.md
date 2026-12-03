@@ -2,6 +2,8 @@
 
 **Status:** Proposed
 
+**Implementation:** Not started.
+
 ## Context
 
 Core functions must not require a paid service or send data to a third party.

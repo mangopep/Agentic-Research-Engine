@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Implementation:** Implemented.
+
 ## Context
 
 The engine must stay independent of domains and providers, and review alone does not keep it so.

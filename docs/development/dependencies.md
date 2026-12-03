@@ -30,7 +30,7 @@ Security updates take priority over other upgrades.
 
 ## JavaScript tooling
 
-`tools/mermaid` validates diagrams and is never distributed. Its versions are locked in `package-lock.json`. `make licenses` does not cover it: licenses there are reviewed by hand, and `npm audit` checks vulnerabilities. One transitive package, `khroma`, declares no license in its metadata and is accepted as a development-only exception.
+`tools/mermaid` validates diagrams. Its versions are locked in `package-lock.json`. `make licenses` does not cover it: licenses there are reviewed by hand, and `npm audit` checks vulnerabilities. One transitive package, `khroma` 2.1.0, omits the license field in its metadata; its [license file](https://github.com/fabiospampinato/khroma/blob/master/license) is MIT. The Mermaid bundle served by the documentation site is distributed with Mermaid's MIT license beside it.
 
 ## Licenses
 

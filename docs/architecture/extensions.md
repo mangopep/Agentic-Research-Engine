@@ -41,7 +41,7 @@ A pack is chosen by configuration at startup. It is trusted code with the applic
 | A tool or policy | Behaviour configuration cannot express |
 | An engine change | Should never be needed; treat it as a design defect |
 
-The research pack uses an arXiv source and section-aware chunking. A local-files pack is the second, deliberately plain domain, used to catch research-specific assumptions.
+The planned research pack will use an arXiv source and section-aware chunking. A planned local-files pack is a second, deliberately plain domain, to catch research-specific assumptions.
 
 ## Ports
 
@@ -58,6 +58,7 @@ Ports are typed interfaces in `engine.core`.
 | `SearchIndex` | `upsert`, `delete`, `search(query, filters)` | Idempotent by chunk ID; applies filters inside the search |
 | `Repository` | Documents, jobs, runs, conversations | Transactional; lease-safe job claiming |
 | `BlobStore` | `put`, `get`, `delete` | Content-addressed and idempotent |
+| `WorkflowRunner` | `start`, `resume`, `cancel`, `state` | Runs an engine-defined workflow; checkpoints each step; enforces the step limit |
 | `Tool` | `name`, `input_schema`, `invoke` | Declares side effects, timeout and required permission |
 
 Rules for every adapter:
@@ -67,3 +68,12 @@ Rules for every adapter:
 - Pass the shared contract test suite for its port.
 
 A port is added only when a real implementation or test needs it. `Reranker` stays unimplemented until evaluation shows it helps.
+
+## Optional integrations
+
+Neither is required, and neither is built. Each is added only when there is a demonstrated need.
+
+| Integration | How it would attach | Core effect |
+|---|---|---|
+| Airflow | Calls the ingestion API to schedule or backfill; the built-in scheduler is turned off for those sources | None: no Airflow import or dependency |
+| Langfuse | Receives OpenTelemetry data from the collector | None: configuration only |

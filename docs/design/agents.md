@@ -27,7 +27,7 @@ stateDiagram-v2
 
 ## Harness
 
-The harness runs the workflow and is the only thing that can call tools or models for it.
+The harness is the engine's step logic and budgets, executed by a runner behind the `WorkflowRunner` port: LangGraph is the [proposed runner](../adr/0005-agent-orchestration.md). Only the harness calls tools or models for a run.
 
 | Concern | Rule |
 |---|---|

@@ -2,6 +2,8 @@
 
 **Status:** Proposed
 
+**Implementation:** Nothing to implement until a cache is justified.
+
 ## Context
 
 Repeated questions could be answered faster from a cache.

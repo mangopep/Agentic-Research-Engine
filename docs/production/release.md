@@ -6,7 +6,7 @@
 ## Release flow
 
 ```mermaid
-flowchart LR
+flowchart TB
     pr[Merged pull requests] --> rp[Release pull request<br/>version and changelog]
     rp -->|merge| build[Build amd64 and arm64]
     build --> stage[Push by digest,<br/>no public tag]

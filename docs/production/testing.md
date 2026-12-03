@@ -31,6 +31,10 @@ Each domain pack ships a versioned set of questions, the evidence that should be
 
 A model used as a judge is checked against human labels before its scores are trusted. Results record dataset, model, prompt, chunker and code versions. A change is compared with the current baseline; thresholds are set only after a baseline exists.
 
+## Planned comparisons
+
+Search backends are compared as set out in [ADR 0003](../adr/0003-opensearch-derived-index.md#planned-comparison-with-pgvector).
+
 ## Performance benchmarks
 
 Measure ingestion throughput per stage, retrieval latency, time to first token, total latency, concurrency before errors, and memory and disk use. Every result states hardware, models, corpus size and configuration. Results are comparable only when those match, so benchmarks do not run as pass/fail gates on shared CI runners.

@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Implementation:** Package boundaries exist. The processes do not.
+
 ## Context
 
 The system has interactive requests and slow background work, a small team and a single-host target.

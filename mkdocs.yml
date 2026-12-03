@@ -8,6 +8,7 @@ strict: true
 
 theme:
   name: material
+  custom_dir: overrides
   font: false # no requests to third-party font servers
   features:
     - navigation.sections
@@ -39,9 +40,9 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
-# Keep the same version as tools/mermaid/package.json.
+# Served by the site itself. Fetched by `make docs-assets` at the version in tools/mermaid.
 extra_javascript:
-  - https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js
+  - assets/vendor/mermaid.min.js
 
 validation:
   nav: { omitted_files: warn, not_found: warn }
@@ -79,7 +80,7 @@ nav:
       - "0002. PostgreSQL for records, job queue and run state": adr/0002-postgresql-source-of-truth.md
       - "0003. OpenSearch as a derived search index": adr/0003-opensearch-derived-index.md
       - "0004. Local models behind ports": adr/0004-local-models-first.md
-      - "0005. Engine-owned agent state machine": adr/0005-agent-state-machine.md
+      - "0005. LangGraph behind an orchestration adapter": adr/0005-agent-orchestration.md
       - "0006. OpenTelemetry first, Langfuse optional": adr/0006-opentelemetry-first.md
       - "0007. No answer cache at first": adr/0007-no-answer-cache.md
       - "0008. MkDocs Material for documentation": adr/0008-documentation-tooling.md
