@@ -228,8 +228,12 @@ Not tested: network loss in the middle of a download, a full disk, store data lo
 - Per-collection access control in the store.
 - Scheduled backup, backup encryption and retention. Manual [backup and restore](../production/runbooks.md#back-up-and-restore) is implemented and tested.
 - Scheduled reconciliation.
-- Uploads by an application process, and therefore storage metrics outside the reconcile command.
+- Uploads by an application process. Put, get and byte metrics are verified with a test script in the worker image, not by ingestion.
 - Temporary space and memory sizing of the worker for large uploads.
 - Distributed and cloud deployment.
+
+## Observability
+
+`make test-stack` verifies against the running stack: operation metrics including cancelled ones, retries, bytes, the latest reconciliation, the storage panels, both storage alerts firing and clearing, reconciliation traces with a correlation ID, secrets absent from logs and traces, and reconciliation working with the collector down. Not verified: alert delivery (none is configured) and dashboard rendering.
 
 Troubleshooting: [storage operations failing](../production/runbooks.md#storage-operations-failing) and [stored object missing](../production/runbooks.md#stored-object-missing).

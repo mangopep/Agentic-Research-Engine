@@ -12,6 +12,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -248,6 +250,158 @@ def test_losing_the_collector_costs_only_telemetry(observed: None, token: str) -
     finally:
         compose("--profile=observability", "start", "otel-collector")
     wait_for(lambda: bool(query('rag_dependency_up{job="rag-api"} == 1')), "metrics to resume", 90)
+
+
+# Runs in the worker image: storage work that no application process does yet, observed the
+# same way, including a cancelled operation.
+STORAGE_ACTIVITY = """
+import asyncio, uuid
+from rag_engine.apps import runtime, telemetry
+from rag_engine.apps.config import load_settings
+from rag_engine.apps.storage import ObservedStore, store_from
+from pathlib import Path
+
+async def main():
+    settings = load_settings(secrets_dir=Path("/run/secrets"))
+    instruments = telemetry.configure(settings.otlp_endpoint, "rag-activity")
+    store = ObservedStore(store_from(settings), instruments)
+
+    async def content():
+        yield b"observed" * 1000
+
+    async def stalls():
+        yield b"never finished"
+        await asyncio.sleep(60)
+
+    stored = await store.put(uuid.uuid4(), content())
+    async for _ in store.get(stored.ref):
+        pass
+    try:
+        async with asyncio.timeout(0.5):
+            await store.put(uuid.uuid4(), stalls())
+    except TimeoutError:
+        pass
+    await store.delete(stored.ref)
+    await instruments.close()
+
+asyncio.run(main())
+"""
+
+MISSING_RECORD = """
+WITH c AS (INSERT INTO collections (name) VALUES ('observability') RETURNING id),
+d AS (INSERT INTO documents (collection_id, source, external_id)
+      SELECT id, 'test', 'gone' FROM c RETURNING id, collection_id)
+INSERT INTO document_versions (document_id, content_hash, parser_version, chunker_version, object_key)
+SELECT id, repeat('a', 64), 'p', 'c', collection_id || '/' || repeat('a', 64) FROM d
+"""
+
+
+def has_data(expression: str) -> bool:
+    return bool(query(expression))
+
+
+def run_to_exit(expect: tuple[int, ...], *arguments: str) -> str:
+    done = subprocess.run(
+        [*COMPOSE, "run", "--rm", "--no-deps", *arguments],
+        cwd=ROOT,
+        env=ENVIRONMENT,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert done.returncode in expect, done.stdout + done.stderr
+    return done.stdout + done.stderr
+
+
+def reconcile(*expect: int) -> str:
+    return run_to_exit(
+        expect, "worker", "python", "-m", "rag_engine.apps.reconcile", "--secrets-dir", "/run/secrets"
+    )
+
+
+def sql(statement: str) -> str:
+    return compose("exec", "-T", "postgres", "psql", "-U", "rag", "-d", "rag", "-v",
+                   "ON_ERROR_STOP=1", "-tAc", statement)  # fmt: skip
+
+
+def jaeger_spans(service: str) -> str:
+    end = datetime.now(UTC)
+    window = {
+        "query.service_name": service,
+        "query.start_time_min": (end - timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+        "query.start_time_max": end.isoformat().replace("+00:00", "Z"),
+    }
+    return json.dumps(fetch(26686, "/api/v3/traces?" + urllib.parse.urlencode(window)))
+
+
+def test_storage_metrics_traces_and_panels_hold_real_data(observed: None, secret_dir: Path) -> None:
+    compose("run", "--rm", "migrate")
+    run_to_exit((0,), "worker", "python", "-c", STORAGE_ACTIVITY)
+    count = "rag_storage_operation_duration_seconds_count"
+    for operation, outcome in (("put", "ok"), ("get", "ok"), ("delete", "ok"), ("put", "cancelled")):
+        series = f'{count}{{operation="{operation}",outcome="{outcome}"}} > 0'
+        wait_for(partial(has_data, series), series, 60)
+    for direction in ("in", "out"):
+        assert query(f'rag_storage_transferred_bytes_total{{direction="{direction}"}} == 8000')
+    wait_for(lambda: bool(query(f'{count}{{operation="check",outcome="ok"}} > 0')), "worker checks")
+
+    sql("INSERT INTO collections (name) VALUES ('traced') ON CONFLICT DO NOTHING")
+    found = [json.loads(line) for line in reconcile(0).splitlines() if '"reconciled"' in line]
+    correlation = found[0]["request_id"]  # shared by the pass's logs and spans
+    assert correlation.startswith("reconcile-")
+    wait_for(lambda: bool(query('rag_storage_reconcile_last{result="failed"} == 0')), "the recorded run", 60)
+    assert query("rag_storage_reconcile_age_seconds < 300")
+    wait_for(lambda: "storage." in jaeger_spans("rag-reconcile"), "reconciliation spans", 60)
+    assert correlation in jaeger_spans("rag-reconcile")
+
+    password = (secret_dir / "grafana_admin_password").read_text()
+    panels = fetch(13000, "/api/dashboards/uid/rag-overview", password)["dashboard"]["panels"]
+    wanted = [p for p in panels if p["title"].startswith(("Storage", "Latest reconciliation"))]
+    assert len(wanted) == 4
+    for panel in wanted:
+        expression = panel["targets"][0]["expr"]
+        wait_for(partial(has_data, expression), f"data for {panel['title']}", 90)
+
+
+def test_storage_outage_counts_retries_and_raises_an_alert_that_clears(observed: None) -> None:
+    compose("stop", "objectstore")
+    try:
+        wait_for(lambda: "firing" in alert_states("StorageOperationsFailing"), "the alert to fire", 200)
+        assert query("rag_storage_retries_total > 0")
+        assert query('rag_dependency_up{job="rag-worker",dependency="storage"} == 0')
+    finally:
+        compose("start", "objectstore")
+    wait_for(lambda: not alert_states("StorageOperationsFailing"), "the alert to clear", 240)
+
+
+def test_missing_content_raises_an_alert_that_clears(observed: None) -> None:
+    compose("run", "--rm", "migrate")
+    sql(MISSING_RECORD)
+    reconcile(2)
+    wait_for(lambda: "firing" in alert_states("StoredObjectMissing"), "the alert to fire", 90)
+    sql("UPDATE documents SET deleted_at = now() - interval '2 days' WHERE external_id = 'gone'")
+    reconcile(0)
+    wait_for(lambda: not alert_states("StoredObjectMissing"), "the alert to clear", 90)
+
+
+def test_storage_work_goes_on_without_the_collector_and_nothing_leaks_secrets(
+    observed: None, secret_dir: Path
+) -> None:
+    traces = jaeger_spans("rag-reconcile") + jaeger_spans("rag-worker")
+    compose("--profile=observability", "stop", "otel-collector")
+    try:
+        started = time.monotonic()
+        reconcile(0)
+        assert time.monotonic() - started < 90
+    finally:
+        compose("--profile=observability", "start", "otel-collector")
+    logs = compose("--profile=observability", "--profile=traces", "logs", "--no-color")
+    for path in secret_dir.iterdir():
+        if path.name == "objectstore_ca" or path.name == "objectstore_tls_cert":
+            continue  # public certificates
+        value = path.read_text().strip()
+        assert value not in logs, f"{path.name} appears in logs"
+        assert value not in traces, f"{path.name} appears in traces"
 
 
 def test_database_outage_raises_an_alert_that_clears(observed: None) -> None:
