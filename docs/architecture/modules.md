@@ -1,7 +1,7 @@
 # Modules and Boundaries
 
 !!! success "Status: implemented"
-    The boundaries and their checks exist. The packages contain no functionality yet; the *Contains* column says what each is for.
+    The boundaries and their checks exist. Apart from the shared runtime (errors, request context and limits in `engine.core`; settings, logging and error responses in `apps`), the packages contain no functionality yet.
 
 The code is one installable package, `rag_engine`. For the system design, see the [architecture overview](index.md).
 
@@ -26,6 +26,7 @@ An arrow means "may import". Imports may skip layers downwards, so `apps` may al
 | `engine.services` | Use cases and agent runtime | `engine.core`, `engine.services` |
 | `adapters.<name>` | One provider implementation | `engine.core`, itself |
 | `domains.<name>` | One domain's configuration, schemas, prompts, policies and tools | `engine`, itself |
+| `apps` | Shared runtime: settings, logging, error responses | `engine` |
 | `apps.<name>` | One entry point; chooses the domain pack and adapters | Anything above |
 
 ## Why

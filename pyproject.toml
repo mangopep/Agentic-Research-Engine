@@ -13,7 +13,10 @@ authors = [{ name = "mangopep" }]
 # One minor version: a single interpreter is tested. Widen when CI covers more.
 requires-python = ">=3.12,<3.13"
 # Runtime dependencies are added by the change that first imports them.
-dependencies = []
+dependencies = [
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.10,<3",
+]
 # Blocks accidental upload to PyPI before a release process exists.
 classifiers = ["Private :: Do Not Upload"]
 
@@ -82,6 +85,7 @@ select = [
 
 [tool.mypy]
 strict = true
+plugins = ["pydantic.mypy"]
 python_version = "3.12"
 files = ["src", "scripts", "tests"]
 mypy_path = ["scripts"]

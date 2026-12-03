@@ -244,7 +244,7 @@ docs/                       technical documentation
 tools/                      documentation checks
 ```
 
-The packages under `src/rag_engine` define boundaries and do not contain functionality yet.
+The packages under `src/rag_engine` define boundaries. So far they contain only the shared runtime foundation.
 
 ## Engineering targets
 

@@ -1,7 +1,25 @@
 # API Contracts
 
-!!! info "Status: target design"
-    No HTTP API exists. Paths may change before the first release.
+!!! info "Status: partly implemented"
+    The error format exists as a library. No HTTP API or endpoint exists, and paths may change.
+
+## Errors, implemented
+
+Problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), media type `application/problem+json`: `type`, `title`, `status`, `detail`, `retryable`, plus `instance` and `request_id` within a request, and `errors` or `retry_after_seconds` where relevant.
+
+| `type` after `urn:rag-engine:error:` | Status |
+|---|---|
+| `invalid-input` | 422 |
+| `authentication-required` | 401 |
+| `permission-denied` | 403 |
+| `not-found` | 404 |
+| `conflict` | 409 |
+| `payload-too-large` | 413 |
+| `overloaded` | 429 |
+| `dependency-unavailable` | 503 |
+| `dependency-failed` | 502 |
+| `deadline-exceeded` | 504 |
+| `internal-error` | 500, with no internal detail |
 
 ## Endpoints
 
@@ -21,7 +39,7 @@
 ## Conventions
 
 - JSON with typed schemas; unknown request fields are rejected.
-- Errors use [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a stable type, and never include stack traces.
+- Errors use the format above and never include stack traces.
 - Requests that create work accept `Idempotency-Key`.
 - Lists use cursor pagination.
 - Every response carries a request ID.

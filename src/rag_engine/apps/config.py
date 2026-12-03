@@ -1,0 +1,93 @@
+"""Typed settings shared by the entry points.
+
+Precedence, highest first: environment variables, an env file, a directory of secret files, defaults.
+No file is read unless the caller names it, so a `.env` in the working directory has no effect.
+"""
+
+import ipaddress
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
+
+from rag_engine.engine.core.errors import EngineError
+from rag_engine.engine.core.limits import Limits
+
+PREFIX = "RAG_"
+MIN_TOKEN_LENGTH = 32
+
+
+class ConfigurationError(EngineError):
+    code = "configuration-error"
+    title = "Invalid configuration"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix=PREFIX,
+        env_nested_delimiter="__",
+        extra="forbid",
+        frozen=True,
+        # Error messages must not repeat a rejected value: it may be a secret.
+        hide_input_in_errors=True,
+    )
+
+    environment: Literal["development", "test", "production"] = "production"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    bind_host: str = "127.0.0.1"
+    port: int = Field(default=8000, ge=1, le=65535)
+    api_token: SecretStr | None = Field(default=None, min_length=MIN_TOKEN_LENGTH)
+    limits: Limits = Limits()
+
+    @model_validator(mode="after")
+    def require_token_beyond_this_machine(self) -> "Settings":
+        if not is_loopback(self.bind_host) and self.api_token is None:
+            raise ValueError(
+                f"{PREFIX}API_TOKEN is required when {PREFIX}BIND_HOST is not a loopback address"
+            )
+        return self
+
+    def secret_values(self) -> tuple[str, ...]:
+        """Values the log redactor must never let through."""
+        return (self.api_token.get_secret_value(),) if self.api_token else ()
+
+
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def unknown_variables(environ: Mapping[str, str]) -> list[str]:
+    """Prefixed variables that match no setting, which are almost always typing mistakes."""
+    known = set(Settings.model_fields)
+    return sorted(
+        name
+        for name in environ
+        if name.upper().startswith(PREFIX) and name[len(PREFIX) :].lower().split("__")[0] not in known
+    )
+
+
+def load_settings(env_file: Path | None = None, secrets_dir: Path | None = None) -> Settings:
+    """Build and validate settings, or raise ConfigurationError naming every problem."""
+    if unknown := unknown_variables(os.environ):
+        raise ConfigurationError(f"unknown settings: {', '.join(unknown)}")
+    for path in (env_file, secrets_dir):
+        if path is not None and not path.exists():
+            raise ConfigurationError(f"configuration path does not exist: {path}")
+    try:
+        return Settings(_env_file=env_file, _secrets_dir=secrets_dir)
+    except ValidationError as error:
+        problems = (
+            f"{'.'.join(map(str, item['loc'])) or 'settings'}: {item['msg']}"
+            for item in error.errors(include_input=False)
+        )
+        raise ConfigurationError("; ".join(problems)) from None
+    except SettingsError as error:
+        raise ConfigurationError(str(error)) from None

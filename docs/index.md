@@ -14,6 +14,7 @@ No release has been published. Each page states which of these it describes:
 | Package boundaries and their enforcement | Implemented |
 | Developer tooling, continuous integration, supply-chain checks | Implemented |
 | Documentation build and checks | Implemented |
+| Runtime foundation: settings, logging, error format (not yet used by a running service) | Implemented |
 | API, worker, ingestion, retrieval, generation, agents | Target design |
 | Observability, deployment, releases, published images | Target design |
 
