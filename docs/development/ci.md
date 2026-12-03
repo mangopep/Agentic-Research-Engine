@@ -50,4 +50,4 @@ The BuildKit image is pinned by digest in the release workflow. Dependabot updat
 
 ## Not included
 
-CI scans the images on pull requests, and the release workflow scans the images it is about to publish. Published images are not rescanned. Trivy does not analyse Compose files. The PostgreSQL image is the official one with Alpine security updates applied and its `gosu` helper removed; it is built and scanned like the application image.
+CI scans the images on pull requests, and the release workflow scans the images it is about to publish. Published images are not rescanned. Trivy does not analyse Compose files. The PostgreSQL image is the official one with Alpine security updates applied and its `gosu` helper removed; it is built and scanned like the application image. The Jaeger image gets the same updates. The remaining third-party images are scanned as published, with [documented exceptions](../production/security.md#accepted-image-findings) that expire.

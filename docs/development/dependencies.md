@@ -51,3 +51,13 @@ Prefer a dependency to copying. If copying is necessary, confirm the license per
 ## Models and data
 
 Model weights, datasets and documents have their own terms, separate from this project's license. Do not commit them unless redistribution is clearly permitted. Operators are responsible for the terms of whatever they download or index.
+
+## Grafana
+
+Grafana is licensed [AGPL-3.0](https://github.com/grafana/grafana/blob/main/LICENSE). It is accepted as an optional service under these conditions:
+
+- The Compose file refers to the official image by digest. Whoever runs it downloads it from its publisher.
+- It is not modified, rebuilt, linked into the application or included in any image or package this project distributes.
+- The project supplies only configuration and a dashboard definition.
+
+Anyone who modifies Grafana and lets others use it over a network, or who redistributes it, takes on AGPL obligations, including offering the corresponding source. This is a summary, not legal advice.

@@ -1,0 +1,24 @@
+# Accepted until the date shown. Reasons: docs/production/security.md#accepted-image-findings
+vulnerabilities:
+  - id: CVE-2026-107494
+    expired_at: 2027-01-15
+  - id: CVE-2026-111943
+    expired_at: 2027-01-15
+  - id: CVE-2026-124709
+    expired_at: 2027-01-15
+  - id: CVE-2026-137181
+    expired_at: 2027-01-15
+  - id: CVE-2026-140044
+    expired_at: 2027-01-15
+  - id: CVE-2026-21728
+    expired_at: 2027-01-15
+  - id: CVE-2026-28377
+    expired_at: 2027-01-15
+  - id: CVE-2026-78661
+    expired_at: 2027-01-15
+  - id: CVE-2026-78667
+    expired_at: 2027-01-15
+  - id: CVE-2026-78669
+    expired_at: 2027-01-15
+  - id: CVE-2026-97031
+    expired_at: 2027-01-15
