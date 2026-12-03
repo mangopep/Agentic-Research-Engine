@@ -59,6 +59,13 @@ jobs:
           GH_TOKEN: ${{ github.token }} # read-only, and visible to this step alone
         run: make workflows
 
+      - name: Set up Node.js
+        if: matrix.runner == 'ubuntu-24.04'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
       - name: Check diagrams
         if: matrix.runner == 'ubuntu-24.04'
         run: make diagrams

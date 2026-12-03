@@ -40,8 +40,6 @@ A faulty release is never replaced. It is marked and followed by a new version.
 
 The site will be published with GitHub Pages. Nothing is deployed yet.
 
-**Blocker:** the served Mermaid bundle contains KaTeX 0.16.47, with advisory [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7). It must be resolved before the first deployment.
-
 1. Pull requests build and check the site, with read-only permissions.
 2. After a merge to `main` passes checks, a build job uploads the site as a Pages artifact.
 3. A separate deploy job, in a protected `github-pages` environment, is the only one allowed to publish.
