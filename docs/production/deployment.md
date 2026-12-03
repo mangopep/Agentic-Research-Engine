@@ -14,6 +14,8 @@ curl -H "Authorization: Bearer $(cat .secrets/rag_api_token)" http://127.0.0.1:8
 docker compose --profile app down   # keeps the database volume
 ```
 
+A `migrate` container applies the [database schema](../design/data.md) and exits before the API and worker start. If it fails, they do not start: read `docker compose logs migrate`.
+
 Ports are published on `127.0.0.1` only. API and worker containers run as an unprivileged user, with a read-only filesystem and no Linux capabilities. `.env.example` lists optional overrides. How the parts connect: [how it works](../how-it-works.md).
 
 Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the data.

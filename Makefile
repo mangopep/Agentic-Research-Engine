@@ -15,7 +15,7 @@ RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
-	audit licenses workflows dist smoke docs-assets docs docs-build docs-check diagrams \
+	audit licenses workflows dist smoke bench-database docs-assets docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
 ##@ Setup
@@ -123,6 +123,9 @@ scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and netw
 
 smoke: ## Start the built image, check health and version, stop it (after make image)
 	$(UV_RUN) python scripts/smoke_image.py $$(git rev-parse HEAD)
+
+bench-database: ## Load-test the database layer against its targets (needs Docker)
+	$(UV_RUN) python scripts/bench_database.py
 
 ##@ Documentation
 docs-assets: ## Fetch the pinned Mermaid bundle the site serves
