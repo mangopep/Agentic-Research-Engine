@@ -11,7 +11,7 @@ Trivy reports 53 HIGH rows for each architecture. Each row is one package and on
 
 | CVE | Packages (version) | Needs | In this image | Exposure | Action |
 |---|---|---|---|---|---|
-| CVE-2026-76642, -78409, -78410 | util-linux family (2.41.5-0+deb13u1) | A local user and a matching `/etc/fstab` entry | `mount` is present and set-user-ID; `fstab` is empty | Very low | Remove set-user-ID bits |
+| CVE-2026-76642, -78409, -78410 | util-linux family (2.41.5-0+deb13u1) | A local user and a matching `/etc/fstab` entry | `mount` is present and set-user-ID; `fstab` is empty | Very low | Set-user-ID bits removed on `main`; ships in the next release |
 | CVE-2026-78408 | util-linux family | A privileged operator running `nsenter --join-cgroup` | `nsenter` present, never run | Very low | None |
 | CVE-2026-119373, -119374, -119379 | libsqlite3-0 (3.46.1-7+deb13u2) | Attacker-supplied database or changeset | Library present, never loaded | Very low | Recheck if any dependency starts using SQLite |
 | CVE-2026-107494, -124709 | OpenSSL (3.5.9-1~deb13u1) | A QUIC connection | `libssl` loaded; neither Python nor the server speaks QUIC | Very low | Update with the base image |
@@ -22,7 +22,7 @@ Trivy reports 53 HIGH rows for each architecture. Each row is one package and on
 
 ## What limits exposure
 
-The process runs as user 10001. The Compose file also drops all capabilities, forbids gaining privileges and mounts the filesystem read-only. **If you run the image another way, apply the same settings.**
+The process runs as user 10001. On `main`, no program in the image can change user. The Compose file also drops all capabilities, forbids gaining privileges and mounts the filesystem read-only. **If you run the image another way, apply the same settings.**
 
 ## Alternative base
 
