@@ -35,6 +35,13 @@ class Telemetry:
             "rag.http.server.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
         )
         self._up = meter.create_gauge("rag.dependency.up")
+        self._storage = meter.create_histogram(
+            "rag.storage.operation.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._stored = meter.create_counter("rag.storage.transferred", unit="By")
+        self._removed = meter.create_counter("rag.storage.reconcile.removed")
+        self._missing = meter.create_counter("rag.storage.reconcile.missing")
+        self._retries = meter.create_counter("rag.storage.retries")
 
     @contextmanager
     def span(self, name: str) -> Iterator[trace.Span]:
@@ -51,6 +58,19 @@ class Telemetry:
         self._duration.record(
             seconds, {"http.request.method": method, "http.route": route, "http.response.status_code": status}
         )
+
+    def storage_finished(self, operation: str, outcome: str, seconds: float) -> None:
+        self._storage.record(seconds, {"operation": operation, "outcome": outcome})
+
+    def stored_bytes(self, direction: str, size: int) -> None:
+        self._stored.add(size, {"direction": direction})
+
+    def storage_retried(self) -> None:
+        self._retries.add(1)
+
+    def reconciled(self, removed: int, missing: int) -> None:
+        self._removed.add(removed)
+        self._missing.add(missing)
 
     async def check(self, dependency: runtime.Dependency) -> None:
         """Check a dependency and record whether it answered."""

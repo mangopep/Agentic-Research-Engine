@@ -61,6 +61,13 @@ class PayloadTooLargeError(EngineError):
     title = "Payload too large"
 
 
+class IntegrityError(EngineError):
+    """Stored data is not what it should be. Retrying will not repair it."""
+
+    code = "integrity-error"
+    title = "Data integrity error"
+
+
 class OverloadedError(EngineError):
     """Rejected to protect the service. The caller may retry later."""
 

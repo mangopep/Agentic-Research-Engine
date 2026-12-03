@@ -1,24 +1,24 @@
 # Deployment
 
 !!! info "Status: partly implemented"
-    A local Compose stack with the API, worker and PostgreSQL exists. An optional observability profile exists ([runbooks](runbooks.md)). Released images are described in [install](install.md). Everything else on this page is target design; cloud mappings are unverified.
+    A local Compose stack with the API, worker, PostgreSQL and object storage exists. An optional observability profile exists ([runbooks](runbooks.md)). Released images are described in [install](install.md). Everything else on this page is target design; cloud mappings are unverified.
 
 ## Run the local stack, implemented
 
 ```sh
 make local-secrets                  # once; writes .secrets/, never overwrites
 docker compose up -d                # PostgreSQL only, for running code on the host
-docker compose --profile app up -d --build --wait   # plus API and worker
+docker compose --profile app up -d --build --wait   # plus API, worker and object storage
 curl http://127.0.0.1:8000/health/ready
 curl -H "Authorization: Bearer $(cat .secrets/rag_api_token)" http://127.0.0.1:8000/version
-docker compose --profile app down   # keeps the database volume
+docker compose --profile app down   # keeps the data volumes
 ```
 
 A `migrate` container applies the [database schema](../design/data.md) and exits before the API and worker start. If it fails, they do not start: read `docker compose logs migrate`.
 
 Ports are published on `127.0.0.1` only. API and worker containers run as an unprivileged user, with a read-only filesystem and no Linux capabilities. `.env.example` lists optional overrides. How the parts connect: [how it works](../how-it-works.md).
 
-Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the data.
+`make local-secrets` adds any secrets introduced by an upgrade and never changes existing ones. Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the database and stored documents. The [object storage page](../design/storage.md) describes the store.
 
 | Symptom | Check |
 |---|---|

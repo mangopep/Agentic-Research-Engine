@@ -1,4 +1,4 @@
-"""`python -m rag_engine.apps.migrate`: bring the database schema up to date, then exit."""
+"""`python -m rag_engine.apps.migrate`: prepare the database schema and storage bucket, then exit."""
 
 import asyncio
 import logging
@@ -6,6 +6,7 @@ import sys
 
 from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.apps.runtime import argument_parser, start
+from rag_engine.apps.storage import store_from
 
 log = logging.getLogger("rag_engine.migrate")
 
@@ -27,6 +28,13 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("migration failed; the schema is unchanged")
         return 1
     log.info("schema is up to date")
+    try:
+        if store := store_from(settings, admin=True):
+            asyncio.run(store.create_bucket())
+            log.info("storage bucket is ready")
+    except Exception:
+        log.exception("could not prepare object storage")
+        return 1
     return 0
 
 

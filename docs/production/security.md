@@ -60,6 +60,10 @@ Documents and their access rules, questions and conversations, credentials, the 
 
 Protection from a malicious operator or host administrator, and multi-tenant isolation strong enough for mutually hostile tenants.
 
+## Object storage
+
+Controls, remaining risks and the SeaweedFS advisory review are on the [object storage page](../design/storage.md#security).
+
 ## Findings without a fix
 
 The application image is built on Debian. At release 0.1.0 it had 13 distinct HIGH CVEs with no fixed package. The release gate blocks only findings that have a fix. Each was [assessed](vulnerabilities.md).

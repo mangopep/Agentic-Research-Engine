@@ -1,9 +1,16 @@
-# Test override: the database lives in memory, so tests create and delete no volume.
+# Test override: the database lives in memory. Object storage gets a throwaway anonymous
+# volume, because its restart test needs content to survive; tests remove it afterwards.
 services:
   postgres:
     volumes:
       - type: tmpfs
         target: /var/lib/postgresql
+    restart: "no"
+  objectstore:
+    ports: ["127.0.0.1:${RAG_S3_PUBLISHED_PORT:-18333}:8333"]
+    volumes:
+      - type: volume
+        target: /data
     restart: "no"
   prometheus:
     volumes:
@@ -12,3 +19,8 @@ services:
         tmpfs:
           mode: 0o1777
     restart: "no"
+
+# A published port needs a network with outside access; only tests do this.
+networks:
+  storage:
+    internal: false

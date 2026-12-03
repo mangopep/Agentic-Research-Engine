@@ -62,6 +62,7 @@ nav:
       - Domain packs and extensions: architecture/extensions.md
   - System design:
       - Ingestion: design/ingestion.md
+      - Object storage: design/storage.md
       - Retrieval and generation: design/retrieval.md
       - Agents: design/agents.md
       - Data, consistency and recovery: design/data.md
@@ -83,6 +84,7 @@ nav:
       - Documentation: development/documentation.md
   - Reference:
       - Python: reference/python.md
+      - Requirements: reference/requirements.md
   - Decisions:
       - Index: adr/index.md
       - "0001. Modular monolith with API and worker processes": adr/0001-modular-monolith.md
@@ -94,3 +96,4 @@ nav:
       - "0007. No answer cache at first": adr/0007-no-answer-cache.md
       - "0008. MkDocs Material for documentation": adr/0008-documentation-tooling.md
       - "0009. Enforced boundaries in one package": adr/0009-enforced-package-boundaries.md
+      - "0010. SeaweedFS for local object storage": adr/0010-object-storage.md

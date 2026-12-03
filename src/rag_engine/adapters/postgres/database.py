@@ -7,7 +7,7 @@ recovers when it returns, without a restart.
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 import asyncpg
@@ -24,10 +24,16 @@ class Database:
         self._options = {"host": host, "port": port, "database": database, "user": user, "password": password}
         self._timeout = timeout
         self._pool: asyncpg.Pool | None = None
+        # Long-held locks have their own connections, so they never starve the work done under them.
+        self._lock_pool: asyncpg.Pool | None = None
 
     async def open(self) -> None:
         """Create the pool without connecting."""
-        self._pool = await asyncpg.create_pool(
+        self._pool = await self._create_pool()
+        self._lock_pool = await self._create_pool()
+
+    async def _create_pool(self) -> asyncpg.Pool:
+        return await asyncpg.create_pool(
             min_size=0,
             max_size=5,
             timeout=self._timeout,
@@ -36,16 +42,23 @@ class Database:
             **self._options,
         )
 
-    @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[Any]:
+    def transaction(self) -> AbstractAsyncContextManager[Any]:
         """One connection in one READ COMMITTED transaction, rolled back if the block raises.
 
         Waiting for a pooled connection is bounded, so exhaustion fails instead of queueing forever.
         """
-        if self._pool is None:
+        return self._transaction(self._pool)
+
+    def lock_transaction(self) -> AbstractAsyncContextManager[Any]:
+        """A transaction for holding a lock while `transaction` is used for the work."""
+        return self._transaction(self._lock_pool)
+
+    @asynccontextmanager
+    async def _transaction(self, pool: asyncpg.Pool | None) -> AsyncIterator[Any]:
+        if pool is None:
             raise DependencyUnavailableError("database is not open")
         try:
-            async with self._pool.acquire(timeout=self._timeout) as connection, connection.transaction():
+            async with pool.acquire(timeout=self._timeout) as connection, connection.transaction():
                 yield connection
         except (
             OSError,
@@ -72,14 +85,14 @@ class Database:
 
     async def close(self) -> None:
         """Close gracefully, and abandon connections that do not answer in time."""
-        pool, self._pool = self._pool, None
-        if pool is None:
-            return
-        try:
-            async with asyncio.timeout(self._timeout):
-                await pool.close()
-        except TimeoutError:
-            pool.terminate()
+        pools = [pool for pool in (self._pool, self._lock_pool) if pool is not None]
+        self._pool = self._lock_pool = None
+        for pool in pools:
+            try:
+                async with asyncio.timeout(self._timeout):
+                    await pool.close()
+            except TimeoutError:
+                pool.terminate()
 
 
 async def _configure(connection: Any) -> None:

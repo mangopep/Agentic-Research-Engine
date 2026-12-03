@@ -4,7 +4,8 @@ A new version is prepared beside the active one and switched in by a single tran
 readers see the old version or the new one, never a mixture.
 """
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
@@ -68,6 +69,11 @@ class DocumentStore:
                 name,
             )
         return collection_id
+
+    async def collection_ids(self) -> list[UUID]:
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch("SELECT id FROM collections ORDER BY created_at")
+        return [row["id"] for row in rows]
 
     async def register_version(self, version: NewVersion) -> RegisteredVersion:
         """Record a version. It becomes the latest unless a later reading is already recorded.
@@ -164,6 +170,29 @@ class DocumentStore:
                 "WHERE id = $1 AND deleted_at IS NULL",
                 document_id,
             )
+
+    async def referenced_object_keys(self, collection_id: UUID) -> set[str]:
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT v.object_key FROM document_versions v JOIN documents d ON d.id = v.document_id "
+                "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.object_key IS NOT NULL",
+                collection_id,
+            )
+        return {row["object_key"] for row in rows}
+
+    @asynccontextmanager
+    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[None]:
+        """An advisory lock held by an open transaction, so it is released if the process dies.
+
+        It occupies one of the connections reserved for locks while held.
+        """
+        function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+        async with self._database.lock_transaction() as connection:
+            await connection.execute(
+                f"SELECT {function}(hashtextextended($1, 0))",  # one of two constants
+                str(collection_id),
+            )
+            yield
 
     async def active_chunks(self, ids: Sequence[str], collection_ids: Sequence[UUID]) -> list[StoredChunk]:
         """The requested chunks that are current and in an allowed collection, in the order asked.

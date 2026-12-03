@@ -54,14 +54,37 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Raw document bytes. Only its S3 port listens, on a network without outside access.
+  objectstore:
+    profiles: [app]
+    image: rag-engine-objectstore:local
+    build: ./deploy/objectstore
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    pids_limit: 512
+    volumes: [objects:/data]
+    secrets: [objectstore_identities, objectstore_signing_key]
+    networks: [storage]
+    restart: unless-stopped
+    stop_grace_period: 30s
+
   migrate: # runs once and exits; the other processes start after it succeeds
     <<: *app
     command: [python, -m, rag_engine.apps.migrate, --secrets-dir, /run/secrets]
+    environment:
+      <<: *app-environment
+      RAG_S3_ENDPOINT: http://objectstore:8333
     depends_on:
       postgres:
         condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    networks: [default, storage]
     restart: "no"
-    secrets: [rag_database_password]
+    secrets: [rag_database_password, rag_s3_admin_secret_key]
 
   api:
     <<: *app
@@ -86,7 +109,11 @@ services:
   worker:
     <<: *app
     command: [python, -m, rag_engine.apps.worker, --secrets-dir, /run/secrets]
-    secrets: [rag_database_password]
+    environment:
+      <<: *app-environment
+      RAG_S3_ENDPOINT: http://objectstore:8333
+    networks: [default, storage]
+    secrets: [rag_database_password, rag_s3_secret_key]
     healthcheck:
       test: [CMD, python, -m, rag_engine.apps.worker, --healthcheck]
       interval: 10s
@@ -159,11 +186,22 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_api_token
   grafana_admin_password:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/grafana_admin_password
+  rag_s3_secret_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_secret_key
+  rag_s3_admin_secret_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_admin_secret_key
+  objectstore_identities:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_identities
+  objectstore_signing_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_signing_key
 
 networks:
   default:
   traces:
+  storage:
+    internal: true # nothing on it can reach, or be reached from, outside the host
 
 volumes:
   pgdata:
+  objects:
   prometheus-data:
