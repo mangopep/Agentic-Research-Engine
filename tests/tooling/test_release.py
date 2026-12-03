@@ -133,11 +133,11 @@ def test_rejects_checks_that_did_not_succeed(response: dict[str, Any]) -> None:
 def test_required_check_names_match_the_workflows() -> None:
     ci = (WORKFLOWS / "ci.yml").read_text()
     codeql = (WORKFLOWS / "codeql.yml").read_text()
-    runners = re.search(r"runner: \[(.+)\]", ci)
+    runners, container_runners = re.findall(r"runner: \[(.+)\]", ci)
     languages = re.search(r"language: \[(.+)\]", codeql)
-    assert runners
     assert languages
-    expected = [f"check ({runner})" for runner in runners.group(1).split(", ")]
+    expected = [f"check ({runner})" for runner in runners.split(", ")]
+    expected += [f"container ({runner})" for runner in container_runners.split(", ")]
     expected += [f"analyze ({language})" for language in languages.group(1).split(", ")]
     assert sorted(release.REQUIRED_CHECKS) == sorted(expected)
 

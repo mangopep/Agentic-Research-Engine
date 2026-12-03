@@ -21,6 +21,8 @@ REQUIRED_CHECKS = (
     "check (ubuntu-24.04)",
     "check (ubuntu-24.04-arm)",
     "check (macos-15)",
+    "container (ubuntu-24.04)",
+    "container (ubuntu-24.04-arm)",
     "analyze (actions)",
     "analyze (python)",
 )
