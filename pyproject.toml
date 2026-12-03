@@ -92,6 +92,8 @@ select = [
 "scripts/scan_images.py" = ["S603"]           # runs the verified trivy on images from compose.yaml
 "scripts/scan_untracked.py" = ["S603", "S607"] # runs git and the verified gitleaks
 "scripts/release.py" = ["S603", "S607"]       # runs git from PATH on commit ids
+"scripts/check_dist.py" = ["S603"]            # runs uv and the interpreter it installed
+"scripts/smoke_image.py" = ["S603"]           # runs docker compose with fixed arguments
 
 [tool.mypy]
 strict = true

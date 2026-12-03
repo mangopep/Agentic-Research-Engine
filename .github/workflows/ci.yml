@@ -101,5 +101,8 @@ jobs:
       - name: Scan the image and Dockerfile
         run: make scan
 
+      - name: Smoke test the image
+        run: make smoke
+
       - name: Test the running stack
         run: make test-stack
