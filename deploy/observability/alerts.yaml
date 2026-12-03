@@ -1,0 +1,48 @@
+groups:
+  - name: rag-engine
+    rules:
+      - alert: TelemetryMissing
+        expr: >-
+          absent(rag_dependency_up{job="rag-api"}) or absent(rag_dependency_up{job="rag-worker"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: No telemetry from a process
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#telemetry-missing
+      - alert: DependencyDown
+        expr: >-
+          rag_dependency_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A dependency is not answering
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#dependency-down
+      - alert: HighErrorRate
+        expr: >-
+          sum(rate(rag_http_server_duration_seconds_count{job="rag-api",http_route!~"/health/.*",http_response_status_code=~"5.."}[5m])) / sum(rate(rag_http_server_duration_seconds_count{job="rag-api",http_route!~"/health/.*"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% of requests fail
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#high-error-rate
+      - alert: HighLatency
+        expr: >-
+          histogram_quantile(0.95, sum by (le) (rate(rag_http_server_duration_seconds_bucket{job="rag-api",http_route!~"/health/.*"}[5m]))) > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 95th percentile latency above 2 seconds
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#high-latency
+      - alert: RequestsRejected
+        expr: >-
+          sum(rate(rag_http_server_duration_seconds_count{job="rag-api",http_response_status_code="429"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Requests are rejected as overload
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#requests-rejected

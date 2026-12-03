@@ -5,3 +5,10 @@ services:
       - type: tmpfs
         target: /var/lib/postgresql
     restart: "no"
+  prometheus:
+    volumes:
+      - type: tmpfs
+        target: /prometheus
+        tmpfs:
+          mode: 0o1777
+    restart: "no"

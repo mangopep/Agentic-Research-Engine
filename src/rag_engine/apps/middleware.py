@@ -10,12 +10,14 @@ import json
 import logging
 import time
 
+from opentelemetry.trace import StatusCode
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from rag_engine.apps.config import Settings
 from rag_engine.apps.logs import Redactor
 from rag_engine.apps.problems import MEDIA_TYPE, problem_details
+from rag_engine.apps.telemetry import Telemetry
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.context import current_context, request_context
 
@@ -37,9 +39,15 @@ async def send_problem(send: Send, error: BaseException, redactor: Redactor) -> 
     await send({"type": "http.response.body", "body": payload})
 
 
+def _route(scope: Scope) -> str:
+    """The route template, so that identifiers in paths do not multiply metric series."""
+    return str(getattr(scope.get("route"), "path", "unmatched"))
+
+
 class RequestGuard:
-    def __init__(self, app: ASGIApp, settings: Settings) -> None:
+    def __init__(self, app: ASGIApp, settings: Settings, telemetry: Telemetry) -> None:
         self._app = app
+        self._telemetry = telemetry
         self._limits = settings.limits
         self._token = settings.api_token.get_secret_value().encode() if settings.api_token else None
         self._redactor = Redactor(settings.secret_values())
@@ -54,9 +62,20 @@ class RequestGuard:
             return
         headers = Headers(scope=scope)
         with request_context(headers.get("x-request-id"), headers.get("x-correlation-id")):
-            await self._observe(scope, headers, receive, send)
+            if scope["path"] in PUBLIC_PATHS:  # probes are measured, not traced
+                await self._observe(scope, headers, receive, send)
+                return
+            with self._telemetry.span("http.request") as span:
+                status = await self._observe(scope, headers, receive, send)
+                route = _route(scope)
+                span.update_name(f"{scope['method']} {route}")
+                span.set_attribute("http.route", route)
+                if status is not None:
+                    span.set_attribute("http.response.status_code", status)
+                    if status >= 500:
+                        span.set_status(StatusCode.ERROR)
 
-    async def _observe(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> None:
+    async def _observe(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> int | None:
         context = current_context()
         assert context is not None  # noqa: S101  bound by the caller
         started = time.monotonic()
@@ -82,6 +101,9 @@ class RequestGuard:
                 raise
             await send_problem(tracked_send, error, self._redactor)
         finally:
+            elapsed = time.monotonic() - started
+            # An unanswered request means the client left or the server failed.
+            self._telemetry.request_finished(scope["method"], _route(scope), status or 500, elapsed)
             # The path only: a query string can carry sensitive values.
             log.info(
                 "request",
@@ -89,9 +111,10 @@ class RequestGuard:
                     "method": scope["method"],
                     "path": scope["path"],
                     "status": status,
-                    "duration_ms": round((time.monotonic() - started) * 1000, 1),
+                    "duration_ms": round(elapsed * 1000, 1),
                 },
             )
+        return status
 
     async def _guard(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> None:
         if scope["path"] in PUBLIC_PATHS:

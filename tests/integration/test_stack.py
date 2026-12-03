@@ -3,11 +3,13 @@
 Uses its own Compose project and ports and no volume. Run with `make test-stack`.
 """
 
+import base64
 import json
 import os
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -24,6 +26,10 @@ PORT = "18000"
 ENVIRONMENT = os.environ | {
     "RAG_API_PUBLISHED_PORT": PORT,
     "RAG_POSTGRES_PUBLISHED_PORT": "15432",
+    "RAG_JAEGER_PUBLISHED_PORT": "26686",
+    "RAG_PROMETHEUS_PUBLISHED_PORT": "19090",
+    "RAG_GRAFANA_PUBLISHED_PORT": "13000",
+    "RAG_OTLP_ENDPOINT": "",
 }
 COMPOSE = (
     "docker",
@@ -142,3 +148,90 @@ def test_processes_stop_cleanly_and_start_again(stack: None) -> None:
         assert "shutdown complete" in compose("logs", service)
     compose("up", "--detach", "--wait", "--wait-timeout=120", "api", "worker")
     assert ready() == 200
+
+
+def fetch(port: int, path: str, password: str | None = None) -> Any:
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+    if password:
+        encoded = base64.b64encode(f"admin:{password}".encode()).decode()
+        request.add_header("Authorization", f"Basic {encoded}")
+    with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310  fixed local URL
+        return json.load(response)
+
+
+def query(expression: str) -> list[dict[str, Any]]:
+    answer = fetch(19090, "/api/v1/query?" + urllib.parse.urlencode({"query": expression}))
+    result: list[dict[str, Any]] = answer["data"]["result"]
+    return result
+
+
+def alert_states(name: str) -> set[str]:
+    return {
+        alert["state"]
+        for alert in fetch(19090, "/api/v1/alerts")["data"]["alerts"]
+        if alert["labels"]["alertname"] == name
+    }
+
+
+@pytest.fixture(scope="module")
+def observed(stack: None) -> Iterator[None]:
+    ENVIRONMENT["RAG_OTLP_ENDPOINT"] = "http://otel-collector:4318"
+    everything = ("--profile=observability",)
+    try:
+        compose(*everything, "up", "--detach", "--wait", "--wait-timeout=180")
+        yield
+    finally:
+        ENVIRONMENT["RAG_OTLP_ENDPOINT"] = ""
+        compose(*everything, "down", "--timeout=40")
+
+
+def test_metrics_traces_dashboard_and_rules_arrive(observed: None, token: str, secret_dir: Path) -> None:
+    compose(
+        "--profile=observability",
+        "exec",
+        "-T",
+        "prometheus",
+        "promtool",
+        "check",
+        "rules",
+        "/etc/prometheus/alerts.yaml",
+    )
+    assert get("/version", token)[0] == 200
+    wait_for(lambda: bool(query('rag_dependency_up{job="rag-api"} == 1')), "API metrics", 90)
+    wait_for(lambda: bool(query('rag_dependency_up{job="rag-worker"} == 1')), "worker metrics")
+    wait_for(
+        lambda: bool(query('rag_http_server_duration_seconds_count{http_route="/version"}')),
+        "request metrics",
+    )
+    wait_for(
+        lambda: (
+            "GET /version"
+            in [item["name"] for item in fetch(26686, "/api/v3/operations?service=rag-api")["operations"]]
+        ),
+        "a trace",
+    )
+    password = (secret_dir / "grafana_admin_password").read_text()
+    wait_for(
+        lambda: fetch(13000, "/api/dashboards/uid/rag-overview", password)["dashboard"]["panels"] != [],
+        "the dashboard",
+    )
+
+
+def test_losing_the_collector_costs_only_telemetry(observed: None, token: str) -> None:
+    compose("--profile=observability", "stop", "otel-collector")
+    try:
+        for _ in range(5):
+            assert get("/version", token)[0] == 200
+        assert ready() == 200
+    finally:
+        compose("--profile=observability", "start", "otel-collector")
+    wait_for(lambda: bool(query('rag_dependency_up{job="rag-api"} == 1')), "metrics to resume", 90)
+
+
+def test_database_outage_raises_an_alert_that_clears(observed: None) -> None:
+    compose("stop", "postgres")
+    try:
+        wait_for(lambda: "firing" in alert_states("DependencyDown"), "the alert to fire", 150)
+    finally:
+        compose("start", "postgres")
+    wait_for(lambda: not alert_states("DependencyDown"), "the alert to clear", 90)

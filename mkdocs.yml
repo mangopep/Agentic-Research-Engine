@@ -64,6 +64,7 @@ nav:
       - Configuration: design/configuration.md
   - Production engineering:
       - Observability: production/observability.md
+      - Runbooks: production/runbooks.md
       - Security and threat model: production/security.md
       - Reliability: production/reliability.md
       - Testing and evaluation: production/testing.md

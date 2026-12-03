@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from rag_engine.apps import runtime
+from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
 from rag_engine.apps.logs import Redactor
 from rag_engine.apps.middleware import RequestGuard
@@ -21,7 +21,12 @@ from rag_engine.engine.core import errors
 log = logging.getLogger("rag_engine.api")
 
 
-def create_app(settings: Settings, dependencies: Sequence[runtime.Dependency]) -> FastAPI:
+def create_app(
+    settings: Settings,
+    dependencies: Sequence[runtime.Dependency],
+    instruments: telemetry.Telemetry | None = None,
+) -> FastAPI:
+    instruments = instruments or telemetry.Telemetry()
     redactor = Redactor(settings.secret_values())
 
     @asynccontextmanager
@@ -34,6 +39,7 @@ def create_app(settings: Settings, dependencies: Sequence[runtime.Dependency]) -
         finally:
             for dependency in reversed(dependencies):
                 await dependency.close()
+            await instruments.close()
             log.info("shutdown complete")
 
     # The interactive documentation is a development aid, not part of the service.
@@ -46,7 +52,7 @@ def create_app(settings: Settings, dependencies: Sequence[runtime.Dependency]) -
         redoc_url=None,
         openapi_url="/openapi.json" if development else None,
     )
-    app.add_middleware(RequestGuard, settings=settings)
+    app.add_middleware(RequestGuard, settings=settings, telemetry=instruments)
 
     def problem(error: BaseException) -> JSONResponse:
         status, body = problem_details(error, redactor)
@@ -84,7 +90,7 @@ def create_app(settings: Settings, dependencies: Sequence[runtime.Dependency]) -
         checks: dict[str, str] = {}
         for dependency in dependencies:
             try:
-                await dependency.check()
+                await instruments.check(dependency)
                 checks[dependency.name] = "ok"
             except errors.DependencyUnavailableError:
                 log.warning("dependency unavailable", extra={"dependency": dependency.name}, exc_info=True)
@@ -109,7 +115,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: None)
     uvicorn.run(
-        create_app(settings, [runtime.database_from(settings)]),
+        create_app(
+            settings,
+            [runtime.database_from(settings)],
+            telemetry.configure(settings.otlp_endpoint, "rag-api"),
+        ),
         host=settings.bind_host,
         port=settings.port,
         log_config=None,  # keep the redacting JSON handler

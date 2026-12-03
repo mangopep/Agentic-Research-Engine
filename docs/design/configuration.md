@@ -26,6 +26,7 @@ A `.env` file in the working directory is **not** read automatically. A domain p
 | `RAG_DATABASE_NAME` | `rag` | |
 | `RAG_DATABASE_USER` | `rag` | |
 | `RAG_DATABASE_PASSWORD` | none | Secret |
+| `RAG_OTLP_ENDPOINT` | none | `http` or `https` URL of an OTLP collector; nothing is exported without it |
 | `RAG_BUILD_COMMIT` | `unknown` | Set by the container build |
 
 Both processes accept `--env-file` and `--secrets-dir`. The API checks the token on every request except health checks. It does not provide TLS.

@@ -1,0 +1,86 @@
+"""Metrics and traces over OTLP. Off unless an endpoint is configured.
+
+Export happens in the background: an unreachable collector loses telemetry and nothing else.
+Only low-cardinality values are recorded, never paths as sent, query strings, bodies or messages.
+"""
+
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from opentelemetry import metrics, trace
+from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from rag_engine.apps import runtime
+from rag_engine.engine.core.context import current_context
+from rag_engine.engine.core.errors import DependencyUnavailableError
+
+EXPORT_TIMEOUT_SECONDS = 5
+EXPORT_INTERVAL_MILLISECONDS = 5000
+_BUCKETS = (0.005, 0.025, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60)
+
+
+class Telemetry:
+    def __init__(self, tracers: TracerProvider | None = None, meters: MeterProvider | None = None) -> None:
+        self._providers = (tracers, meters)
+        self._tracer = (tracers or trace.NoOpTracerProvider()).get_tracer("rag_engine")
+        meter = (meters or metrics.NoOpMeterProvider()).get_meter("rag_engine")
+        self._duration = meter.create_histogram(
+            "rag.http.server.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._up = meter.create_gauge("rag.dependency.up")
+
+    @contextmanager
+    def span(self, name: str) -> Iterator[trace.Span]:
+        # Exception messages are not recorded: they can carry data the logs would redact.
+        with self._tracer.start_as_current_span(
+            name, record_exception=False, set_status_on_exception=False
+        ) as span:
+            if context := current_context():
+                span.set_attribute("rag.request_id", context.request_id)
+                span.set_attribute("rag.correlation_id", context.correlation_id)
+            yield span
+
+    def request_finished(self, method: str, route: str, status: int, seconds: float) -> None:
+        self._duration.record(
+            seconds, {"http.request.method": method, "http.route": route, "http.response.status_code": status}
+        )
+
+    async def check(self, dependency: runtime.Dependency) -> None:
+        """Check a dependency and record whether it answered."""
+        attributes = {"dependency": dependency.name}
+        try:
+            await dependency.check()
+        except DependencyUnavailableError:
+            self._up.set(0, attributes)
+            raise
+        self._up.set(1, attributes)
+
+    async def close(self) -> None:
+        """Send what is buffered, without blocking the event loop."""
+        for provider in self._providers:
+            if provider is not None:
+                await asyncio.to_thread(provider.shutdown)
+
+
+def configure(endpoint: str | None, service: str) -> Telemetry:
+    if not endpoint:
+        return Telemetry()
+    base = endpoint.rstrip("/")
+    resource = Resource.create({"service.name": service, "service.version": runtime.VERSION})
+    tracers = TracerProvider(resource=resource)
+    tracers.add_span_processor(
+        BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{base}/v1/traces", timeout=EXPORT_TIMEOUT_SECONDS))
+    )
+    reader = PeriodicExportingMetricReader(
+        OTLPMetricExporter(endpoint=f"{base}/v1/metrics", timeout=EXPORT_TIMEOUT_SECONDS),
+        export_interval_millis=EXPORT_INTERVAL_MILLISECONDS,
+        export_timeout_millis=EXPORT_TIMEOUT_SECONDS * 1000,
+    )
+    return Telemetry(tracers, MeterProvider(resource=resource, metric_readers=[reader]))
