@@ -16,9 +16,9 @@ RAG_OTLP_ENDPOINT=http://otel-collector:4318 \
 | Grafana, user `admin`, password in `.secrets/grafana_admin_password` | `http://127.0.0.1:3000` |
 | Prometheus and alerts | `http://127.0.0.1:9090/alerts` |
 
-Prometheus and Jaeger have no authentication; they are published on loopback only. Without `RAG_OTLP_ENDPOINT` nothing is exported.
+Prometheus and Jaeger have no authentication; they are published on loopback only. Traces need the [opt-in step](#view-traces-opt-in). Without `RAG_OTLP_ENDPOINT` nothing is exported.
 
-To follow one request, take `X-Request-ID` from the response, find it in the logs (`docker compose logs api | grep <id>`), then open the `trace_id` of that line in Jaeger.
+To follow one request, take `X-Request-ID` from the response, find it in the logs (`docker compose logs api | grep <id>`), then, with traces on, open the `trace_id` of that line in Jaeger.
 
 ## View traces, opt in
 
@@ -57,12 +57,12 @@ If PostgreSQL runs but authentication fails, the password file no longer matches
 ## High error rate
 
 1. On the dashboard, note which status codes rose.
-2. 503: follow [dependency down](#dependency-down). 504: follow [high latency](#high-latency). 500: find `request failed` in the API logs and open its trace.
+2. 503: follow [dependency down](#dependency-down). 504: follow [high latency](#high-latency). 500: find `request failed` in the API logs and, with traces on, open its trace.
 3. If it began with a deployment, return to the previous version.
 
 ## High latency
 
-1. Compare routes on the latency panel, then open slow traces in Jaeger.
+1. Compare routes on the latency panel. With [traces on](#view-traces-opt-in), open slow traces in Jaeger.
 2. Check host load with `docker stats --no-stream`.
 
 ## Requests rejected

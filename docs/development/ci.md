@@ -1,7 +1,7 @@
 # Continuous Integration and Supply-Chain Security
 
 !!! info "Status: partly implemented"
-    CI, CodeQL and the dependency audit run on GitHub. Release Please runs on `main`. The release workflow has run only as far as its preflight, and the publishing workflow for documentation has not run.
+    CI, CodeQL and the dependency audit run on GitHub. Release Please runs on `main`. The release workflow runs when a release pull request merges. Documentation is published by hand.
 
 Workflows call the same `make` targets that contributors run, so a failure can be reproduced locally.
 
@@ -15,9 +15,9 @@ Workflows call the same `make` targets that contributors run, so a failure can b
 | [Release pull request](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/release-please.yml) | Pushes to `main`, or on demand | Proposes the next version and changelog |
 | [Release](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/release.yml) | Pushes to `main` that change the release manifest | Builds, scans and, after approval, [publishes](../production/release.md) |
 
-`make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, the documentation build, commit messages and sign-off, and the pre-commit hooks.
+`make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, the documentation build, distribution build and install, commit messages and sign-off, and the pre-commit hooks.
 
-A container job on native Linux x86_64 and ARM64 runners builds the image (`make image`), scans it and the Dockerfile with a checksum-pinned Trivy (`make scan`), and tests the running stack (`make test-stack`). The scan fails on high or critical findings that have a fix.
+A container job on native Linux x86_64 and ARM64 runners builds the image (`make image`), scans it and the Dockerfile with a checksum-pinned Trivy (`make scan`), starts it and checks its version (`make smoke`), and tests the running stack (`make test-stack`). The scan fails on high or critical findings that have a fix.
 
 On Linux x86_64, CI also runs `make diagrams`, which audits the diagram tool's npm packages and parses every Mermaid block.
 

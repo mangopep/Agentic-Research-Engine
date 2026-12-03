@@ -24,7 +24,7 @@ git config user.email "you@example.com"
 make bootstrap
 ```
 
-`make bootstrap` is safe to rerun. It installs the locked Python dependencies into `.venv`, a pinned secret scanner and workflow linter into `.tools` and the Git hooks into your clone. If the required Python version is missing, `uv` installs it in your user directory. Docker is not needed for the current code.
+`make bootstrap` is safe to rerun. It installs the locked Python dependencies into `.venv`, a pinned secret scanner and workflow linter into `.tools` and the Git hooks into your clone. If the required Python version is missing, `uv` installs it in your user directory. Docker is needed only to run the local stack and the container tests.
 
 If something fails, run `make doctor`. It changes nothing and prints a suggested fix for each problem. The two `git config` commands above apply to this clone only.
 
