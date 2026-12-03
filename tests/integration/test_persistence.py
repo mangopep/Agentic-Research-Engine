@@ -19,7 +19,13 @@ from rag_engine.adapters.postgres import Database, DocumentStore, JobQueue
 from rag_engine.adapters.postgres.jobs import LeaseLostError
 from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.engine.core.documents import Chunk, NewVersion, chunk_id
-from rag_engine.engine.core.errors import ConflictError, DependencyUnavailableError, InvalidInputError
+from rag_engine.engine.core.errors import (
+    ConflictError,
+    DependencyUnavailableError,
+    InvalidInputError,
+    NotFoundError,
+    StorageNotConfiguredError,
+)
 from rag_engine.engine.core.jobs import JobState
 
 pytestmark = pytest.mark.stack
@@ -319,5 +325,36 @@ def test_a_delayed_retry_for_old_content_does_not_replace_new_content(connection
             assert await documents.activate(registered.document_id, registered.version_id)
         retried = await documents.register_version(old)  # the first job runs again, late
         assert not await documents.activate(retried.document_id, retried.version_id)
+
+    run(connection, scenario)
+
+
+def test_a_collection_has_no_storage_access_until_assigned_a_trust_group(
+    connection: dict[str, Any],
+) -> None:
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"groups-{uuid4()}")
+        with pytest.raises(StorageNotConfiguredError):
+            await documents.trust_group(collection)
+        with pytest.raises(NotFoundError):
+            await documents.trust_group(uuid4())
+        with pytest.raises(InvalidInputError):
+            await documents.assign_trust_group(collection, "../other", "tester")
+
+        # Two operators at once: one wins, the other is told.
+        outcomes = await asyncio.gather(
+            documents.assign_trust_group(collection, "red", "tester"),
+            documents.assign_trust_group(collection, "blue", "tester"),
+            return_exceptions=True,
+        )
+        assert sorted(type(o).__name__ for o in outcomes) == ["ConflictError", "NoneType"]
+        group = await documents.trust_group(collection)
+        await documents.assign_trust_group(collection, group, "tester")
+
+        async with database.transaction() as open_connection:
+            rows = await open_connection.fetch(
+                "SELECT trust_group, actor FROM storage_audit WHERE collection_id = $1", collection
+            )
+        assert [(row["trust_group"], row["actor"]) for row in rows] == [(group, "tester")]
 
     run(connection, scenario)

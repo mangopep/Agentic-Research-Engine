@@ -19,6 +19,7 @@ Problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), media type
 | `dependency-unavailable` | 503 |
 | `dependency-failed` | 502 |
 | `deadline-exceeded` | 504 |
+| `storage-not-configured` | 409 |
 | `internal-error` | 500, with no internal detail |
 
 ## Access and limits, implemented
