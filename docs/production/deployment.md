@@ -18,7 +18,7 @@ A `migrate` container applies the [database schema](../design/data.md) and exits
 
 Ports are published on `127.0.0.1` only. API and worker containers run as an unprivileged user, with a read-only filesystem and no Linux capabilities. `.env.example` lists optional overrides. How the parts connect: [how it works](../how-it-works.md).
 
-`make local-secrets` adds any secrets introduced by an upgrade and never changes existing ones. Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the database and stored documents. The [object storage page](../design/storage.md) describes the store.
+`make local-secrets` adds any secrets, certificate and encryption key introduced by an upgrade and never changes existing ones; it needs `openssl`. Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the database and stored documents. The [object storage page](../design/storage.md) describes the store.
 
 | Symptom | Check |
 |---|---|

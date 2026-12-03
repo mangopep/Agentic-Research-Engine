@@ -31,6 +31,7 @@ def store_from(
         secret_key=key.get_secret_value(),
         timeout=settings.limits.connect_timeout_seconds,
         on_retry=on_retry,
+        ca_file=settings.s3_ca_file,
     )
 
 

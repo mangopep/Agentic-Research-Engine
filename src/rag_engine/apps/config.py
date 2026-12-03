@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr | None = Field(default=None, min_length=16)
     s3_admin_access_key: str = "rag-admin"  # used only to create the bucket
     s3_admin_secret_key: SecretStr | None = Field(default=None, min_length=16)
+    s3_ca_file: Path | None = None  # trust only this authority for the store's certificate
     otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
@@ -61,6 +62,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"{PREFIX}API_TOKEN is required when {PREFIX}BIND_HOST is not a loopback address"
             )
+        return self
+
+    @model_validator(mode="after")
+    def require_encrypted_storage_in_production(self) -> "Settings":
+        if self.environment == "production" and (self.s3_endpoint or "").startswith("http://"):
+            raise ValueError(f"{PREFIX}S3_ENDPOINT must use https in production")
         return self
 
     def secret_values(self) -> tuple[str, ...]:

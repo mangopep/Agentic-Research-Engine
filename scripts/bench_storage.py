@@ -98,7 +98,8 @@ class Server:
 
     def store(self, name: str = "rag-engine", key_file: str = "rag_s3_secret_key") -> S3ObjectStore:
         return S3ObjectStore(
-            endpoint=f"http://127.0.0.1:{PORT}",
+            endpoint=f"https://127.0.0.1:{PORT}",
+            ca_file=self.directory / "objectstore_ca",
             bucket="rag-documents",
             access_key=name,
             secret_key=(self.directory / key_file).read_text(),

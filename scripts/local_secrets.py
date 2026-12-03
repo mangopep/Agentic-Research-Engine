@@ -1,11 +1,16 @@
 """Create the secret files the local Compose stack mounts. Existing files are never changed.
 
+The object store's certificate is issued by a throwaway authority whose key is not kept. It is
+for the local stack only; a production deployment supplies its own certificates and keys.
+
 The directory is private to its owner. The files inside are world-readable so that the
 unprivileged user in a container can read them through the mount.
 """
 
 import secrets
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DIRECTORY = Path(__file__).resolve().parent.parent / ".secrets"
@@ -17,21 +22,65 @@ NAMES = (
     "rag_s3_admin_secret_key",
     "objectstore_signing_key",
 )
+# The master key for encryption at rest. Losing it loses every stored object.
+ENCRYPTION_KEY = "objectstore_encryption_key"
+CERTIFICATES = ("objectstore_ca", "objectstore_tls_cert", "objectstore_tls_key")
+HOSTS = "DNS:objectstore,DNS:localhost,IP:127.0.0.1"
+CERTIFICATE_DAYS = "365"
+
+
+class SecretsError(Exception):
+    pass
+
+
+def _write(target: Path, content: str) -> None:
+    target.touch(mode=0o600, exist_ok=False)
+    target.write_text(content)
+    target.chmod(0o644)
+
+
+def _certificates(directory: Path) -> list[str]:
+    """Issue the three files together, or none: a mixture would not verify."""
+    present = [name for name in CERTIFICATES if (directory / name).exists()]
+    if len(present) == len(CERTIFICATES):
+        return []
+    if present:
+        raise SecretsError(f"only {', '.join(present)} exist; remove them to issue a new set")
+    with tempfile.TemporaryDirectory() as temporary:
+        work = Path(temporary)
+        (work / "extensions").write_text(
+            f"subjectAltName={HOSTS}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n"
+        )
+        for command in (
+            "req -x509 -newkey rsa:2048 -nodes -subj /CN=rag-engine-local-ca -keyout ca.key -out ca.crt "
+            f"-days {CERTIFICATE_DAYS}",
+            "req -newkey rsa:2048 -nodes -subj /CN=objectstore -keyout server.key -out server.csr",
+            "x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt "
+            f"-extfile extensions -days {CERTIFICATE_DAYS}",
+        ):
+            subprocess.run(  # noqa: S603  fixed arguments
+                ["openssl", *command.split()],  # noqa: S607
+                cwd=work,
+                check=True,
+                capture_output=True,
+            )
+        for name, source in zip(CERTIFICATES, ("ca.crt", "server.crt", "server.key"), strict=True):
+            _write(directory / name, (work / source).read_text())
+    return list(CERTIFICATES)
 
 
 def create(directory: Path) -> list[str]:
     """Write each missing secret and return the names created."""
     directory.mkdir(mode=0o700, exist_ok=True)
     created = []
-    for name in NAMES:
+    for name in (*NAMES, ENCRYPTION_KEY):
         target = directory / name
         if target.exists():
             continue
-        target.touch(mode=0o600, exist_ok=False)
-        target.write_text(secrets.token_urlsafe(32))
-        target.chmod(0o644)
+        # The encryption key must be 256 bits in hexadecimal.
+        _write(target, secrets.token_hex(32) if name == ENCRYPTION_KEY else secrets.token_urlsafe(32))
         created.append(name)
-    return created
+    return created + _certificates(directory)
 
 
 def main(argv: list[str]) -> int:

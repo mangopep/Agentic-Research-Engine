@@ -66,7 +66,13 @@ services:
     mem_limit: 1g
     pids_limit: 512
     volumes: [objects:/data]
-    secrets: [rag_s3_secret_key, rag_s3_admin_secret_key, objectstore_signing_key]
+    secrets:
+      - rag_s3_secret_key
+      - rag_s3_admin_secret_key
+      - objectstore_signing_key
+      - objectstore_encryption_key
+      - objectstore_tls_cert
+      - objectstore_tls_key
     networks: [storage]
     restart: unless-stopped
     stop_grace_period: 30s
@@ -76,7 +82,8 @@ services:
     command: [python, -m, rag_engine.apps.migrate, --secrets-dir, /run/secrets]
     environment:
       <<: *app-environment
-      RAG_S3_ENDPOINT: http://objectstore:8333
+      RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CA_FILE: /run/secrets/objectstore_ca
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,7 +91,7 @@ services:
         condition: service_healthy
     networks: [default, storage]
     restart: "no"
-    secrets: [rag_database_password, rag_s3_admin_secret_key]
+    secrets: [rag_database_password, rag_s3_admin_secret_key, objectstore_ca]
 
   api:
     <<: *app
@@ -111,9 +118,10 @@ services:
     command: [python, -m, rag_engine.apps.worker, --secrets-dir, /run/secrets]
     environment:
       <<: *app-environment
-      RAG_S3_ENDPOINT: http://objectstore:8333
+      RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CA_FILE: /run/secrets/objectstore_ca
     networks: [default, storage]
-    secrets: [rag_database_password, rag_s3_secret_key]
+    secrets: [rag_database_password, rag_s3_secret_key, objectstore_ca]
     healthcheck:
       test: [CMD, python, -m, rag_engine.apps.worker, --healthcheck]
       interval: 10s
@@ -190,6 +198,14 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_secret_key
   rag_s3_admin_secret_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_admin_secret_key
+  objectstore_encryption_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_encryption_key
+  objectstore_ca:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_ca
+  objectstore_tls_cert:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_tls_cert
+  objectstore_tls_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_tls_key
   objectstore_signing_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_signing_key
 

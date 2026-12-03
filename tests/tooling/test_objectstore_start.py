@@ -35,6 +35,8 @@ def test_credentials_are_private_and_the_engine_is_limited_to_its_bucket(tmp_pat
         assert found[name]["credentials"] == [{"accessKey": name, "secretKey": secret}]
         assert secret not in done.stdout + done.stderr
     assert "-s3.iam=false" in done.stdout
+    assert "-s3.cert.file=" in done.stdout
+    assert (tmp_path / "secrets" / "objectstore_encryption_key").read_text() not in done.stdout
 
 
 @pytest.mark.parametrize("value", ["", 'x", "actions": ["Admin"], "y": "', "two words"])
@@ -46,4 +48,28 @@ def test_a_key_that_could_alter_the_file_stops_the_start(tmp_path: Path, value: 
     done = start(tmp_path / "secrets", tmp_path / "identities.json")
     assert done.returncode != 0
     assert not (tmp_path / "identities.json").exists()
+    assert "-s3" not in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("objectstore_encryption_key", None),
+        ("objectstore_encryption_key", "ab" * 31),
+        ("objectstore_encryption_key", "Z" * 64),
+        ("objectstore_tls_cert", None),
+        ("objectstore_tls_key", ""),
+    ],
+)
+def test_the_store_does_not_start_without_encryption_and_tls(
+    tmp_path: Path, name: str, value: str | None
+) -> None:
+    create(tmp_path / "secrets")
+    target = tmp_path / "secrets" / name
+    if value is None:
+        target.unlink()
+    else:
+        target.write_text(value)
+    done = start(tmp_path / "secrets", tmp_path / "identities.json")
+    assert done.returncode != 0
     assert "-s3" not in done.stdout

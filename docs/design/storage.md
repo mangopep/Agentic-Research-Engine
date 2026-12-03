@@ -134,9 +134,41 @@ A distributed deployment would run those parts separately with replication and T
 
 The engine's key may read the bucket policy (none exists), list its own bucket, and list table buckets (none exist, none can be created).
 
-**Collections are separated by the application, not by the store.** One key reads every collection. Anyone holding it can read all documents.
+**Collections are separated by the application, not by the store.** One key reads every collection. Anyone holding it can read all documents. Options are in [decision record 0011](../adr/0011-collection-isolation-in-storage.md), not yet decided.
 
-Traffic is not encrypted, and content is **not encrypted at rest**.
+## Encryption
+
+| What | How | Verified |
+|---|---|---|
+| In transit, engine to store | TLS on the only S3 port; clients check the certificate against a configured authority. Plain HTTP is refused | Wrong authority, system authorities and HTTP are all refused |
+| At rest, object content | SeaweedFS SSE-S3: a key per object, wrapped by a master key that is not on the data volume. The engine asks for it on every upload, checks the answer, and sets it as the bucket default | No plaintext found on the volume, including for a client that did not ask; a wrong master key cannot read |
+| At rest, names, sizes and times | **Not encrypted** | |
+| PostgreSQL, backups, temporary spool files | **Not encrypted by the engine** | |
+| Between SeaweedFS parts | Inside one container, on loopback | |
+| The store's gRPC port 18333 | **No TLS**; requests need the signing key | |
+
+### Local and production
+
+| | Local stack | Production |
+|---|---|---|
+| Certificate | Issued by `scripts/local_secrets.py` from an authority whose key is discarded; 365 days | Your certificate authority or secret manager |
+| Master key | Generated file in `.secrets/` on the same machine as the data | A secret manager or KMS, stored apart from the volume and its backups |
+| Setting | `RAG_S3_CA_FILE` points at the local authority | `RAG_ENVIRONMENT=production` refuses an `http` endpoint |
+
+The local master key protects a copied volume, not a stolen machine. Production deployment itself is not built or tested.
+
+### Keys and rotation
+
+| Secret | Rotate by | Effect |
+|---|---|---|
+| `rag_s3_secret_key`, `rag_s3_admin_secret_key` | Replace the file, restart the store, restart its clients | Clients fail between the two restarts. Tested |
+| Certificate | Remove the three `objectstore_ca`, `objectstore_tls_*` files, run `make local-secrets`, restart the store and clients | Same |
+| `objectstore_encryption_key` | **Not supported.** Objects are readable only with the key that wrote them | Rotation means storing every object again |
+| `objectstore_signing_key` | Replace and restart the store | Not tested |
+
+**Keep a copy of the master key apart from the data. Losing it loses every document.**
+
+Objects written before encryption was enabled stay unencrypted until stored again.
 
 ## Security advisories
 
@@ -191,7 +223,7 @@ Not tested: network loss in the middle of a download, a full disk, store data lo
 
 ## Known gaps
 
-- Encryption at rest and in transit.
+- Key rotation for encryption at rest; encryption of metadata, gRPC, PostgreSQL and backups.
 - Per-collection access control in the store.
 - Backup and restore.
 - Scheduled reconciliation.
