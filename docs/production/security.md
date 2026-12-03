@@ -62,7 +62,7 @@ Protection from a malicious operator or host administrator, and multi-tenant iso
 
 ## Findings without a fix
 
-The application image is built on Debian. At release 0.1.0 it had 53 HIGH findings in base packages (mostly util-linux, SQLite and OpenSSL) with no fixed package available. They have not been assessed one by one, so treat them as open risk. The release gate blocks only findings that have a fix. Each release attaches its full `trivy-*.json` report.
+The application image is built on Debian. At release 0.1.0 it had 13 distinct HIGH CVEs with no fixed package. The release gate blocks only findings that have a fix. Each was [assessed](vulnerabilities.md).
 
 ## Accepted image findings
 
