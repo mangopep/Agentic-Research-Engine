@@ -24,7 +24,7 @@ Explain in the pull request:
 - Every dependency must be installable on all platforms listed in `pyproject.toml`.
 - Downloaded tools and third-party automation are pinned to an exact version, with a checksum or commit hash.
 
-`make audit` checks the locked versions for known vulnerabilities. Dependabot proposes updates to Python dependencies and GitHub Actions. The versions of `uv`, Gitleaks, actionlint and the pre-commit hooks are updated by hand.
+`make audit` checks the locked versions for known vulnerabilities. Dependabot proposes updates to Python dependencies and GitHub Actions. The versions of `uv`, Gitleaks, actionlint, Trivy, the BuildKit image and the pre-commit hooks are updated by hand.
 
 Security updates take priority over other upgrades.
 
