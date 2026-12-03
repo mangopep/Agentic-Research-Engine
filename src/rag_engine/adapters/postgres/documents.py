@@ -26,8 +26,9 @@ from rag_engine.engine.core.errors import (
     DependencyUnavailableError,
     InvalidInputError,
     NotFoundError,
+    StorageNotConfiguredError,
 )
-from rag_engine.engine.core.storage import StillHeld
+from rag_engine.engine.core.storage import StillHeld, check_trust_group
 
 # The no-op update locks the row, which serialises concurrent registrations of one document.
 _UPSERT_DOCUMENT = """
@@ -85,6 +86,48 @@ class DocumentStore:
         async with self._database.transaction() as connection:
             rows = await connection.fetch("SELECT id FROM collections ORDER BY created_at")
         return [row["id"] for row in rows]
+
+    async def trust_group(self, collection_id: UUID) -> str:
+        """The group whose storage the collection uses. There is no default."""
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "SELECT trust_group FROM collections WHERE id = $1", collection_id
+            )
+        if row is None:
+            raise NotFoundError("collection not found")
+        if row["trust_group"] is None:
+            raise StorageNotConfiguredError("the collection has no trust group; an operator must assign one")
+        group: str = row["trust_group"]
+        return group
+
+    async def assign_trust_group(self, collection_id: UUID, group: str, actor: str) -> None:
+        """Give an unassigned collection its group, and record who did. Safe to repeat.
+
+        Moving a collection to another group also means moving its objects, so it is refused here.
+        """
+        check_trust_group(group)
+        if not actor.strip():
+            raise InvalidInputError("say who is making the assignment")
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "SELECT trust_group FROM collections WHERE id = $1 FOR UPDATE", collection_id
+            )
+            if row is None:
+                raise NotFoundError("collection not found")
+            if row["trust_group"] == group:
+                return
+            if row["trust_group"] is not None:
+                raise ConflictError("the collection already belongs to another trust group")
+            await connection.execute(
+                "UPDATE collections SET trust_group = $2 WHERE id = $1", collection_id, group
+            )
+            await connection.execute(
+                "INSERT INTO storage_audit (action, collection_id, trust_group, actor) "
+                "VALUES ('assign', $1, $2, $3)",
+                collection_id,
+                group,
+                actor,
+            )
 
     async def register_version(self, version: NewVersion) -> RegisteredVersion:
         """Record a version. It becomes the latest unless a later reading is already recorded.

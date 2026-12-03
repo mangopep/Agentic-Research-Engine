@@ -95,6 +95,13 @@ class DependencyFailedError(EngineError):
     title = "Dependency failed"
 
 
+class StorageNotConfiguredError(EngineError):
+    """The collection has not been given access to storage. Only an operator can change that."""
+
+    code = "storage-not-configured"
+    title = "Storage not configured"
+
+
 class DeadlineExceededError(EngineError):
     code = "deadline-exceeded"
     title = "Deadline exceeded"

@@ -17,6 +17,16 @@ from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
 from rag_engine.engine.core.errors import InvalidInputError
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# Used in object key prefixes, key file names and store identities, so keep it plain.
+_TRUST_GROUP = re.compile(r"[a-z][a-z0-9-]{0,30}")
+
+
+def check_trust_group(name: str) -> str:
+    if not _TRUST_GROUP.fullmatch(name):
+        raise InvalidInputError(
+            "a trust group name is a lower-case letter, then up to 30 letters, digits or hyphens"
+        )
+    return name
 
 
 @dataclass(frozen=True)
