@@ -113,6 +113,11 @@ def test_clean_start_is_healthy_and_protected(stack: None, token: str) -> None:
     assert state("worker")["Health"] == "healthy"
 
 
+def test_no_program_in_the_image_can_change_user(stack: None) -> None:
+    search = "find / -xdev -type f -perm /6000 2>/dev/null; true"  # some folders are closed to us
+    assert compose("exec", "-T", "api", "sh", "-c", search) == ""
+
+
 def test_processes_run_without_root_and_cannot_write_the_image(stack: None) -> None:
     assert compose("exec", "-T", "api", "id", "-u").strip() == "10001"
     probe = "import pathlib\ntry: pathlib.Path('/opt/x').touch()\nexcept OSError: print('refused')"
