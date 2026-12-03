@@ -60,6 +60,10 @@ Documents and their access rules, questions and conversations, credentials, the 
 
 Protection from a malicious operator or host administrator, and multi-tenant isolation strong enough for mutually hostile tenants.
 
+## Findings without a fix
+
+The application image is built on Debian. At release 0.1.0 it had 53 HIGH findings in base packages (mostly util-linux, SQLite and OpenSSL) with no fixed package available. They have not been assessed one by one, so treat them as open risk. The release gate blocks only findings that have a fix. Each release attaches its full `trivy-*.json` report.
+
 ## Accepted image findings
 
 `make scan`, run in CI, fails on any high or critical finding that has a fix, except those listed per image in `deploy/accepted/`. The entries expire on 2027-01-15, after which the scan fails until they are reviewed.

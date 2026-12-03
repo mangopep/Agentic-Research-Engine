@@ -1,7 +1,7 @@
 name: Release
 
 # Runs when a merged release pull request raises the version. Never runs for pull requests.
-# Images are staged by digest in a separate private package. The public image, tags,
+# Images are staged by digest in a separate package, which is public and holds no releases. The public image, tags,
 # attestations and the GitHub release are created only by the publish job, after approval in the
 # `release` environment.
 # Guide and rollback: docs/production/release.md
