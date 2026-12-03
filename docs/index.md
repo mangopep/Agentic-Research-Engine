@@ -25,6 +25,7 @@ Each page states which of these it describes:
 | API with health and version endpoints, authentication and request limits | Implemented |
 | Worker process (no job types yet), PostgreSQL connectivity, local Compose stack | Implemented |
 | HTTP and dependency metrics, request traces, alerts, dashboard, [runbooks](production/runbooks.md) | Implemented |
+| [Database schema, migrations and job queue](design/data.md) (no job producers yet) | Implemented |
 | Release pipeline for images and Python packages | Implemented |
 | Documentation site | Implemented |
 | Ingestion, retrieval, generation, agents | Target design |

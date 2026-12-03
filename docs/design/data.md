@@ -1,9 +1,61 @@
 # Data, Consistency and Recovery
 
-!!! info "Status: target design"
-    Not implemented. The schema is a sketch; migrations will define it.
+!!! info "Status: partly implemented"
+    The schema, migrations, document versioning and job queue below are implemented and tested against PostgreSQL. Nothing creates jobs or reads chunks yet. The search index, reconciliation, conversations and backups are target design.
 
-## Schema
+## Implemented
+
+| Part | Code |
+|---|---|
+| Schema | `src/rag_engine/adapters/postgres/migrations/` |
+| Documents and chunks | `src/rag_engine/adapters/postgres/documents.py` |
+| Job queue | `src/rag_engine/adapters/postgres/jobs.py` |
+| Migration command | `python -m rag_engine.apps.migrate` |
+
+```mermaid
+erDiagram
+    collections ||--o{ documents : holds
+    documents ||--o{ document_versions : has
+    document_versions ||--o{ chunks : split_into
+```
+
+`jobs` stands alone. A document points to its latest and its active version.
+
+| Operation | One transaction does | Protection |
+|---|---|---|
+| Register a version | Upsert document and version; mark it latest unless a later reading exists | Unique keys; the document row is locked; `observed_at` order |
+| Save chunks | Replace chunks, mark the version ready | Version row lock; ready versions never change |
+| Activate | Switch the active version | Refused if a newer version was registered |
+| Claim a job | Take one runnable job with a lease | `FOR UPDATE SKIP LOCKED` |
+| Finish a job | Write the result | The current lease token is required |
+
+Each registration carries the time the source was read. A job keeps that time, so a late retry for old content cannot replace newer content.
+
+Isolation is READ COMMITTED. Row locks and constraints give the guarantees above. A deadlock, serialisation failure, lost connection or exhausted server is reported as retryable. Waiting for one of the five pooled connections is bounded.
+
+Limit: a deleted document cannot be registered again.
+
+Migrations run as one transaction under an advisory lock, so two runs cannot collide and a failed run changes nothing. Compose runs them before the API and worker start.
+
+Test it: `make test-stack` for behaviour, `make bench-database` for load.
+
+### Measured under load
+
+One run on an Apple M4 laptop, PostgreSQL 18 in Docker with a disk volume. Targets were set before the first run. Your numbers will differ.
+
+| Workload | Target (p95) | Measured p50 / p95 / p99 | Rate |
+|---|---|---|---|
+| 5,000 jobs, 4 pools, 32 workers: claim and finish | 100 ms, 200 per second | 18 / 27 / 40 ms | 1,679 per second |
+| 2,000 documents of 50 chunks, 10 writers: register, save, activate | 250 ms | 21 / 28 / 34 ms | 461 per second |
+| Read 20 chunks from 100,000, 10 readers | 50 ms | 5 / 8 / 10 ms | 2,054 per second |
+
+No job was lost or claimed twice. Client connections stayed within four pools of five. PostgreSQL peaked at about 223 MiB and 4.7 CPU cores.
+
+The first run missed the read target: p95 was 144 ms. Just after bulk loading, stale statistics made PostgreSQL probe `chunks` once per document. The query now starts from the requested chunk IDs.
+
+Not measured: long soak runs, datasets larger than memory, or several API replicas.
+
+## Target schema
 
 ```mermaid
 erDiagram

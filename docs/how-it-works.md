@@ -9,6 +9,7 @@ flowchart LR
     you([You]) -->|127.0.0.1:8000| api[API]
     api --> pg[(PostgreSQL)]
     worker[Worker] --> pg
+    migrate[Migration step] -->|schema| pg
     api -.optional.-> col[Collector]
     worker -.optional.-> col
     col --> prom[(Prometheus)] --> graf[Grafana]
@@ -19,6 +20,7 @@ flowchart LR
 |---|---|---|
 | API | Answers HTTP requests | `src/rag_engine/apps/api.py` |
 | Worker | Watches the database. Runs no jobs yet | `src/rag_engine/apps/worker.py` |
+| Migration step | Creates the [database schema](design/data.md), then exits | `src/rag_engine/apps/migrate.py` |
 | PostgreSQL | Database | `deploy/postgres/` |
 | Collector, Prometheus, Grafana | Metrics, alerts, dashboard | `deploy/observability/` |
 | Jaeger | Request traces | `deploy/jaeger/` |

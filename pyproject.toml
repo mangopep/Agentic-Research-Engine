@@ -14,12 +14,14 @@ authors = [{ name = "mangopep" }]
 requires-python = ">=3.12,<3.13"
 # Runtime dependencies are added by the change that first imports them.
 dependencies = [
+    "alembic>=1.16,<2",
     "asyncpg>=0.30,<1",
     "fastapi>=0.115,<1",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "opentelemetry-sdk>=1.30,<2",
     "pydantic>=2.11,<3",
     "pydantic-settings>=2.10,<3",
+    "sqlalchemy[asyncio]>=2.0.40,<3",
     "uvicorn>=0.34,<1",
 ]
 # Blocks accidental upload to PyPI before a release process exists.
@@ -93,6 +95,7 @@ select = [
 "scripts/scan_untracked.py" = ["S603", "S607"] # runs git and the verified gitleaks
 "scripts/release.py" = ["S603", "S607"]       # runs git from PATH on commit ids
 "scripts/check_dist.py" = ["S603"]            # runs uv and the interpreter it installed
+"scripts/bench_database.py" = ["S603", "S607", "S608"] # fixed docker commands and statements
 "scripts/smoke_image.py" = ["S603"]           # runs docker compose with fixed arguments
 
 [tool.mypy]

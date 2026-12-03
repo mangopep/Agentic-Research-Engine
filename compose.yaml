@@ -16,6 +16,8 @@ x-app: &app
   depends_on:
     postgres:
       condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
   restart: unless-stopped
   init: true
   read_only: true
@@ -51,6 +53,15 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+
+  migrate: # runs once and exits; the other processes start after it succeeds
+    <<: *app
+    command: [python, -m, rag_engine.apps.migrate, --secrets-dir, /run/secrets]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    secrets: [rag_database_password]
 
   api:
     <<: *app
