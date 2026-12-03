@@ -3,6 +3,7 @@ import json
 import pytest
 
 from rag_engine.apps import problems
+from rag_engine.apps.logs import Redactor
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.context import request_context
 
@@ -53,3 +54,10 @@ def test_optional_members_and_request_id() -> None:
     assert (invalid["request_id"], invalid["instance"]) == ("req-9", "urn:rag-engine:request:req-9")
     assert busy["retry_after_seconds"] == 5
     assert "request_id" not in problems.problem_details(errors.NotFoundError())[1]
+
+
+def test_known_secret_is_removed_from_client_messages() -> None:
+    secret = "synthetic-value-0123456789abcdef"  # noqa: S105
+    error = errors.InvalidInputError(f"bad {secret}", [errors.FieldError("f", f"got password={secret}")])
+    _, body = problems.problem_details(error, Redactor([secret]))
+    assert secret not in json.dumps(body)

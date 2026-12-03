@@ -102,3 +102,15 @@ def test_settings_cannot_be_changed_after_loading() -> None:
     settings: Settings = load_settings()
     with pytest.raises(ValueError, match="frozen"):
         settings.port = 1  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    "name", ["RAG_PORT", "RAG_LOG_LEVEL", "RAG_ENVIRONMENT", "RAG_LIMITS", "RAG_LIMITS__MAX_REQUEST_BYTES"]
+)
+def test_secret_pasted_into_the_wrong_setting_is_not_repeated(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv(name, TOKEN)
+    with pytest.raises(ConfigurationError) as raised:
+        load_settings()
+    assert TOKEN not in str(raised.value)
