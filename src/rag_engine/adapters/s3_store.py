@@ -31,7 +31,7 @@ from rag_engine.engine.core.errors import (
     PayloadTooLargeError,
     PermissionDeniedError,
 )
-from rag_engine.engine.core.storage import ObjectRef, StoredObject
+from rag_engine.engine.core.storage import ObjectRef, StoredObject, check_trust_group
 
 CHUNK = 1024 * 1024
 PART = 8 * CHUNK
@@ -58,8 +58,11 @@ class S3ObjectStore:
         concurrency: int = 4,
         on_retry: Callable[[], None] = lambda: None,
         ca_file: Path | None = None,
+        group: str | None = None,
     ) -> None:
         self._bucket = bucket
+        # A trust group's objects live under its name, which is what its key is limited to.
+        self._prefix = f"{check_trust_group(group)}/" if group is not None else ""
         self._max_bytes = max_bytes
         self._slots = asyncio.Semaphore(concurrency)
         self._client: Any = boto3.session.Session().client(
@@ -99,7 +102,12 @@ class S3ObjectStore:
     async def check(self) -> None:
         """Raise DependencyUnavailableError unless the bucket answers to these credentials."""
         try:
-            await self._head_bucket()
+            if self._prefix:  # a group's key may not ask about the whole bucket
+                await self._call(
+                    self._client.list_objects_v2, Bucket=self._bucket, Prefix=self._prefix, MaxKeys=1
+                )
+            else:
+                await self._head_bucket()
         except EngineError as error:
             # A wrong key, a missing bucket or a skewed clock all mean the store cannot be used.
             raise DependencyUnavailableError(f"object storage check failed: {error.detail}") from error
@@ -124,6 +132,9 @@ class S3ObjectStore:
             ServerSideEncryptionConfiguration={"Rules": [rule]},
         )
 
+    def _key(self, ref: ObjectRef) -> str:
+        return self._prefix + ref.key
+
     async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
         digest = hashlib.sha256()
         size = 0
@@ -142,11 +153,11 @@ class S3ObjectStore:
                 self._client.upload_fileobj,
                 spool,
                 self._bucket,
-                ref.key,
+                self._key(ref),
                 ExtraArgs={"ServerSideEncryption": ENCRYPTION},
                 Config=self._transfer,
             )
-        head = await self._call(self._client.head_object, Bucket=self._bucket, Key=ref.key)
+        head = await self._call(self._client.head_object, Bucket=self._bucket, Key=self._key(ref))
         if head.get("ServerSideEncryption") != ENCRYPTION:
             raise IntegrityError("the store did not encrypt the object")
         stored = StoredObject(ref, head["ContentLength"], head["LastModified"])
@@ -156,7 +167,7 @@ class S3ObjectStore:
 
     async def get(self, ref: ObjectRef) -> AsyncGenerator[bytes, None]:
         response = await self._call(
-            self._client.get_object, Bucket=self._bucket, Key=ref.key, _abandon=_close_body
+            self._client.get_object, Bucket=self._bucket, Key=self._key(ref), _abandon=_close_body
         )
         body = response["Body"]
         digest = hashlib.sha256()
@@ -176,16 +187,16 @@ class S3ObjectStore:
 
     async def stat(self, ref: ObjectRef) -> StoredObject | None:
         try:
-            head = await self._call(self._client.head_object, Bucket=self._bucket, Key=ref.key)
+            head = await self._call(self._client.head_object, Bucket=self._bucket, Key=self._key(ref))
         except NotFoundError:
             return None
         return StoredObject(ref, head["ContentLength"], head["LastModified"])
 
     async def delete(self, ref: ObjectRef) -> None:
-        await self._call(self._client.delete_object, Bucket=self._bucket, Key=ref.key)
+        await self._call(self._client.delete_object, Bucket=self._bucket, Key=self._key(ref))
 
     async def list(self, collection_id: UUID) -> AsyncGenerator[StoredObject, None]:
-        arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{collection_id}/"}
+        arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{self._prefix}{collection_id}/"}
         while True:
             page = await self._call(self._client.list_objects_v2, **arguments)
             for item in page.get("Contents", []):
@@ -198,7 +209,7 @@ class S3ObjectStore:
 
     async def discard_partial_uploads(self, collection_id: UUID, before: datetime) -> int:
         """Remove unfinished uploads started before the given time, left by a killed process."""
-        arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{collection_id}/"}
+        arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{self._prefix}{collection_id}/"}
         discarded = 0
         while True:
             page = await self._call(self._client.list_multipart_uploads, **arguments)

@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pytest
 
+import trust_groups
 from local_secrets import create
 
 SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "objectstore" / "start.sh"
 
 
-def start(secrets: Path, identities: Path) -> subprocess.CompletedProcess[str]:
+def start(secrets: Path, identities: Path, groups: Path | None = None) -> subprocess.CompletedProcess[str]:
     environment = os.environ | {
+        "GROUPS_DIR": str(groups or secrets / "groups"),
         "SECRETS_DIR": str(secrets),
         "IDENTITIES_FILE": str(identities),
         "WEED": "/bin/echo",
@@ -73,3 +75,32 @@ def test_the_store_does_not_start_without_encryption_and_tls(
     done = start(tmp_path / "secrets", tmp_path / "identities.json")
     assert done.returncode != 0
     assert "-s3" not in done.stdout
+
+
+def test_each_group_identity_is_limited_to_its_prefix(tmp_path: Path) -> None:
+    directory = tmp_path / "secrets"
+    create(directory)
+    trust_groups.add(directory, "red")
+    identities = tmp_path / "identities.json"
+    done = start(directory, identities, directory / "groups")
+    assert done.returncode == 0, done.stderr
+    found = {item["name"]: item for item in json.loads(identities.read_text())["identities"]}
+    scope = "rag-documents/red/*"
+    assert found["red-rw"]["actions"] == [f"Read:{scope}", f"List:{scope}", f"Write:{scope}"]
+    assert found["red-maint"]["actions"] == found["red-rw"]["actions"]
+    assert found["red-ro"]["actions"] == [f"Read:{scope}", f"List:{scope}"]
+    secret = (directory / "groups" / "rw" / "red").read_text()
+    assert found["red-rw"]["credentials"] == [{"accessKey": "red-rw", "secretKey": secret}]
+    assert secret not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(("name", "value"), [("Red", "x" * 32), ('a"b', "x" * 32), ("red", 'x", "y')])
+def test_a_name_or_key_that_could_alter_the_file_stops_the_start(
+    tmp_path: Path, name: str, value: str
+) -> None:
+    directory = tmp_path / "secrets"
+    create(directory)
+    (directory / "groups" / "rw" / name).write_text(value)
+    done = start(directory, tmp_path / "identities.json", directory / "groups")
+    assert done.returncode != 0
+    assert not (tmp_path / "identities.json").exists()

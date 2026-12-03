@@ -26,6 +26,7 @@ import pytest
 from botocore.exceptions import ClientError
 from botocore.parsers import ResponseParserError
 
+import trust_groups
 from local_secrets import create
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.migrate import migrate
@@ -58,6 +59,8 @@ COMPOSE = (
 class Services:
     def __init__(self, directory: Path) -> None:
         create(directory)
+        for group in ("red", "redder"):  # one name begins with the other
+            trust_groups.add(directory, group)
         self.directory = directory
         self.environment = os.environ | {
             "COMPOSE_SECRETS_DIR": str(directory),
@@ -91,6 +94,10 @@ class Services:
             "ca_file": self.directory / "objectstore_ca",
         }
         return S3ObjectStore(**(options | changes))
+
+    def group_store(self, group: str, role: str = "rw") -> S3ObjectStore:
+        secret = (self.directory / "groups" / role / group).read_text()
+        return self.store(access_key=f"{group}-{role}", secret_key=secret, group=group)
 
     def admin(self) -> S3ObjectStore:
         return self.store(access_key="rag-admin", secret_key=self.secret("rag_s3_admin_secret_key"))
@@ -669,3 +676,49 @@ def test_keys_can_be_rotated_and_the_wrong_encryption_key_reveals_nothing(servic
         restart_with(services, "objectstore_encryption_key", master)
     wait_until(lambda: run(services.store().check()))
     assert run(read(services.store(), ref)) == b"rotate me"
+
+
+async def _content(data: bytes) -> AsyncIterator[bytes]:
+    yield data
+
+
+def test_a_group_key_reaches_only_its_own_group(services: Services) -> None:
+    async def scenario() -> None:
+        own, other = services.group_store("red"), services.group_store("redder")
+        collection = uuid4()
+        data = f"group {collection}".encode()
+        await own.check()
+        mine = (await own.put(collection, _content(data))).ref
+        theirs = (await other.put(collection, _content(data))).ref
+        assert [item.ref async for item in own.list(collection)] == [mine]
+
+        # The same key and bucket, pointed at the other group: the store itself must refuse.
+        secret = (services.directory / "groups" / "rw" / "red").read_text()
+        crossing = services.store(access_key="red-rw", secret_key=secret, group="redder")
+        for attempt in (
+            crossing.put(collection, _content(b"intruder")),
+            crossing.delete(theirs),
+            anext(crossing.get(theirs)),
+            anext(crossing.list(collection)),
+        ):
+            with pytest.raises(errors.PermissionDeniedError):
+                await attempt
+        with pytest.raises((errors.PermissionDeniedError, errors.NotFoundError)):
+            assert await crossing.stat(theirs) is None
+        with pytest.raises(errors.DependencyUnavailableError):
+            await crossing.check()
+        assert await other.stat(theirs) is not None
+
+        reader = services.group_store("red", "ro")
+        assert b"".join([piece async for piece in reader.get(mine)]) == data
+        for change in (reader.put(collection, _content(b"new")), reader.delete(mine)):
+            with pytest.raises(errors.PermissionDeniedError):
+                await change
+
+        maintenance = services.group_store("red", "maint")
+        await maintenance.delete(mine)
+        await other.delete(theirs)
+        for store in (own, other, crossing, reader, maintenance):
+            await store.close()
+
+    asyncio.run(scenario())

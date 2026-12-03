@@ -6,17 +6,41 @@ set -eu
 secrets="${SECRETS_DIR:-/run/secrets}"
 bucket="${BUCKET:-rag-documents}"
 identities="${IDENTITIES_FILE:-/tmp/identities.json}"
+groups="${GROUPS_DIR:-/run/groups}"
 
 # Refuses anything that could change the meaning of the JSON below.
-key() {
-  value="$(cat "$secrets/$1")"
+read_key() {
+  value="$(cat "$1")"
   case "$value" in
-    "" | *[!A-Za-z0-9_-]*) echo "secret $1 must contain only letters, digits, _ and -" >&2; return 1 ;;
+    "" | *[!A-Za-z0-9_-]*) echo "secret ${1##*/} must contain only letters, digits, _ and -" >&2; return 1 ;;
   esac
   printf '%s' "$value"
 }
+key() { read_key "$secrets/$1"; }
 engine="$(key rag_s3_secret_key)"
 admin="$(key rag_s3_admin_secret_key)"
+
+# One identity for each trust group and role, limited to the group's own prefix. The roles are
+# separate so that each key can be given out and revoked on its own. SeaweedFS's "write" includes
+# delete.
+group_identities=""
+for role in rw maint ro; do
+  for file in "$groups/$role"/*; do
+    [ -f "$file" ] || continue
+    group="${file##*/}"
+    case "$group" in
+      [!a-z]* | *[!a-z0-9-]*) echo "invalid trust group name: $group" >&2; exit 1 ;;
+    esac
+    [ "${#group}" -le 31 ] || { echo "invalid trust group name: $group" >&2; exit 1; }
+    secret="$(read_key "$file")"
+    scope="$bucket/$group/*"
+    actions="\"Read:$scope\", \"List:$scope\""
+    [ "$role" = ro ] || actions="$actions, \"Write:$scope\""
+    group_identities="$group_identities,
+  {\"name\": \"$group-$role\", \"credentials\": [{\"accessKey\": \"$group-$role\", \"secretKey\": \"$secret\"}],
+   \"actions\": [$actions]}"
+  done
+done
 # Without a signing key the S3 gateway's gRPC port accepts unauthenticated administration.
 WEED_JWT_FILER_SIGNING_KEY="$(key objectstore_signing_key)"
 
@@ -29,7 +53,7 @@ WEED_JWT_FILER_SIGNING_KEY="$(key objectstore_signing_key)"
   {"name": "rag-engine", "credentials": [{"accessKey": "rag-engine", "secretKey": "$engine"}],
    "actions": ["Read:$bucket", "Write:$bucket", "List:$bucket"]},
   {"name": "rag-admin", "credentials": [{"accessKey": "rag-admin", "secretKey": "$admin"}],
-   "actions": ["Admin"]}
+   "actions": ["Admin"]}$group_identities
 ]}
 JSON
 )
