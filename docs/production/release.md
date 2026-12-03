@@ -1,7 +1,7 @@
 # Releases, Images and Rollback
 
 !!! info "Status: partly implemented"
-    The release workflows are written and their decision logic is tested. They have never run on GitHub: nothing has been released, no image has been published and the repository holds no Dockerfile. Documentation publishing is not set up.
+    The release workflows are written and their decision logic is tested. Release Please runs and proposes versions. The publishing steps have never run: nothing has been released and no image or documentation site has been published. The repository settings below are in place.
 
 Version numbers follow the [versioning policy](https://github.com/mangopep/Agentic-Research-Engine/blob/main/VERSIONING.md).
 
@@ -111,7 +111,7 @@ A manual workflow, [`pages.yml`](https://github.com/mangopep/Agentic-Research-En
 - Its build job has read-only access. It checks the diagrams, builds and checks the site, and uploads it as a Pages artifact.
 - A separate deploy job, in the `github-pages` environment, is the only job that may publish.
 
-Before the first deployment, a maintainer must:
+Both settings are in place. A fork or a new repository needs:
 
 1. In the repository's Pages settings, set the source to **GitHub Actions**.
 2. In the `github-pages` environment, allow deployments from `main` only and require a reviewer's approval. The workflow file cannot enforce either rule, and an environment created by its first use has no protection.

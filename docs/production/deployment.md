@@ -1,7 +1,7 @@
 # Deployment
 
 !!! info "Status: partly implemented"
-    A local Compose stack with the API, worker and PostgreSQL exists. No image is published. Everything else on this page is target design; cloud mappings are unverified.
+    A local Compose stack with the API, worker and PostgreSQL exists. An optional observability profile exists ([runbooks](runbooks.md)). No image is published. Everything else on this page is target design; cloud mappings are unverified.
 
 ## Run the local stack, implemented
 
