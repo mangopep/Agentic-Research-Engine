@@ -1,6 +1,6 @@
 # Versioning and Changelog
 
-No release has been published yet. This policy applies from the first release.
+No release has been published yet. This policy applies from the first release, which will be `0.1.0`.
 
 ## Version numbers
 
@@ -22,9 +22,10 @@ Deprecations are announced in the changelog before removal. From 1.0.0, removal 
 
 ## Changelog
 
-The changelog will be kept in `CHANGELOG.md`, starting with the first release. Entries are derived from [Conventional Commit](CONTRIBUTING.md#commit-messages) messages and grouped by version:
+The changelog is kept in `CHANGELOG.md`, which first appears with the first release. [Release Please](https://github.com/googleapis/release-please) derives the version and entries from [Conventional Commit](CONTRIBUTING.md#commit-messages) messages, in a pull request that a maintainer reviews (see [releases](docs/production/release.md)). Entries are grouped by version:
 
 - `feat` and `fix` changes are listed, as are performance improvements.
+- Reverts are listed. Other commit types are omitted unless they are breaking.
 - Breaking changes are called out with migration steps.
 - Security fixes are identified once they can be disclosed.
 
