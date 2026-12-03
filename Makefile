@@ -15,7 +15,7 @@ RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
-	audit licenses workflows \
+	audit licenses workflows docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
 ##@ Setup
@@ -98,15 +98,31 @@ secrets: ## Scan history, uncommitted changes and untracked files for secrets
 commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 	$(UV_RUN) python scripts/check_commits.py --range "$(RANGE)"
 
+##@ Documentation
+docs: ## Preview the documentation site
+	$(UV_RUN) mkdocs serve
+
+docs-build: ## Build the site into site/, failing on any warning
+	$(UV_RUN) mkdocs build --strict
+
+docs-check: docs-build ## Strict build and link tests
+	$(UV_RUN) pytest tests/docs -q
+
+diagrams: ## Check Mermaid syntax (needs Node.js 20 or later)
+	@command -v npm >/dev/null || { echo "Node.js 20 or later is needed: https://nodejs.org/" >&2; exit 1; }
+	npm ci --prefix tools/mermaid --ignore-scripts --no-audit --no-fund --silent
+	npm audit --prefix tools/mermaid
+	node tools/mermaid/validate.mjs $$(git ls-files '*.md')
+
 ##@ Everything
 hooks: ## Run all pre-commit hooks on tracked files
 	$(UV_RUN) pre-commit run --all-files
 
-check: lock-check format-check lint typecheck architecture test test-network secrets audit licenses workflows commits hooks ## Run every gate, as CI will
+check: lock-check format-check lint typecheck architecture test test-network secrets audit licenses workflows docs-check commits hooks ## Run every gate, as CI will
 
 build: ## Build the wheel and source distribution
 	uv build
 
 clean: ## Remove caches and build output (keeps .venv, .tools and all data)
-	rm -rf .mypy_cache .pytest_cache .ruff_cache dist
+	rm -rf .mypy_cache .pytest_cache .ruff_cache dist site
 	find $(PYTHON_PATHS) -type d -name __pycache__ -prune -exec rm -rf {} +

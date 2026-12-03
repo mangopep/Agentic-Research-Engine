@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 ENGINE = Path(__file__).resolve().parents[2] / "src" / "rag_engine" / "engine"
-# {import name: why it is domain- and infrastructure-independent}. Criteria: docs/architecture.md.
+# {import name: why it is domain- and infrastructure-independent}. Criteria: docs/architecture/modules.md.
 # Add an entry only in the change that first imports the library.
 APPROVED_THIRD_PARTY: dict[str, str] = {}
 # Standard library modules that are concrete infrastructure.

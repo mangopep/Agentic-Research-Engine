@@ -1,6 +1,9 @@
-# Package Structure and Dependency Rules
+# Modules and Boundaries
 
-The code is one installable package, `rag_engine`. The packages below currently define boundaries and contain no functionality. For the system design, see the [architecture overview](../README.md#architecture).
+!!! success "Status: implemented"
+    The boundaries and their checks exist. The packages contain no functionality yet; the *Contains* column says what each is for.
+
+The code is one installable package, `rag_engine`. For the system design, see the [architecture overview](index.md).
 
 ## Dependency direction
 
@@ -41,7 +44,7 @@ A library can be approved when all of these hold:
 - It is useful in any domain, and knows nothing about a particular one.
 - It performs no network, database or other infrastructure access on the engine's behalf, and is not a framework or vendor SDK.
 - An adapter would be the wrong place for it, because the engine's own types or logic depend on it. Data validation is the expected example.
-- Its license and maintenance satisfy the [dependency policy](dependencies.md).
+- Its license and maintenance satisfy the [dependency policy](../development/dependencies.md).
 
 To approve one, add its import name and reason to `APPROVED_THIRD_PARTY` in `tests/architecture/test_engine_imports.py`, in the change that first imports it. The maintainer judges the criteria in review; the test only enforces the list. Everything else that talks to the outside world belongs in `adapters` or `apps`.
 

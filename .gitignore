@@ -17,6 +17,7 @@ htmlcov/
 
 # Documentation build
 /site/
+node_modules/
 
 # Local configuration and secrets
 .env

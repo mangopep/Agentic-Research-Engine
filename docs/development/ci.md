@@ -1,16 +1,21 @@
 # Continuous Integration and Supply-Chain Security
 
+!!! success "Status: implemented"
+    These workflows run on GitHub.
+
 Workflows call the same `make` targets that contributors run, so a failure can be reproduced locally.
 
 ## Workflows
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| [CI](../.github/workflows/ci.yml) | Pull requests, pushes to `main` | `make bootstrap`, then `make check`, on Linux x86_64, Linux ARM64 and macOS ARM64 |
-| [CodeQL](../.github/workflows/codeql.yml) | Pull requests and pushes to `main`, weekly | Static security analysis of Python code and workflows |
-| [Dependency audit](../.github/workflows/audit.yml) | Weekly, or on demand | `make audit`, to catch advisories published after a change merged |
+| [CI](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/ci.yml) | Pull requests, pushes to `main` | `make bootstrap`, then `make check`, on Linux x86_64, Linux ARM64 and macOS ARM64 |
+| [CodeQL](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/codeql.yml) | Pull requests and pushes to `main`, weekly | Static security analysis of Python code and workflows |
+| [Dependency audit](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/audit.yml) | Weekly, or on demand | `make audit`, to catch advisories published after a change merged |
 
-`make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, commit messages and sign-off, and the pre-commit hooks.
+`make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, the documentation build, commit messages and sign-off, and the pre-commit hooks.
+
+On Linux x86_64, CI also runs `make diagrams`, which audits the diagram tool's npm packages and parses every Mermaid block.
 
 ## Workflow safeguards
 

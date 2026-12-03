@@ -1,0 +1,43 @@
+# Observability
+
+!!! info "Status: target design"
+    Not implemented.
+
+```mermaid
+flowchart LR
+    api[API] --> col[OpenTelemetry Collector]
+    worker[Worker] --> col
+    col --> prom[(Prometheus)] --> graf[Grafana]
+    col --> traces[(Trace store)] --> graf
+    col -.optional.-> lf[Langfuse]
+    api --> logs[Structured logs]
+    worker --> logs
+```
+
+Telemetry is optional at run time. If the collector is unavailable, requests continue and telemetry is dropped.
+
+## Signals
+
+| Signal | Contents |
+|---|---|
+| Logs | JSON lines: time, level, event, request or job ID, trace ID, error type |
+| Metrics | Request rate, errors, latency; queue depth and oldest job age; job outcomes; model latency and tokens; degraded and insufficient-evidence rates |
+| Traces | One span per stage: retrieval, store check, model call, tool call, agent step |
+
+Metric labels have bounded values. Never use user, document or request IDs as labels.
+
+## AI observability
+
+Per request or run: model and prompt versions, retrieved chunk IDs and ranks, grading decisions, citation verdict, token counts and time to first token. This is enough to explain *why* an answer happened without storing its text.
+
+## Privacy
+
+Question, passage and answer text are **not** recorded by default. An operator can enable content capture for a limited period, with retention and access controls. Logs never contain secrets or authorization headers.
+
+## Langfuse
+
+Optional. A self-hosted installation needs several extra services, too heavy to require on one machine. Traces use OpenTelemetry, so it remains one exporter among others. See [ADR 0006](../adr/0006-opentelemetry-first.md).
+
+## Alerts
+
+Alerts are added with the metrics they use, each with a short runbook. Thresholds and service level objectives come from measured behaviour, not guesses.
