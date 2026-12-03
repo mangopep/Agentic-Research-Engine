@@ -49,4 +49,4 @@ Each stage records its result, so a retried job resumes instead of starting agai
 
 ## Scheduling
 
-A small scheduler in the worker inserts jobs on a schedule, using a unique key per source and time window so that duplicates are impossible. A workflow platform such as Airflow is not used: this pipeline is short and linear, and the platform costs more to run than it saves here. Revisit if pipelines gain complex dependencies or need backfill tooling.
+A small scheduler in the worker will insert jobs on a schedule, using a unique key per source and time window so that duplicates are impossible. Airflow is not required: this pipeline is short and linear. It can later be an [optional integration](../architecture/extensions.md#optional-integrations) for pipelines with complex dependencies or backfills.

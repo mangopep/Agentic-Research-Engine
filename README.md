@@ -161,7 +161,7 @@ This is the default workflow. A domain supplies the policy and prompts, or regis
 
 A **domain pack** holds everything specific to one use case: source and parser selection, extraction and chunking settings, metadata schema, retrieval profile, prompts, tools, policies and evaluation criteria. Adding a domain should mainly need configuration, plus an adapter when a new kind of source or format is involved. Custom code in a pack runs with the application's privileges and must be trusted.
 
-The research pack uses an arXiv source, PDF parsing and section-aware chunking. A local-file source provides a second, lightweight path to check that nothing research-specific has leaked into the engine. Websites, APIs, databases and enterprise document systems fit the same source port.
+The research pack is planned to use an arXiv source, PDF parsing and section-aware chunking. A local-file source provides a second, lightweight path to check that nothing research-specific has leaked into the engine. Websites, APIs, databases and enterprise document systems fit the same source port.
 
 | Port | Default adapter |
 |---|---|
@@ -185,7 +185,7 @@ Adapters declare their capabilities, such as embedding dimension and context len
 | PostgreSQL with Alembic | One service for records, jobs and checkpoints, with versioned schema changes | Limited queue throughput |
 | OpenSearch | Keyword and vector search in one engine | Significant memory use |
 | Ollama | Local and offline models | Speed and quality limited by hardware |
-| Own agent state machine | Bounded, testable workflow with no framework in the engine ([proposed](docs/adr/0005-agent-state-machine.md)) | Checkpoint and resume code is ours to maintain |
+| LangGraph ([proposed](docs/adr/0005-agent-orchestration.md)) | Checkpointed agent graphs, in an adapter so the engine stays framework-free | A sizeable dependency |
 | OpenTelemetry | Vendor-neutral telemetry | Needs a backend to explore data |
 | uv and Docker Compose | Reproducible local setup | Single host by default |
 
@@ -272,6 +272,6 @@ Licensed under the [Apache License 2.0](LICENSE).
 
 ## Acknowledgments
 
-Built on the work of the FastAPI, PostgreSQL, OpenSearch, Docling, Ollama and OpenTelemetry communities.
+Built on the work of the FastAPI, PostgreSQL, OpenSearch, Docling, Ollama, LangGraph and OpenTelemetry communities.
 
 Thank you to arXiv for use of its open access interoperability. This project is not affiliated with or endorsed by arXiv. Use of arXiv must follow its terms, including rate limits and each paper's license.

@@ -36,7 +36,7 @@ Question, passage and answer text are **not** recorded by default. An operator c
 
 ## Langfuse
 
-Optional. A self-hosted installation needs several extra services, too heavy to require on one machine. Traces use OpenTelemetry, so it remains one exporter among others. See [ADR 0006](../adr/0006-opentelemetry-first.md).
+An optional integration, not built until needed. A self-hosted installation needs several extra services, too heavy to require on one machine. Traces use OpenTelemetry, so it remains one exporter among others. See [ADR 0006](../adr/0006-opentelemetry-first.md).
 
 ## Alerts
 

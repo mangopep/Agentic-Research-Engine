@@ -15,7 +15,7 @@ RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
-	audit licenses workflows docs docs-build docs-check diagrams \
+	audit licenses workflows docs-assets docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
 ##@ Setup
@@ -43,6 +43,7 @@ setup: ## Install locked dependencies, Gitleaks and git hooks
 	uv sync --locked
 	$(UV_RUN) python scripts/install_tools.py
 	$(UV_RUN) pre-commit install
+	$(UV_RUN) python scripts/fetch_docs_assets.py
 
 lock: ## Update uv.lock after editing dependencies
 	uv lock
@@ -99,10 +100,13 @@ commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 	$(UV_RUN) python scripts/check_commits.py --range "$(RANGE)"
 
 ##@ Documentation
-docs: ## Preview the documentation site
+docs-assets: ## Fetch the pinned Mermaid bundle the site serves
+	$(UV_RUN) python scripts/fetch_docs_assets.py
+
+docs: docs-assets ## Preview the documentation site
 	$(UV_RUN) mkdocs serve
 
-docs-build: ## Build the site into site/, failing on any warning
+docs-build: docs-assets ## Build the site into site/, failing on any warning
 	$(UV_RUN) mkdocs build --strict
 
 docs-check: docs-build ## Strict build and link tests

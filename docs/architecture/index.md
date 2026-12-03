@@ -91,18 +91,22 @@ Services depend on ports (interfaces) in `engine.core`. Adapters implement them.
 
 ## Data flow
 
+The write path runs in the worker, asynchronously:
+
 ```mermaid
-flowchart LR
-    subgraph write[Write path, asynchronous]
-        s[(Source)] --> fetch[Fetch] --> raw[(Raw file)]
-        raw --> parse[Parse] --> chunk[Chunk] --> rec[(Chunk records)]
-        rec --> embed[Embed] --> idx[(Search index)]
-    end
-    subgraph read[Read path, synchronous]
-        q([Question]) --> retrieve[Retrieve] --> check[Check version<br/>and access] --> gen[Generate] --> cite[Verify citations] --> a([Answer])
-    end
-    idx --> retrieve
-    rec --> check
+flowchart TB
+    s[(Source)] --> fetch[Fetch] --> raw[(Raw file)]
+    raw --> parse[Parse] --> chunk[Chunk] --> rec[(Chunk records)]
+    rec --> embed[Embed] --> idx[(Search index)]
+```
+
+The read path runs in the API, while the client waits:
+
+```mermaid
+flowchart TB
+    q([Question]) --> retrieve[Retrieve] --> check[Check version and access] --> gen[Generate] --> cite[Verify citations] --> a([Answer])
+    idx[(Search index)] --> retrieve
+    rec[(Chunk records)] --> check
 ```
 
 ## Key trade-offs
@@ -113,4 +117,4 @@ flowchart LR
 | PostgreSQL for records, queue and state | One durable service to operate and back up | Limited queue throughput | [ADR 0002](../adr/0002-postgresql-source-of-truth.md) |
 | OpenSearch as derived index | Keyword and vector search together | Memory-hungry second store to keep in step | [ADR 0003](../adr/0003-opensearch-derived-index.md) |
 | Local models first | Private, free, offline | Slower and weaker than large hosted models | [ADR 0004](../adr/0004-local-models-first.md) |
-| Engine-owned agent state machine | Bounded, testable, no framework in the engine | Fewer built-in features | [ADR 0005](../adr/0005-agent-state-machine.md) |
+| LangGraph in an adapter | Checkpoint and resume without building them; engine stays framework-free | A sizeable dependency | [ADR 0005](../adr/0005-agent-orchestration.md) |

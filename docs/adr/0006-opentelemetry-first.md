@@ -2,13 +2,15 @@
 
 **Status:** Proposed
 
+**Implementation:** Not started.
+
 ## Context
 
 Operators need to understand behaviour without running a large telemetry stack.
 
 ## Decision
 
-Instrument with OpenTelemetry. Prometheus and Grafana are an optional profile; Langfuse is an optional exporter.
+Instrument with OpenTelemetry. Prometheus and Grafana are an optional profile; Langfuse is an optional integration, built when there is a demonstrated need.
 
 ## Alternatives
 

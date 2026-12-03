@@ -2,6 +2,8 @@
 
 **Status:** Proposed
 
+**Implementation:** Not started.
+
 ## Context
 
 Jobs, documents and agent checkpoints must survive crashes and change together.
@@ -14,7 +16,7 @@ PostgreSQL is the source of truth, including a leased job queue.
 
 | Option | Why not |
 |---|---|
-| Airflow | Several services and its own database for a short linear pipeline |
+| Airflow as a required component | Several services and its own database for a short linear pipeline. It stays an optional integration |
 | Redis with a task library | A second stateful service and no shared transaction with the records |
 | Kafka | Far more than the expected volume needs |
 

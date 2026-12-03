@@ -28,4 +28,10 @@ External links are not checked automatically.
 - Link to files outside `docs/` with their full GitHub address.
 - Record a significant decision as an [ADR](../adr/index.md).
 
-Diagrams are drawn in the browser by Mermaid, loaded from unpkg.com at the version pinned in `mkdocs.yml`.
+The theme is overridden in `overrides/` so that pages do not fetch repository statistics from `api.github.com`.
+
+## Diagram script
+
+The site serves Mermaid itself. `make docs-assets` (run by `make setup` and the build targets) downloads the version locked in `tools/mermaid`, checks it against the locked SHA-512 and writes it to `docs/assets/vendor`, which is not committed. After that, building and previewing need no network, and readers load no third-party script.
+
+Mermaid's ready-built bundle contains KaTeX 0.16.47, which has a low-severity advisory ([GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7)). The override in `tools/mermaid` protects only the validator. The risk is accepted because every diagram on this site is written and reviewed in this repository; do not render diagrams from untrusted sources with it.

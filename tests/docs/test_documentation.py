@@ -63,3 +63,17 @@ def test_page_declares_implementation_status(path: Path) -> None:
     assert re.search(
         r'^!!! \w+ "Status: (implemented|partly implemented|target design)"$', path.read_text(), re.M
     )
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "docs" / "adr").glob("0*.md")), ids=lambda path: path.name)
+def test_decision_record_separates_decision_from_implementation(path: Path) -> None:
+    text = path.read_text()
+    assert re.search(r"^\*\*Status:\*\* (Accepted|Proposed)$", text, re.M)
+    assert re.search(r"^\*\*Implementation:\*\* \S", text, re.M)
+
+
+def test_site_loads_no_third_party_script() -> None:
+    config = (ROOT / "mkdocs.yml").read_text()
+    block = re.search(r"^extra_javascript:\n((?:  - .+\n)+)", config, re.M)
+    assert block
+    assert "://" not in block.group(1)
