@@ -53,6 +53,9 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - How it works: how-it-works.md
+  - Release history:
+      - All releases: releases/index.md
+      - "0.1.0": releases/v0.1.0.md
   - Architecture:
       - Overview: architecture/index.md
       - Modules and boundaries: architecture/modules.md
@@ -68,6 +71,7 @@ nav:
       - Observability: production/observability.md
       - Runbooks: production/runbooks.md
       - Security and threat model: production/security.md
+      - Application image findings: production/vulnerabilities.md
       - Reliability: production/reliability.md
       - Testing and evaluation: production/testing.md
       - Deployment: production/deployment.md

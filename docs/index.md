@@ -9,6 +9,7 @@ A free, self-hostable engine for retrieval-augmented generation (RAG) and agents
 | Run it | [Getting started](getting-started.md) |
 | Understand what runs today | [How it works](how-it-works.md) |
 | Install a release | [Install](production/install.md) |
+| See what each release contains | [Release history](releases/index.md) |
 
 ## Implementation status
 
