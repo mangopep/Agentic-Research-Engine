@@ -15,7 +15,7 @@ RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
-	audit licenses workflows docs-assets docs docs-build docs-check diagrams \
+	audit licenses workflows dist smoke docs-assets docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
 ##@ Setup
@@ -121,6 +121,9 @@ scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and netw
 	.tools/trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile deploy/accepted/jaeger.yaml rag-engine-jaeger:local
 	$(UV_RUN) python scripts/scan_images.py linux/$$(docker version --format '{{.Server.Arch}}')
 
+smoke: ## Start the built image, check health and version, stop it (after make image)
+	$(UV_RUN) python scripts/smoke_image.py $$(git rev-parse HEAD)
+
 ##@ Documentation
 docs-assets: ## Fetch the pinned Mermaid bundle the site serves
 	$(UV_RUN) python scripts/fetch_docs_assets.py
@@ -144,10 +147,13 @@ diagrams: ## Check Mermaid syntax (needs the Node.js version in .node-version)
 hooks: ## Run all pre-commit hooks on tracked files
 	$(UV_RUN) pre-commit run --all-files
 
-check: lock-check format-check lint typecheck architecture test test-network secrets audit licenses workflows docs-check commits hooks ## Run every gate, as CI will
+check: lock-check format-check lint typecheck architecture test test-network secrets audit licenses workflows docs-check dist commits hooks ## Run every gate, as CI will
 
 build: ## Build the wheel and source distribution
 	uv build
+
+dist: ## Build the distributions, install each in a new environment, write checksums
+	$(UV_RUN) python scripts/check_dist.py
 
 clean: ## Remove caches and build output (keeps .venv, .tools and all data)
 	rm -rf .mypy_cache .pytest_cache .ruff_cache dist site

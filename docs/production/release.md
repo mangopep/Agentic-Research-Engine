@@ -10,12 +10,14 @@ Version numbers follow the [versioning policy](https://github.com/mangopep/Agent
 ```mermaid
 flowchart TB
     pr[Merged pull requests] --> rp[Release pull request<br/>version and changelog]
+    rp -->|merge| dist[Build and install<br/>wheel and sdist]
     rp -->|merge| build[Build amd64 and arm64<br/>on native runners]
-    build --> stage[Push to GHCR by digest,<br/>no tag]
-    stage --> scan[Scan, SBOM,<br/>non-root check]
+    build --> stage[Push to the private<br/>staging package]
+    stage --> scan[Smoke test, scan,<br/>SBOM, non-root check]
+    dist --> gate
     scan --> gate{Maintainer<br/>approval}
     gate -->|approve| attest[Attest and verify]
-    attest --> tag[Tag the verified images]
+    attest --> tag[Copy the same digests<br/>to the public package and tag]
     tag --> release[Git tag and<br/>GitHub release]
 ```
 
@@ -29,16 +31,14 @@ Neither workflow runs for pull requests.
 ### What happens in a release
 
 1. **Preflight.** Stops unless there is a root `Dockerfile` declaring `ARG BUILD_COMMIT`, and the `release` environment requires reviewers and restricts deployment branches. GitHub creates a missing environment with no protection, so this check matters.
-2. **Build.** `linux/amd64` and `linux/arm64` are built without a build cache, each on a runner of that architecture, with `BUILD_COMMIT` set to the commit hash. Each is pushed by digest with BuildKit provenance.
-3. **Verify.** Each pushed image is scanned by digest with [Trivy](https://github.com/aquasecurity/trivy). The image must set a non-root `USER`. A CycloneDX SBOM is generated.
+2. **Build.** `linux/amd64` and `linux/arm64` are built without a build cache, each on a runner of that architecture, with `BUILD_COMMIT` set to the commit hash. Each is pushed by digest, with BuildKit provenance, to `agentic-research-engine-staging`. The wheel and source distribution are built, installed into new environments and checksummed (`make dist`).
+3. **Verify.** Each staged image is started and must report ready, the right version and commit, and stop cleanly (`make smoke`). It is then scanned by digest with [Trivy](https://github.com/aquasecurity/trivy). It must set a non-root `USER`. A CycloneDX SBOM is generated.
 4. **Approve.** The publish job waits for a reviewer. Read the scan reports (`scan-amd64` and `scan-arm64` artifacts) first.
-5. **Publish.** Requires successful CI and CodeQL checks on the commit. Signs provenance and SBOM attestations and verifies them, tags a two-platform image as `ghcr.io/mangopep/agentic-research-engine:X.Y.Z`, then creates the `vX.Y.Z` tag and a GitHub release with the SBOMs, scan reports and image digest.
+5. **Publish.** Requires successful CI and CodeQL checks on the commit. Signs provenance and SBOM attestations for the images and distributions and verifies them. Copies the verified images, unchanged, to `ghcr.io/mangopep/agentic-research-engine:X.Y.Z`. Then creates the `vX.Y.Z` tag and a GitHub release with the wheel, source distribution, `SHA256SUMS`, SBOMs, scan reports and image digest. Nothing is uploaded to PyPI.
 
-**Before approval**, the untagged images are already in the registry. Once the package is public, anyone who knows a digest can pull them. They are not releases, and images from rejected or failed runs stay there until a maintainer deletes them.
+**Before approval**, images exist only in the staging package. Keep that package private: nothing in it is a release. Images from rejected or failed runs stay there until a maintainer deletes them.
 
 The workflow refuses to move an existing image tag. GHCR itself does not make tags immutable, so deploy by digest. No `latest` tag is published.
-
-The image is not started during a release. A smoke test belongs here once the image has a defined behaviour to test.
 
 ### Vulnerability policy
 
@@ -55,9 +55,10 @@ The workflows need these settings, made by hand.
 | Actions, General: allow GitHub Actions to create and approve pull requests | On | Release Please cannot open its pull request without it |
 | Environment `release`: required reviewers | At least one maintainer. With a single maintainer, leave "prevent self-review" off | The approval gate |
 | Environment `release`: deployment branches | `main` only | Other branches cannot publish |
-| Release immutability | Recommended | Published releases and their tags cannot be altered |
-| Tag ruleset for `v*`: block updates and deletion | Recommended | Protects tags of draft releases too |
-| Package visibility, after the first release | Public | GHCR creates packages as private |
+| Release immutability | On | Published release files and tags cannot be altered |
+| Tag ruleset for `v*`: block updates and deletion | Active | Protects tags of draft releases too |
+| Visibility of `agentic-research-engine`, after the first release | Public | GHCR creates packages as private |
+| Visibility of `agentic-research-engine-staging` | Private | It holds unapproved images |
 
 No repository secrets or personal access tokens are used.
 
