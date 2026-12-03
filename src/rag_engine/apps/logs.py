@@ -36,7 +36,7 @@ _PATTERNS = (
     ),
 )
 # Attributes every LogRecord has; anything else was passed with `extra=`.
-_STANDARD = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
+_STANDARD = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName", "color_message"}
 
 
 class Redactor:

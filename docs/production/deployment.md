@@ -1,9 +1,33 @@
 # Deployment
 
-!!! info "Status: target design"
-    No container images, Compose files or cloud templates exist. Cloud mappings are unverified designs that depend on provider versions and features.
+!!! info "Status: partly implemented"
+    A local Compose stack with the API, worker and PostgreSQL exists. No image is published. Everything else on this page is target design; cloud mappings are unverified.
 
-## Local and self-hosted
+## Run the local stack, implemented
+
+```sh
+make local-secrets                  # once; writes .secrets/, never overwrites
+docker compose up -d                # PostgreSQL only, for running code on the host
+docker compose --profile app up -d --build --wait   # plus API and worker
+curl http://127.0.0.1:8000/health/ready
+curl -H "Authorization: Bearer $(cat .secrets/rag_api_token)" http://127.0.0.1:8000/version
+docker compose --profile app down   # keeps the database volume
+```
+
+Ports are published on `127.0.0.1` only. API and worker containers run as an unprivileged user, with a read-only filesystem and no Linux capabilities. `.env.example` lists optional overrides.
+
+Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the data.
+
+| Symptom | Check |
+|---|---|
+| `/health/ready` returns 503 | `docker compose ps postgres`, then `docker compose logs api` |
+| Password authentication fails | The volume was created with a different password |
+| Worker unhealthy | It cannot reach the database: `docker compose logs worker` |
+| Port already in use | Set `RAG_API_PUBLISHED_PORT` or `RAG_POSTGRES_PUBLISHED_PORT` |
+
+`make test-stack` builds the containers and verifies startup, access control, database outage and hang, recovery and shutdown. It uses its own project and no volume.
+
+## Target local and self-hosted design
 
 ```mermaid
 flowchart TB

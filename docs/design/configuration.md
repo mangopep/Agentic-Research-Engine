@@ -1,7 +1,7 @@
 # Configuration
 
 !!! info "Status: partly implemented"
-    Typed settings, validation, precedence and secret masking exist. No process loads them yet, and domain pack files are not built.
+    The API and worker load these settings. Domain pack files are not built.
 
 ## Sources, highest precedence first
 
@@ -21,12 +21,18 @@ A `.env` file in the working directory is **not** read automatically. A domain p
 | `RAG_BIND_HOST` | `127.0.0.1` | |
 | `RAG_PORT` | `8000` | 1 to 65535 |
 | `RAG_API_TOKEN` | none | At least 32 characters; required when the bind host is not loopback |
+| `RAG_DATABASE_HOST` | `127.0.0.1` | |
+| `RAG_DATABASE_PORT` | `5432` | 1 to 65535 |
+| `RAG_DATABASE_NAME` | `rag` | |
+| `RAG_DATABASE_USER` | `rag` | |
+| `RAG_DATABASE_PASSWORD` | none | Secret |
+| `RAG_BUILD_COMMIT` | `unknown` | Set by the container build |
 
-Nothing checks the token on requests yet, because there is no API. Do not expose a service on the strength of this setting.
+Both processes accept `--env-file` and `--secrets-dir`. The API checks the token on every request except health checks. It does not provide TLS.
 
 ## Limits
 
-Set with `RAG_LIMITS__<NAME>`, for example `RAG_LIMITS__MAX_REQUEST_BYTES`. These are the contract every entry point must apply; **nothing enforces them yet**.
+Set with `RAG_LIMITS__<NAME>`, for example `RAG_LIMITS__MAX_REQUEST_BYTES`. The API enforces the request size, time and concurrency limits. The connect timeout bounds database calls, and the shutdown timeout bounds the API's wait for running requests. The model call limit is **not enforced**: nothing calls a model yet.
 
 | Name | Default | Maximum |
 |---|---|---|

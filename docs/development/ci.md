@@ -15,6 +15,8 @@ Workflows call the same `make` targets that contributors run, so a failure can b
 
 `make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, the documentation build, commit messages and sign-off, and the pre-commit hooks.
 
+A container job on native Linux x86_64 and ARM64 runners builds the image (`make image`), scans it and the Dockerfile with a checksum-pinned Trivy (`make scan`), and tests the running stack (`make test-stack`). The scan fails on high or critical findings that have a fix.
+
 On Linux x86_64, CI also runs `make diagrams`, which audits the diagram tool's npm packages and parses every Mermaid block.
 
 ## Workflow safeguards
@@ -32,4 +34,4 @@ Dependabot signs off with a different email from the one it authors with. The co
 
 ## Not included
 
-Container image and infrastructure scanning (for example with Trivy) is not configured, because the repository has no images or infrastructure definitions. Python dependency and secret scanning are covered by the checks above.
+Trivy does not analyse Compose files, and the third-party PostgreSQL image is not scanned.

@@ -1,0 +1,7 @@
+# Test override: the database lives in memory, so tests create and delete no volume.
+services:
+  postgres:
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql
+    restart: "no"

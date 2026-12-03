@@ -1,7 +1,7 @@
 # API Contracts
 
 !!! info "Status: partly implemented"
-    The error format exists as a library. No HTTP API or endpoint exists, and paths may change.
+    The error format, health and version endpoints, authentication and request limits are implemented. The `/v1` endpoints, streaming and published OpenAPI schema are not, and those paths may change.
 
 ## Errors, implemented
 
@@ -21,7 +21,17 @@ Problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), media type
 | `deadline-exceeded` | 504 |
 | `internal-error` | 500, with no internal detail |
 
+## Access and limits, implemented
+
+- Every path except `/health/live` and `/health/ready` requires `Authorization: Bearer <token>` when a token is configured. A token is mandatory unless the API listens on loopback only.
+- Bodies over the size limit get 413, requests beyond the concurrency limit get 429 with `Retry-After`, and requests over the deadline get 504. Health endpoints are exempt.
+- There is no per-client rate limit, TLS or authorisation by collection. Put a TLS proxy in front before exposing the API beyond one machine.
+- Responses carry `X-Request-ID` and `X-Correlation-ID`. Safe values sent by the client are kept.
+- `/docs` and `/openapi.json` are served only in the `development` environment, behind the same token.
+
 ## Endpoints
+
+Only the first three exist.
 
 | Method and path | Purpose |
 |---|---|

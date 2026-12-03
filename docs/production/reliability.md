@@ -1,7 +1,7 @@
 # Reliability
 
-!!! info "Status: target design"
-    Not implemented.
+!!! info "Status: partly implemented"
+    A PostgreSQL outage makes readiness fail and recovers without a restart, and both processes stop cleanly. The rest is target design.
 
 ## Failure modes
 

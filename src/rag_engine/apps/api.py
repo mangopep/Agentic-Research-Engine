@@ -1,0 +1,125 @@
+"""The HTTP API process."""
+
+import logging
+import signal
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from rag_engine.apps import runtime
+from rag_engine.apps.config import Settings
+from rag_engine.apps.logs import Redactor
+from rag_engine.apps.middleware import RequestGuard
+from rag_engine.apps.problems import MEDIA_TYPE, problem_details
+from rag_engine.engine.core import errors
+
+log = logging.getLogger("rag_engine.api")
+
+
+def create_app(settings: Settings, dependencies: Sequence[runtime.Dependency]) -> FastAPI:
+    redactor = Redactor(settings.secret_values())
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        for dependency in dependencies:
+            await dependency.open()
+        log.info("started", extra={"version": runtime.VERSION, "commit": settings.build_commit})
+        try:
+            yield
+        finally:
+            for dependency in reversed(dependencies):
+                await dependency.close()
+            log.info("shutdown complete")
+
+    # The interactive documentation is a development aid, not part of the service.
+    development = settings.environment == "development"
+    app = FastAPI(
+        title="Agentic Research Engine",
+        version=runtime.VERSION,
+        lifespan=lifespan,
+        docs_url="/docs" if development else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if development else None,
+    )
+    app.add_middleware(RequestGuard, settings=settings)
+
+    def problem(error: BaseException) -> JSONResponse:
+        status, body = problem_details(error, redactor)
+        return JSONResponse(body, status_code=status, media_type=MEDIA_TYPE)
+
+    @app.exception_handler(errors.EngineError)
+    async def engine_error(_: Request, error: errors.EngineError) -> Response:
+        return problem(error)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, error: RequestValidationError) -> Response:
+        # Field names and messages only: the rejected input may be sensitive.
+        fields = [
+            errors.FieldError(".".join(map(str, item["loc"])), str(item["msg"])) for item in error.errors()
+        ]
+        return problem(errors.InvalidInputError(errors=fields))
+
+    @app.exception_handler(HTTPException)
+    async def routing_error(_: Request, error: HTTPException) -> Response:
+        if error.status_code == 404:
+            return problem(errors.NotFoundError())
+        return JSONResponse(
+            {"type": "about:blank", "title": str(error.detail), "status": error.status_code},
+            status_code=error.status_code,
+            headers=error.headers,
+            media_type=MEDIA_TYPE,
+        )
+
+    @app.get("/health/live")
+    async def live() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/health/ready")
+    async def ready() -> JSONResponse:
+        checks: dict[str, str] = {}
+        for dependency in dependencies:
+            try:
+                await dependency.check()
+                checks[dependency.name] = "ok"
+            except errors.DependencyUnavailableError:
+                log.warning("dependency unavailable", extra={"dependency": dependency.name}, exc_info=True)
+                checks[dependency.name] = "unavailable"
+        healthy = all(state == "ok" for state in checks.values())
+        return JSONResponse(
+            {"status": "ok" if healthy else "unavailable", "checks": checks},
+            status_code=200 if healthy else 503,
+        )
+
+    @app.get("/version")
+    async def version() -> dict[str, str]:
+        return {"version": runtime.VERSION, "commit": settings.build_commit}
+
+    return app
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    settings = runtime.start(runtime.argument_parser("Run the HTTP API.").parse_args(argv))
+    # After a graceful shutdown uvicorn raises the signal again. Absorb it, so that a requested
+    # stop exits with status 0 instead of looking like a crash.
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: None)
+    uvicorn.run(
+        create_app(settings, [runtime.database_from(settings)]),
+        host=settings.bind_host,
+        port=settings.port,
+        log_config=None,  # keep the redacting JSON handler
+        access_log=False,  # the request guard logs requests without query strings
+        server_header=False,
+        proxy_headers=False,
+        ws="none",
+        timeout_graceful_shutdown=int(settings.limits.shutdown_timeout_seconds),
+    )
+
+
+if __name__ == "__main__":
+    main()

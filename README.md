@@ -244,7 +244,7 @@ docs/                       technical documentation
 tools/                      documentation checks
 ```
 
-The packages under `src/rag_engine` define boundaries. So far they contain only the shared runtime foundation.
+The packages under `src/rag_engine` define boundaries. So far they contain the runtime foundation: a minimal API and worker with PostgreSQL connectivity. To run it, see [the local stack](docs/production/deployment.md#run-the-local-stack-implemented).
 
 ## Engineering targets
 
