@@ -25,6 +25,8 @@ NAMES = (
 # The master key for encryption at rest. Losing it loses every stored object.
 ENCRYPTION_KEY = "objectstore_encryption_key"
 CERTIFICATES = ("objectstore_ca", "objectstore_tls_cert", "objectstore_tls_key")
+# Storage keys per trust group: the application, reconciliation and backup.
+ROLES = ("rw", "maint", "ro")
 HOSTS = "DNS:objectstore,DNS:localhost,IP:127.0.0.1"
 CERTIFICATE_DAYS = "365"
 
@@ -69,9 +71,17 @@ def _certificates(directory: Path) -> list[str]:
     return list(CERTIFICATES)
 
 
+def group_directories(directory: Path) -> None:
+    """The mounted tree of group keys, inside the private directory."""
+    directory.mkdir(mode=0o700, exist_ok=True)
+    for path in (directory / "groups", *(directory / "groups" / role for role in ROLES)):
+        path.mkdir(exist_ok=True)
+        path.chmod(0o755)  # listed by the unprivileged user in a container
+
+
 def create(directory: Path) -> list[str]:
     """Write each missing secret and return the names created."""
-    directory.mkdir(mode=0o700, exist_ok=True)
+    group_directories(directory)
     created = []
     for name in (*NAMES, ENCRYPTION_KEY):
         target = directory / name

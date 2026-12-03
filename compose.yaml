@@ -65,7 +65,9 @@ services:
     security_opt: [no-new-privileges:true]
     mem_limit: 1g
     pids_limit: 512
-    volumes: [objects:/data]
+    volumes:
+      - objects:/data
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups:/run/groups:ro # keys made by scripts/trust_groups.py
     secrets:
       - rag_s3_secret_key
       - rag_s3_admin_secret_key
