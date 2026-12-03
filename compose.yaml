@@ -87,11 +87,18 @@ services:
     <<: *telemetry
     image: otel/opentelemetry-collector:0.166.0@sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334
     command: [--config=/etc/otelcol/config.yaml]
+    environment:
+      RAG_TRACES_EXPORTER: ${RAG_TRACES_EXPORTER:-nop} # otlp_grpc with the traces profile
     volumes: [./deploy/observability/collector.yaml:/etc/otelcol/config.yaml:ro]
+    networks: [default, traces]
     mem_limit: 256m
 
-  jaeger: # traces are held in memory and lost on restart
+  # Off unless asked for: it has a known unfixed vulnerability (docs/production/security.md).
+  # Only the collector shares its network. Traces are held in memory and lost on restart.
+  jaeger:
     <<: *telemetry
+    profiles: [traces]
+    networks: [traces]
     image: rag-engine-jaeger:local
     build: ./deploy/jaeger
     environment:
@@ -141,6 +148,10 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_api_token
   grafana_admin_password:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/grafana_admin_password
+
+networks:
+  default:
+  traces:
 
 volumes:
   pgdata:

@@ -15,11 +15,26 @@ RAG_OTLP_ENDPOINT=http://otel-collector:4318 \
 |---|---|
 | Grafana, user `admin`, password in `.secrets/grafana_admin_password` | `http://127.0.0.1:3000` |
 | Prometheus and alerts | `http://127.0.0.1:9090/alerts` |
-| Traces | `http://127.0.0.1:16686` |
 
 Prometheus and Jaeger have no authentication; they are published on loopback only. Without `RAG_OTLP_ENDPOINT` nothing is exported.
 
 To follow one request, take `X-Request-ID` from the response, find it in the logs (`docker compose logs api | grep <id>`), then open the `trace_id` of that line in Jaeger.
+
+## View traces, opt in
+
+Tracing is off by default. The Jaeger release used here has a known vulnerability with no fixed release yet ([details](security.md#accepted-image-findings)). Without this step the collector receives traces and discards them.
+
+```sh
+RAG_OTLP_ENDPOINT=http://otel-collector:4318 RAG_TRACES_EXPORTER=otlp_grpc \
+  docker compose --profile app --profile observability --profile traces up -d --build --wait
+```
+
+Traces are then at `http://127.0.0.1:16686`. Turn them off again when you finish:
+
+```sh
+docker compose --profile traces rm --stop --force jaeger
+docker compose --profile app --profile observability up -d --wait
+```
 
 ## Telemetry missing
 
