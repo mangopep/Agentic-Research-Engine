@@ -31,7 +31,7 @@ flowchart LR
 src/rag_engine/
   engine/core/       shared types, errors, limits (no frameworks)
   engine/services/   use cases (empty today)
-  adapters/          PostgreSQL
+  adapters/          PostgreSQL, local files
   domains/           per-subject packs (empty today)
   apps/              API, worker, settings, logging, telemetry
 tests/               unit, architecture, tooling, docs, container tests

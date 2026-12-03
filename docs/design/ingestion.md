@@ -1,7 +1,20 @@
 # Ingestion
 
-!!! info "Status: target design"
-    Not implemented. Numbers are starting points to be tuned by evaluation, not measured results.
+!!! info "Status: partly implemented"
+    Only the source interface and the local directory source exist. Nothing calls them yet. Everything else is target design, and its numbers are starting points, not measured results.
+
+## Sources, implemented
+
+A source lists documents, then reads one at a time (`engine/core/sources.py`). The first is a local directory (`adapters/local_files.py`).
+
+| Rule | Why |
+|---|---|
+| Only `.pdf`, `.md`, `.txt`; a `.pdf` must start like a PDF | Reject the unexpected early |
+| Identifiers are relative paths; links are never followed | Nothing outside the directory can be read |
+| 50 MiB per file, 10,000 files | Bounded memory and run time |
+| More files than the limit, or an unreadable folder, is an error | A partial list would look like deletions |
+
+Hidden files are ignored. Each read records when it happened, which orders document versions.
 
 ## Pipeline
 
