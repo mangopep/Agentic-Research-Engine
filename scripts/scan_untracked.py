@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import install_gitleaks
+import install_tools
 
 
 def untracked_files(root: Path) -> list[Path]:
@@ -42,4 +42,4 @@ def scan(root: Path, gitleaks: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(scan(Path.cwd(), install_gitleaks.TARGET))
+    sys.exit(scan(Path.cwd(), install_tools.GITLEAKS.target))

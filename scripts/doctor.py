@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-import install_gitleaks
+import install_tools
 
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORMS = {("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "aarch64")}
@@ -217,12 +217,12 @@ def check_installed_project(root: Path) -> Result:
     return Result("ok", "project install", "matches pyproject.toml")
 
 
-def check_gitleaks(binary: Path) -> Result:
-    found = install_gitleaks.installed_version(binary)
-    if found == install_gitleaks.VERSION:
-        return Result("ok", "gitleaks", found)
-    detail = f"found {found}, need {install_gitleaks.VERSION}" if found else "missing or not runnable"
-    return Result("fail", "gitleaks", detail, "run 'make bootstrap'")
+def check_tool(tool: install_tools.Tool, binary: Path) -> Result:
+    found = install_tools.installed_version(binary, tool.version_argument)
+    if found == tool.version:
+        return Result("ok", tool.name, found)
+    detail = f"found {found}, need {tool.version}" if found else "missing or not runnable"
+    return Result("fail", tool.name, detail, "run 'make bootstrap'")
 
 
 def check_hooks(run: Run, root: Path) -> Result:
@@ -255,7 +255,7 @@ def diagnose(prerequisites_only: bool, run: Run = run) -> list[Result]:
         results += [
             *check_project(run),
             check_installed_project(ROOT),
-            check_gitleaks(install_gitleaks.TARGET),
+            *(check_tool(tool, tool.target) for tool in install_tools.TOOLS),
             *([check_hooks(run, ROOT)] if has_git else []),
             check_docker(run),
         ]

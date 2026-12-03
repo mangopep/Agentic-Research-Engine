@@ -24,7 +24,7 @@ git config user.email "you@example.com"
 make bootstrap
 ```
 
-`make bootstrap` is safe to rerun. It installs the locked Python dependencies into `.venv`, a pinned secret scanner into `.tools` and the Git hooks into your clone. If the required Python version is missing, `uv` installs it in your user directory. Docker is not needed for the current code.
+`make bootstrap` is safe to rerun. It installs the locked Python dependencies into `.venv`, a pinned secret scanner and workflow linter into `.tools` and the Git hooks into your clone. If the required Python version is missing, `uv` installs it in your user directory. Docker is not needed for the current code.
 
 If something fails, run `make doctor`. It changes nothing and prints a suggested fix for each problem. The two `git config` commands above apply to this clone only.
 
@@ -42,9 +42,12 @@ Create a short-lived branch from `main`. Keep each pull request to one concern.
 | `make test` | Run the tests that need no network, after setup |
 | `make test-network` | Run the tests that need the package index |
 | `make secrets` | Scan for secrets, including untracked files |
-| `make check` | Run every local quality gate |
+| `make audit` | Check dependencies for known vulnerabilities (needs network) |
+| `make licenses` | Check dependency licenses against the policy |
+| `make workflows` | Check the GitHub Actions configuration |
+| `make check` | Run every local quality gate (needs network) |
 
-Run `make check` before opening a pull request.
+Run `make check` before opening a pull request. [Continuous integration](docs/ci.md) runs the same command.
 
 ## Testing
 

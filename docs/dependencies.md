@@ -11,7 +11,7 @@ Explain in the pull request:
 - whether it is maintained and has unresolved security advisories
 - its effect on installation size and supported platforms
 
-`uv tree --locked` shows what a dependency brings with it. Licenses are currently checked by the author and reviewer; there is no automated license check.
+`uv tree --locked` shows what a dependency brings with it. `make licenses` fails on any installed package whose declared license is not allowed outright. It trusts package metadata and does not inspect source files, so reviewers still check new dependencies.
 
 ## Versions and locking
 
@@ -20,6 +20,8 @@ Explain in the pull request:
 - Run `make lock` after editing dependencies and commit both files together.
 - Every dependency must be installable on all platforms listed in `pyproject.toml`.
 - Downloaded tools and third-party automation are pinned to an exact version, with a checksum or commit hash.
+
+`make audit` checks the locked versions for known vulnerabilities. Dependabot proposes updates to Python dependencies and GitHub Actions. The versions of `uv`, Gitleaks, actionlint and the pre-commit hooks are updated by hand.
 
 Security updates take priority over other upgrades.
 
@@ -33,7 +35,7 @@ Security updates take priority over other upgrades.
 | Strong or network copyleft, and SSPL | GPL, AGPL, SSPL | Excluded from distributed dependencies by project policy |
 | Other restricted or unclear | Non-commercial terms, no license | Needs explicit maintainer review before any use |
 
-Permissive licenses are preferred. A development tool that is only run, and never distributed with the project, may be approved as an exception with a recorded reason.
+Permissive licenses are preferred. A development tool that is only run, and never distributed with the project, may be approved as an exception with a recorded reason. Record reviewed exceptions in `scripts/check_licenses.py`.
 
 ## Copied code
 

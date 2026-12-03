@@ -238,6 +238,7 @@ src/rag_engine/
   domains/                  domain packs
   apps/                     API and worker entry points
 tests/                      tooling and architecture tests
+.github/workflows/          continuous integration
 scripts/                    developer tooling
 docs/                       design and policies
 ```

@@ -22,6 +22,10 @@ Repository = "https://github.com/mangopep/Agentic-Research-Engine"
 Issues = "https://github.com/mangopep/Agentic-Research-Engine/issues"
 
 [dependency-groups]
+audit = [
+    "pip-audit>=2.10",
+    "zizmor>=1.33",
+]
 lint = [
     "import-linter>=2.5",
     "mypy>=1.15",
@@ -29,7 +33,7 @@ lint = [
     "ruff>=0.11",
 ]
 test = ["pytest>=8.3"]
-dev = [{ include-group = "lint" }, { include-group = "test" }]
+dev = [{ include-group = "audit" }, { include-group = "lint" }, { include-group = "test" }]
 
 [tool.uv]
 required-version = ">=0.11.6,<0.12"
@@ -67,7 +71,7 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S603", "S607"]    # pytest asserts; tests drive git
 "scripts/check_commits.py" = ["S603", "S607"] # runs git from PATH with fixed arguments
-"scripts/install_gitleaks.py" = ["S603"]      # runs the binary it just verified
+"scripts/install_tools.py" = ["S603"]         # runs the binaries it just verified
 "scripts/doctor.py" = ["S603"]                # runs fixed diagnostic commands
 "scripts/scan_untracked.py" = ["S603", "S607"] # runs git and the verified gitleaks
 

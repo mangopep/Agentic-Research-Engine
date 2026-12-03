@@ -78,3 +78,30 @@ def test_message_file_mode(repository: Path) -> None:
     message = repository / "MSG"
     message.write_text(f"feat: add parser\n\n{SIGNED}\n", encoding="utf-8")
     assert check_commits.main([str(message)]) == 0
+
+
+DEPENDABOT = "49699333+dependabot[bot]@users.noreply.github.com"
+
+
+def signed(email: str) -> str:
+    return f"ci: bump an action\n\nSigned-off-by: someone <{email}>\n"
+
+
+def test_dependabot_sign_off_pair_is_accepted() -> None:
+    assert check_commits.check_message(signed("support@github.com"), DEPENDABOT) == []
+
+
+@pytest.mark.parametrize(
+    ("signer", "author"),
+    [
+        ("support@github.com", "dev@example.com"),
+        ("support@github.com", "1+dependabot[bot]@users.noreply.github.com"),
+        ("dev@example.com", DEPENDABOT),
+    ],
+)
+def test_dependabot_exception_is_not_wider_than_the_pair(signer: str, author: str) -> None:
+    assert check_commits.check_message(signed(signer), author) != []
+
+
+def test_dependabot_without_sign_off_is_rejected() -> None:
+    assert check_commits.check_message("ci: bump an action\n", DEPENDABOT) != []

@@ -15,6 +15,7 @@ RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
+	audit licenses workflows \
 	architecture secrets commits hooks build check clean
 
 ##@ Setup
@@ -40,7 +41,7 @@ doctor: ## Diagnose the environment without changing it
 
 setup: ## Install locked dependencies, Gitleaks and git hooks
 	uv sync --locked
-	$(UV_RUN) python scripts/install_gitleaks.py
+	$(UV_RUN) python scripts/install_tools.py
 	$(UV_RUN) pre-commit install
 
 lock: ## Update uv.lock after editing dependencies
@@ -75,6 +76,18 @@ test-network: ## Run tests that need the package index
 	$(UV_RUN) pytest -m network
 
 ##@ Security and history
+audit: ## Check locked dependencies for known vulnerabilities (needs network)
+	@mkdir -p .tools
+	uv export --locked --all-groups --no-emit-project --quiet -o .tools/audit-requirements.txt
+	$(UV_RUN) pip-audit --require-hashes --disable-pip -r .tools/audit-requirements.txt
+
+licenses: ## Check dependency licenses against the policy
+	$(UV_RUN) python scripts/check_licenses.py
+
+workflows: ## Lint and security-check the GitHub Actions configuration
+	.tools/actionlint -shellcheck= -pyflakes=
+	$(UV_RUN) zizmor --offline .github
+
 secrets: ## Scan history, uncommitted changes and untracked files for secrets
 	@test -x $(GITLEAKS) || { echo "gitleaks is missing: run 'make bootstrap'" >&2; exit 1; }
 	$(GITLEAKS) git --redact --verbose --no-banner .
@@ -89,7 +102,7 @@ commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 hooks: ## Run all pre-commit hooks on tracked files
 	$(UV_RUN) pre-commit run --all-files
 
-check: lock-check format-check lint typecheck architecture test test-network secrets commits hooks ## Run every gate, as CI will
+check: lock-check format-check lint typecheck architecture test test-network secrets audit licenses workflows commits hooks ## Run every gate, as CI will
 
 build: ## Build the wheel and source distribution
 	uv build

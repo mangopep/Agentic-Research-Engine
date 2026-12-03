@@ -1,0 +1,30 @@
+# Continuous Integration and Supply-Chain Security
+
+Workflows call the same `make` targets that contributors run, so a failure can be reproduced locally.
+
+## Workflows
+
+| Workflow | Runs on | Does |
+|---|---|---|
+| [CI](../.github/workflows/ci.yml) | Pull requests, pushes to `main` | `make bootstrap`, then `make check`, on Linux x86_64, Linux ARM64 and macOS ARM64 |
+| [CodeQL](../.github/workflows/codeql.yml) | Pull requests and pushes to `main`, weekly | Static security analysis of Python code and workflows |
+| [Dependency audit](../.github/workflows/audit.yml) | Weekly, or on demand | `make audit`, to catch advisories published after a change merged |
+
+`make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, commit messages and sign-off, and the pre-commit hooks.
+
+## Workflow safeguards
+
+- Actions are pinned to full commit hashes.
+- Workflows start with no permissions; each job requests what it needs. Only CodeQL can write, and only security results.
+- Checkouts do not keep credentials, and no workflow uses repository secrets or `pull_request_target`.
+- Only runs on `main` write the dependency cache.
+- Every job has a timeout. Superseded pull request runs are cancelled.
+- `actionlint` and `zizmor` check these files as part of `make check`. They run offline, so advisories about the actions themselves are not looked up. Shell scripts inside workflows are not linted.
+
+## Dependabot and sign-off
+
+Dependabot signs off with a different email from the one it authors with. The commit check accepts that exact pair and nothing wider. Commit author addresses can be forged, so this check never replaces review.
+
+## Not included
+
+Container image and infrastructure scanning (for example with Trivy) is not configured, because the repository has no images or infrastructure definitions. Python dependency and secret scanning are covered by the checks above.

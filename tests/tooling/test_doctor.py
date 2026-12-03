@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 import doctor
-import install_gitleaks
+import install_tools
 
 
 def fake_run(**answers: doctor.Output) -> doctor.Run:
@@ -113,12 +113,14 @@ def test_project_failures_carry_a_fix() -> None:
     assert results[0].fix.startswith("run 'make lock'")
 
 
-def test_missing_gitleaks(tmp_path: Path) -> None:
-    assert doctor.check_gitleaks(tmp_path / "gitleaks").status == "fail"
+@pytest.mark.parametrize("tool", install_tools.TOOLS, ids=lambda tool: tool.name)
+def test_missing_tool(tmp_path: Path, tool: install_tools.Tool) -> None:
+    assert doctor.check_tool(tool, tmp_path / tool.name).status == "fail"
 
 
-def test_installed_gitleaks_matches_pin() -> None:
-    assert doctor.check_gitleaks(install_gitleaks.TARGET).status == "ok", "run 'make bootstrap' first"
+@pytest.mark.parametrize("tool", install_tools.TOOLS, ids=lambda tool: tool.name)
+def test_installed_tool_matches_pin(tool: install_tools.Tool) -> None:
+    assert doctor.check_tool(tool, tool.target).status == "ok", "run 'make bootstrap' first"
 
 
 def test_hooks_must_be_installed_by_pre_commit(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import install_gitleaks
+import install_tools
 import scan_untracked
 
 
@@ -26,8 +26,8 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def scan(root: Path) -> int:
-    assert install_gitleaks.TARGET.is_file(), "run 'make bootstrap' first"
-    return scan_untracked.scan(root, install_gitleaks.TARGET)
+    assert install_tools.GITLEAKS.target.is_file(), "run 'make bootstrap' first"
+    return scan_untracked.scan(root, install_tools.GITLEAKS.target)
 
 
 def test_clean_untracked_files_pass(repository: Path) -> None:

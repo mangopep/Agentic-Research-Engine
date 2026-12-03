@@ -13,6 +13,9 @@ TYPES = ("build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "rev
 SUBJECT = re.compile(rf"(?:{'|'.join(TYPES)})(?:\([a-z0-9._/-]+\))?!?: \S.*")
 SIGN_OFF = re.compile(r"^Signed-off-by: .+ <([^<>\s]+)>$", re.MULTILINE)
 MAX_SUBJECT = 72
+# Dependabot authors with one address and signs off with another. Only this exact pair is accepted.
+# Author addresses can be forged, so review, not this check, establishes who made a change.
+SIGNS_AS = {"49699333+dependabot[bot]@users.noreply.github.com": "support@github.com"}
 
 
 def check_message(message: str, author_email: str) -> list[str]:
@@ -29,7 +32,8 @@ def check_message(message: str, author_email: str) -> list[str]:
     if len(lines) > 1 and lines[1]:
         problems.append("leave a blank line between the subject and the body")
     signers = {email.lower() for email in SIGN_OFF.findall(message)}
-    if author_email.lower() not in signers:
+    expected = SIGNS_AS.get(author_email.lower(), author_email.lower())
+    if expected not in signers:
         problems.append(f"missing 'Signed-off-by' for {author_email}; commit with 'git commit -s'")
     return problems
 
