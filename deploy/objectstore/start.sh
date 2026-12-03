@@ -16,6 +16,8 @@ key() {
 }
 engine="$(key rag_s3_secret_key)"
 admin="$(key rag_s3_admin_secret_key)"
+# Without a signing key the S3 gateway's gRPC port accepts unauthenticated administration.
+WEED_JWT_FILER_SIGNING_KEY="$(key objectstore_signing_key)"
 
 # Built at each start, in memory (/tmp is a tmpfs), so no second copy of the keys is kept.
 # The engine may read, write and list its bucket. The administrator creates it.
@@ -31,8 +33,6 @@ admin="$(key rag_s3_admin_secret_key)"
 JSON
 )
 
-# Without a signing key the S3 gateway's gRPC port accepts unauthenticated administration.
-WEED_JWT_FILER_SIGNING_KEY="$(cat "$secrets/objectstore_signing_key")"
 export WEED_JWT_FILER_SIGNING_KEY
 exec "${WEED:-/usr/local/bin/weed}" -logtostderr=true server \
   -dir=/data \

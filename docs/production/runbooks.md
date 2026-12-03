@@ -85,5 +85,5 @@ A document is recorded but its content is gone. Reconciliation reports the colle
 3. Run reconciliation again. It exits with status 0 when nothing is missing.
 
 ```bash
-docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile
+docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile --secrets-dir /run/secrets
 ```

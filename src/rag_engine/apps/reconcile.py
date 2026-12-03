@@ -1,19 +1,59 @@
 """`python -m rag_engine.apps.reconcile`: remove unused objects and report missing ones, then exit.
 
-Exit status 2 means a recorded document has no content: restore it or ingest it again.
+One bounded pass that is safe to repeat, so a scheduler can run it. The result is recorded in
+the database; the worker reports it as metrics. Exit status:
+
+0  every collection was checked, or was busy and will be checked next time
+1  the pass, or at least one collection, failed: run it again
+2  a recorded document has no content: restore it or ingest it again
 """
 
 import asyncio
 import logging
 import sys
+from dataclasses import replace
 
 from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
 from rag_engine.apps.storage import ObservedStore, store_from
+from rag_engine.engine.core.documents import ReconciliationRun
+from rag_engine.engine.core.errors import ConflictError, EngineError
 from rag_engine.engine.services.vault import DocumentVault
 
 log = logging.getLogger("rag_engine.reconcile")
+
+
+async def reconcile_all(vault: DocumentVault, documents: DocumentStore) -> ReconciliationRun:
+    """Check every collection. A busy or failing one does not stop the others."""
+    total = ReconciliationRun()
+    for collection_id in await documents.collection_ids():
+        extra = {"collection_id": str(collection_id)}
+        try:
+            result = await vault.reconcile(collection_id)
+        except ConflictError:
+            log.info("collection is in use; skipped", extra=extra)
+            total = replace(total, skipped=total.skipped + 1)
+        except EngineError as error:
+            log.warning("collection could not be reconciled", extra=extra | {"reason": error.detail})
+            total = replace(total, failed=total.failed + 1)
+        else:
+            log.info(
+                "reconciled",
+                extra=extra
+                | {
+                    "removed": len(result.removed),
+                    "discarded_uploads": result.discarded,
+                    "missing": list(result.missing[:20]),
+                },
+            )
+            total = replace(
+                total,
+                removed=total.removed + len(result.removed),
+                missing=total.missing + len(result.missing),
+                discarded=total.discarded + result.discarded,
+            )
+    return total
 
 
 async def reconcile(settings: Settings) -> int:
@@ -25,28 +65,17 @@ async def reconcile(settings: Settings) -> int:
         return 1
     database = runtime.database_from(settings)
     await database.open()
-    missing = 0
     try:
         documents = DocumentStore(database)
-        vault = DocumentVault(ObservedStore(store, instruments), documents)
-        for collection_id in await documents.collection_ids():
-            result = await vault.reconcile(collection_id)
-            instruments.reconciled(len(result.removed), len(result.missing))
-            missing += len(result.missing)
-            log.info(
-                "reconciled",
-                extra={
-                    "collection_id": str(collection_id),
-                    "removed": len(result.removed),
-                    "discarded_uploads": result.discarded,
-                    "missing": list(result.missing[:20]),
-                },
-            )
+        total = await reconcile_all(DocumentVault(ObservedStore(store, instruments), documents), documents)
+        await documents.record_reconciliation(total)
     finally:
         await database.close()
         await store.close()
         await instruments.close()
-    return 2 if missing else 0
+    if total.missing:
+        return 2
+    return 1 if total.failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:

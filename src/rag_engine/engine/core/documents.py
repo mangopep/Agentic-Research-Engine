@@ -31,6 +31,18 @@ class RegisteredVersion:
 
 
 @dataclass(frozen=True)
+class ReconciliationRun:
+    """Totals of one pass over every collection."""
+
+    removed: int = 0
+    missing: int = 0
+    discarded: int = 0
+    skipped: int = 0  # collections in use at the time
+    failed: int = 0  # collections that could not be checked
+    finished_at: datetime | None = None  # set when recorded
+
+
+@dataclass(frozen=True)
 class Chunk:
     ordinal: int
     content: str

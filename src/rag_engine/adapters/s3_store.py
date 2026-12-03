@@ -8,7 +8,7 @@ whole object in memory.
 import asyncio
 import hashlib
 import tempfile
-from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from typing import Any
@@ -23,6 +23,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from rag_engine.engine.core.errors import (
     DependencyFailedError,
     DependencyUnavailableError,
+    EngineError,
     IntegrityError,
     InvalidInputError,
     NotFoundError,
@@ -92,6 +93,14 @@ class S3ObjectStore:
         """Nothing to do: connections are made when first needed."""
 
     async def check(self) -> None:
+        """Raise DependencyUnavailableError unless the bucket answers to these credentials."""
+        try:
+            await self._head_bucket()
+        except EngineError as error:
+            # A wrong key, a missing bucket or a skewed clock all mean the store cannot be used.
+            raise DependencyUnavailableError(f"object storage check failed: {error.detail}") from error
+
+    async def _head_bucket(self) -> None:
         await self._call(self._client.head_bucket, Bucket=self._bucket)
 
     async def close(self) -> None:
@@ -100,7 +109,7 @@ class S3ObjectStore:
     async def create_bucket(self) -> None:
         """For setup, with credentials allowed to administer. Safe to repeat."""
         try:
-            await self.check()
+            await self._head_bucket()
         except NotFoundError:
             await self._call(self._client.create_bucket, Bucket=self._bucket)
 
@@ -113,7 +122,7 @@ class S3ObjectStore:
                 if size > self._max_bytes:
                     raise PayloadTooLargeError(f"the object exceeds {self._max_bytes} bytes")
                 digest.update(piece)
-                await asyncio.to_thread(spool.write, piece)
+                await _in_thread(spool.write, piece)
             spool.seek(0)
             ref = ObjectRef(collection_id, digest.hexdigest())
             # Written even if present: this refreshes its age and repairs a damaged copy.
@@ -124,14 +133,17 @@ class S3ObjectStore:
             raise IntegrityError("the stored object does not have the uploaded size")
         return stored
 
-    async def get(self, ref: ObjectRef) -> AsyncIterator[bytes]:
-        response = await self._call(self._client.get_object, Bucket=self._bucket, Key=ref.key)
+    async def get(self, ref: ObjectRef) -> AsyncGenerator[bytes, None]:
+        response = await self._call(
+            self._client.get_object, Bucket=self._bucket, Key=ref.key, _abandon=_close_body
+        )
         body = response["Body"]
         digest = hashlib.sha256()
         try:
             while True:
                 with _translated():
-                    piece = await asyncio.to_thread(body.read, CHUNK)
+                    # Awaited to the end even if cancelled, so the body is not closed mid-read.
+                    piece = await _in_thread(body.read, CHUNK)
                 if not piece:
                     break
                 digest.update(piece)
@@ -151,7 +163,7 @@ class S3ObjectStore:
     async def delete(self, ref: ObjectRef) -> None:
         await self._call(self._client.delete_object, Bucket=self._bucket, Key=ref.key)
 
-    async def list(self, collection_id: UUID) -> AsyncIterator[StoredObject]:
+    async def list(self, collection_id: UUID) -> AsyncGenerator[StoredObject, None]:
         arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{collection_id}/"}
         while True:
             page = await self._call(self._client.list_objects_v2, **arguments)
@@ -184,18 +196,40 @@ class S3ObjectStore:
             arguments["KeyMarker"] = page["NextKeyMarker"]
             arguments["UploadIdMarker"] = page["NextUploadIdMarker"]
 
-    async def _call(self, function: Callable[..., Any], *arguments: Any, **options: Any) -> Any:
+    async def _call(
+        self,
+        function: Callable[..., Any],
+        *arguments: Any,
+        _abandon: Callable[[Any], None] = lambda result: None,
+        **options: Any,
+    ) -> Any:
         async with self._slots:
-            work = asyncio.ensure_future(asyncio.to_thread(function, *arguments, **options))
-            try:
-                with _translated():
-                    return await asyncio.shield(work)
-            except asyncio.CancelledError:
-                # A thread cannot be stopped. Wait for it, within its timeouts, so that it never
-                # outlives the file or the slot it is using.
-                with suppress(Exception):
-                    await work
-                raise
+            with _translated():
+                return await _in_thread(function, *arguments, _abandon=_abandon, **options)
+
+
+async def _in_thread(
+    function: Callable[..., Any],
+    *arguments: Any,
+    _abandon: Callable[[Any], None] = lambda result: None,
+    **options: Any,
+) -> Any:
+    """Run a blocking call. A thread cannot be stopped, so on cancellation wait for it, within
+    its own timeouts, before letting go of anything it is using; repeated cancellation included."""
+    work = asyncio.ensure_future(asyncio.to_thread(function, *arguments, **options))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():
+            with suppress(asyncio.CancelledError, Exception):
+                await asyncio.shield(work)
+        if not work.cancelled() and work.exception() is None:
+            _abandon(work.result())
+        raise
+
+
+def _close_body(response: Any) -> None:
+    response["Body"].close()
 
 
 @contextmanager

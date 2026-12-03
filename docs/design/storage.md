@@ -80,6 +80,7 @@ The two cannot share a transaction. Content is written first and recorded second
 |---|---|---|
 | Upload fails or is cancelled | Nothing stored, nothing recorded | Retry |
 | Process killed mid-upload | Unfinished parts only | Reconciliation discards them |
+| Database connection holding a lock lost | The sweep stops before its next deletion | Run again |
 | Stored, then recording fails | An unused object | Reconciliation removes it |
 | Database unavailable | Nothing is stored without a lock | Retry |
 | Content lost after recording | A record without content | Reconciliation reports it; restore or store again |
@@ -88,21 +89,31 @@ The two cannot share a transaction. Content is written first and recorded second
 
 ## Reconciliation
 
-Under an exclusive collection lock, so no save is between its two steps:
+Per collection, under an exclusive lock, so no save is between its two steps:
 
 1. Discard unfinished uploads older than the grace period (24 hours).
-2. Remove objects older than the grace period that no live document refers to.
-3. Report recorded keys that have no object.
+2. Remove objects uploaded before the grace period that no live document, and no document deleted within it, refers to.
+3. Report recorded keys of live documents that have no object.
 
-Deleting a document therefore removes its content at the first reconciliation after the grace period. Nothing schedules reconciliation yet:
+Before each deletion it confirms the lock is still held and reads the object's time again, so a lost database connection or a repeated upload stops the removal. This narrows the window between check and delete to one call; it cannot close it.
+
+The exclusive lock never waits: a collection in use is skipped and checked next time. One failing collection does not stop the others. Saves hold their lock on one of five database connections kept for locks, so at most five run at once in a process; others wait up to the connect timeout and then fail as retryable.
+
+### Scheduling contract
+
+Nothing schedules it yet. A scheduler runs one bounded pass, which is safe to repeat and to run concurrently:
 
 ```bash
-docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile
+docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile --secrets-dir /run/secrets
 ```
 
-A save holds its collection lock on one of five database connections kept for locks, so at most five saves run at once in a process; others wait up to the connect timeout and then fail as retryable. A save that waits that long behind reconciliation fails the same way.
+| Exit status | Meaning | Action |
+|---|---|---|
+| 0 | Every collection checked, or busy | None |
+| 1 | The pass or a collection failed | Retry with backoff |
+| 2 | Recorded content is missing | Do not retry; follow the [runbook](../production/runbooks.md#stored-object-missing) |
 
-It exits with 0, with 2 if content is missing, or with 1 on failure.
+Each pass records its totals in PostgreSQL. The worker publishes the latest as `rag.storage.reconcile.last` and its age as `rag.storage.reconcile.age`, so the missing-content alert holds until a later pass finds nothing missing. The run table is not pruned yet.
 
 ## Limits, retries and cancellation
 

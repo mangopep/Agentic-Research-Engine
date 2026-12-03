@@ -11,9 +11,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
+from rag_engine.engine.core.errors import InvalidInputError
 from rag_engine.engine.core.storage import DocumentRegistry, ObjectRef, ObjectStore
 
-# An unused object is kept this long, which also serves as the retention of deleted documents.
+# Unused objects are kept this long after upload, and deleted documents this long after deletion.
 DEFAULT_GRACE = timedelta(hours=24)
 
 
@@ -44,20 +45,38 @@ class DocumentVault:
         """Store the content, then record the version `describe` builds for it. Safe to repeat."""
         async with self._registry.collection_lock(collection_id, exclusive=False):
             stored = await self._store.put(collection_id, content)
-            registered = await self._registry.register_version(describe(stored.ref))
+            version = describe(stored.ref)
+            # Without this reference the object would later be removed as unused.
+            if version.object_key != stored.ref.key or version.collection_id != collection_id:
+                raise InvalidInputError("the version does not refer to the stored object")
+            registered = await self._registry.register_version(version)
         return stored.ref, registered
 
     async def reconcile(self, collection_id: UUID, grace: timedelta = DEFAULT_GRACE) -> Reconciliation:
+        """Remove what nothing needs and report what is gone. Safe to repeat or interrupt.
+
+        Raises ConflictError if the collection is being written or reconciled: try again later.
+        """
         removed: list[str] = []
         # Exclusive, so that no save is between its two steps while objects are judged unused.
-        async with self._registry.collection_lock(collection_id, exclusive=True):
-            referenced = await self._registry.referenced_object_keys(collection_id)
-            present: set[str] = set()
+        async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
             cutoff = self._now() - grace
+            live = await self._registry.referenced_object_keys(collection_id)
+            # A deleted document keeps its content for the grace period, counted from deletion.
+            retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
+            await still_held()
             discarded = await self._store.discard_partial_uploads(collection_id, cutoff)
+            present: set[str] = set()
             async for stored in self._store.list(collection_id):
-                present.add(stored.ref.key)
-                if stored.ref.key not in referenced and stored.modified_at <= cutoff:
-                    await self._store.delete(stored.ref)
-                    removed.append(stored.ref.key)
-        return Reconciliation(tuple(sorted(removed)), tuple(sorted(referenced - present)), discarded)
+                key = stored.ref.key
+                present.add(key)
+                if key in retained or stored.modified_at > cutoff:
+                    continue
+                # If the lock was lost, a save may have run since the references were read.
+                await still_held()
+                current = await self._store.stat(stored.ref)
+                if current is None or current.modified_at > cutoff:
+                    continue
+                await self._store.delete(stored.ref)
+                removed.append(key)
+        return Reconciliation(tuple(sorted(removed)), tuple(sorted(live - present)), discarded)

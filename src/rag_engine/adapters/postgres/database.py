@@ -49,9 +49,27 @@ class Database:
         """
         return self._transaction(self._pool)
 
-    def lock_transaction(self) -> AbstractAsyncContextManager[Any]:
-        """A transaction for holding a lock while `transaction` is used for the work."""
-        return self._transaction(self._lock_pool)
+    @asynccontextmanager
+    async def lock_transaction(self) -> AsyncIterator[Any]:
+        """A transaction for holding a lock while `transaction` is used for the work.
+
+        Errors raised by the work under the lock pass through unchanged: only the failure of
+        this connection is reported as a database failure.
+        """
+        failure: BaseException | None = None
+        try:
+            async with self._transaction(self._lock_pool) as connection:
+                # The connection is idle while the work runs; a server limit must not end it.
+                await connection.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
+                try:
+                    yield connection
+                except BaseException as error:
+                    failure = error
+                    raise
+        except DependencyUnavailableError:
+            if failure is not None:
+                raise failure from None
+            raise
 
     @asynccontextmanager
     async def _transaction(self, pool: asyncpg.Pool | None) -> AsyncIterator[Any]:

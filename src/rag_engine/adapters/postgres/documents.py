@@ -6,18 +6,28 @@ readers see the old version or the new one, never a mixture.
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 from uuid import UUID
+
+import asyncpg
 
 from rag_engine.adapters.postgres.database import Database
 from rag_engine.engine.core.documents import (
     Chunk,
     NewVersion,
+    ReconciliationRun,
     RegisteredVersion,
     StoredChunk,
     chunk_id,
 )
-from rag_engine.engine.core.errors import ConflictError, InvalidInputError, NotFoundError
+from rag_engine.engine.core.errors import (
+    ConflictError,
+    DependencyUnavailableError,
+    InvalidInputError,
+    NotFoundError,
+)
+from rag_engine.engine.core.storage import StillHeld
 
 # The no-op update locks the row, which serialises concurrent registrations of one document.
 _UPSERT_DOCUMENT = """
@@ -32,7 +42,8 @@ INSERT INTO document_versions
     (document_id, content_hash, parser_version, chunker_version, title, object_key)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (document_id, content_hash, parser_version, chunker_version)
-    DO UPDATE SET title = EXCLUDED.title
+    DO UPDATE SET title = EXCLUDED.title,
+        object_key = COALESCE(document_versions.object_key, EXCLUDED.object_key)
 RETURNING id, status
 """
 
@@ -171,28 +182,64 @@ class DocumentStore:
                 document_id,
             )
 
-    async def referenced_object_keys(self, collection_id: UUID) -> set[str]:
+    async def referenced_object_keys(
+        self, collection_id: UUID, deleted_since: datetime | None = None
+    ) -> set[str]:
         async with self._database.transaction() as connection:
             rows = await connection.fetch(
                 "SELECT v.object_key FROM document_versions v JOIN documents d ON d.id = v.document_id "
-                "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.object_key IS NOT NULL",
+                "WHERE d.collection_id = $1 AND v.object_key IS NOT NULL "
+                "AND (d.deleted_at IS NULL OR d.deleted_at > $2)",
                 collection_id,
+                deleted_since,
             )
         return {row["object_key"] for row in rows}
 
     @asynccontextmanager
-    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[None]:
+    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[StillHeld]:
         """An advisory lock held by an open transaction, so it is released if the process dies.
 
         It occupies one of the connections reserved for locks while held.
         """
-        function = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
         async with self._database.lock_transaction() as connection:
+            if exclusive:
+                if not await connection.fetchval(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", str(collection_id)
+                ):
+                    raise ConflictError("the collection is in use")
+            else:
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", str(collection_id)
+                )
+
+            async def still_held() -> None:
+                # The lock lives exactly as long as this transaction's connection.
+                try:
+                    await connection.fetchval("SELECT 1")
+                except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+                    raise DependencyUnavailableError("the storage lock was lost") from error
+
+            yield still_held
+
+    async def record_reconciliation(self, run: ReconciliationRun) -> None:
+        async with self._database.transaction() as connection:
             await connection.execute(
-                f"SELECT {function}(hashtextextended($1, 0))",  # one of two constants
-                str(collection_id),
+                "INSERT INTO reconciliation_runs (removed, missing, discarded, skipped, failed) "
+                "VALUES ($1, $2, $3, $4, $5)",
+                run.removed,
+                run.missing,
+                run.discarded,
+                run.skipped,
+                run.failed,
             )
-            yield
+
+    async def latest_reconciliation(self) -> ReconciliationRun | None:
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "SELECT removed, missing, discarded, skipped, failed, finished_at "
+                "FROM reconciliation_runs ORDER BY id DESC LIMIT 1"
+            )
+        return ReconciliationRun(**dict(row)) if row else None
 
     async def active_chunks(self, ids: Sequence[str], collection_ids: Sequence[UUID]) -> list[StoredChunk]:
         """The requested chunks that are current and in an allowed collection, in the order asked.

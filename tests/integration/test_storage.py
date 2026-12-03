@@ -67,7 +67,7 @@ class Services:
     def secret(self, name: str) -> str:
         return (self.directory / name).read_text()
 
-    def compose(self, *arguments: str) -> str:
+    def compose(self, *arguments: str, expect: tuple[int, ...] = (0,)) -> str:
         done = subprocess.run(
             [*COMPOSE, *arguments],
             cwd=ROOT,
@@ -76,7 +76,7 @@ class Services:
             text=True,
             timeout=600,
         )
-        assert done.returncode == 0, done.stderr
+        assert done.returncode in expect, done.stderr
         return done.stdout
 
     def store(self, **changes: Any) -> S3ObjectStore:
@@ -283,8 +283,10 @@ def test_large_objects_are_streamed_in_bounded_memory(services: Services) -> Non
 def test_access_is_limited_to_what_the_engine_needs(services: Services) -> None:
     async def scenario() -> None:
         for wrong in (services.store(secret_key="x" * 32), services.store(access_key="nobody")):
-            with pytest.raises(errors.PermissionDeniedError):
+            with pytest.raises(errors.DependencyUnavailableError):
                 await wrong.check()
+            with pytest.raises(errors.PermissionDeniedError):
+                await wrong.stat(ObjectRef(uuid4(), "a" * 64))
         engine, admin = services.store(), services.admin()
         await admin._call(admin._client.create_bucket, Bucket="someone-elses")
         await admin._call(admin._client.put_object, Bucket="someone-elses", Key="k", Body=b"private")
@@ -432,7 +434,7 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
             await asyncio.sleep(1)
         assert [i.ref async for i in store.list(collection)] == [first[0]]
 
-        # Reconciliation waits for a save that is between its two steps.
+        # Reconciliation refuses while a save is between its two steps, without queueing.
         gate = asyncio.Event()
 
         async def slow() -> AsyncIterator[bytes]:
@@ -441,12 +443,11 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
 
         saving = asyncio.create_task(vault.save(collection, slow(), describe))
         await asyncio.sleep(0.5)
-        sweeping = asyncio.create_task(later.reconcile(collection))
-        await asyncio.sleep(0.5)
-        assert not sweeping.done()
+        with pytest.raises(errors.ConflictError):
+            await later.reconcile(collection)
         gate.set()
         ref, _ = await saving
-        await sweeping
+        assert (await later.reconcile(collection)).removed == ()
         assert await read(store, ref) == b"in flight"
 
         # A recorded object that has vanished is reported, not hidden.
@@ -516,3 +517,74 @@ def test_as_many_saves_as_there_are_connections_do_not_starve_each_other(service
         await database.close()
 
     run(scenario())
+
+
+def test_losing_the_lock_connection_is_noticed_before_anything_is_deleted(services: Services) -> None:
+    async def scenario() -> None:
+        database = Database(**services.database(), timeout=3)
+        await database.open()
+        documents = DocumentStore(database)
+        collection = await documents.ensure_collection(f"c-{uuid4()}")
+        noticed = False
+        with contextlib.suppress(errors.DependencyUnavailableError):  # the commit fails as well
+            async with documents.collection_lock(collection, exclusive=True) as still_held:
+                await still_held()
+                async with database.transaction() as connection:
+                    assert await connection.fetchval(
+                        "SELECT count(pg_terminate_backend(pid)) FROM pg_locks WHERE locktype = 'advisory'"
+                    )
+                await asyncio.sleep(0.5)
+                with pytest.raises(errors.DependencyUnavailableError, match="lock was lost"):
+                    await still_held()
+                noticed = True
+        assert noticed
+        await database.close()
+
+    run(scenario())
+
+
+def test_errors_from_the_content_are_not_blamed_on_the_database(services: Services) -> None:
+    async def scenario() -> None:
+        database = Database(**services.database(), timeout=3)
+        await database.open()
+        documents = DocumentStore(database)
+        vault = DocumentVault(services.store(), documents)
+        collection = await documents.ensure_collection(f"c-{uuid4()}")
+
+        async def breaks() -> AsyncIterator[bytes]:
+            yield b"partial"
+            raise ConnectionResetError("source went away")
+
+        with pytest.raises(ConnectionResetError):
+            await vault.save(collection, breaks(), lambda ref: pytest.fail("never reached"))
+        await database.close()
+
+    run(scenario())
+
+
+def test_the_documented_reconcile_command_runs_and_records_its_result(services: Services) -> None:
+    services.compose("build", "worker")
+    # Exit 2 is right here if an earlier test left a record without content on purpose.
+    output = services.compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "worker",
+        "python",
+        "-m",
+        "rag_engine.apps.reconcile",
+        "--secrets-dir",
+        "/run/secrets",
+        expect=(0, 2),
+    )
+
+    async def latest() -> Any:
+        database = Database(**services.database(), timeout=3)
+        await database.open()
+        found = await DocumentStore(database).latest_reconciliation()
+        await database.close()
+        return found
+
+    found = run(latest())
+    assert found is not None, output
+    assert found.failed == 0, output

@@ -48,8 +48,8 @@ groups:
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#requests-rejected
       - alert: StorageOperationsFailing
         expr: >-
-          sum(rate(rag_storage_operation_duration_seconds_count{outcome!~"ok|cancelled|not-found"}[5m])) > 0
-        for: 5m
+          sum(rate(rag_storage_operation_duration_seconds_count{outcome!~"ok|cancelled|stopped|payload-too-large"}[5m])) > 0
+        for: 1m
         labels:
           severity: warning
         annotations:
@@ -57,7 +57,7 @@ groups:
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-operations-failing
       - alert: StoredObjectMissing
         expr: >-
-          max_over_time(rag_storage_reconcile_missing_total[1h]) > 0
+          rag_storage_reconcile_last{result="missing"} > 0
         labels:
           severity: critical
         annotations:

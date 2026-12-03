@@ -3,7 +3,9 @@
 import asyncio
 from collections.abc import AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,7 +14,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from rag_engine.adapters.s3_store import _translated
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
-from rag_engine.engine.core.storage import ObjectRef, StoredObject
+from rag_engine.engine.core.storage import ObjectRef, StillHeld, StoredObject
 from rag_engine.engine.services.vault import DocumentVault
 
 COLLECTION = uuid4()
@@ -61,6 +63,8 @@ class Records:
         self.referenced: set[str] = set()
         self.events: list[str] = []
         self.fail_registration = False
+        self.deleted: dict[str, datetime] = {}
+        self.lock_lost = False
 
     async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
         data = b"".join([piece async for piece in content])
@@ -77,13 +81,21 @@ class Records:
         self.events.append("register")
         return RegisteredVersion(uuid4(), uuid4(), False)
 
-    async def referenced_object_keys(self, collection_id: UUID) -> set[str]:
-        return set(self.referenced)
+    async def referenced_object_keys(
+        self, collection_id: UUID, deleted_since: datetime | None = None
+    ) -> set[str]:
+        retained = {k for k, at in self.deleted.items() if deleted_since and at > deleted_since}
+        return set(self.referenced) | retained
 
     @asynccontextmanager
-    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[None]:
+    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[StillHeld]:
         self.events.append("lock exclusive" if exclusive else "lock shared")
-        yield
+
+        async def still_held() -> None:
+            if self.lock_lost:
+                raise errors.DependencyUnavailableError("the storage lock was lost")
+
+        yield still_held
         self.events.append("unlock")
 
     async def list(self, collection_id: UUID) -> AsyncIterator[StoredObject]:
@@ -101,7 +113,8 @@ class Records:
         raise NotImplementedError
 
     async def stat(self, ref: ObjectRef) -> StoredObject | None:
-        raise NotImplementedError
+        modified = self.objects.get(ref.key)
+        return StoredObject(ref, 1, modified) if modified else None
 
 
 async def body(data: bytes) -> AsyncIterator[bytes]:
@@ -140,3 +153,35 @@ def test_a_failed_record_leaves_an_unused_object_that_is_later_removed() -> None
     assert len(records.objects) == 1
     assert len(asyncio.run(vault.reconcile(COLLECTION)).removed) == 1
     assert records.objects == {}
+
+
+def test_a_deleted_document_keeps_its_content_for_the_grace_period_after_deletion() -> None:
+    records = Records()
+    recent, old = (f"{COLLECTION}/{n:064x}" for n in (1, 2))
+    records.objects = {recent: NOW - timedelta(days=30), old: NOW - timedelta(days=30)}
+    records.deleted = {recent: NOW - timedelta(seconds=1), old: NOW - timedelta(days=2)}
+    result = asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert (result.removed, result.missing) == ((old,), ())
+
+
+def test_nothing_more_is_removed_once_the_lock_is_lost() -> None:
+    records = Records()
+    records.objects = {f"{COLLECTION}/{1:064x}": NOW - timedelta(days=9)}
+    records.lock_lost = True
+    with pytest.raises(errors.DependencyUnavailableError):
+        asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert len(records.objects) == 1
+
+
+@pytest.mark.parametrize(
+    "change", [{"object_key": None}, {"object_key": "other"}, {"collection_id": uuid4()}]
+)
+def test_a_record_that_does_not_refer_to_the_object_is_refused(change: dict[str, Any]) -> None:
+    records = Records()
+
+    def wrong(ref: ObjectRef) -> NewVersion:
+        return replace(describe(ref), **change)
+
+    with pytest.raises(errors.InvalidInputError):
+        asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"x"), wrong))
+    assert "register" not in records.events

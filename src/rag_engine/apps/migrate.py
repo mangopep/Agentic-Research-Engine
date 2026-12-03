@@ -5,10 +5,24 @@ import logging
 import sys
 
 from rag_engine.adapters.postgres.migrate import migrate
+from rag_engine.adapters.s3_store import S3ObjectStore
 from rag_engine.apps.runtime import argument_parser, start
 from rag_engine.apps.storage import store_from
+from rag_engine.engine.core.errors import DependencyUnavailableError
 
 log = logging.getLogger("rag_engine.migrate")
+
+
+async def prepare_bucket(store: S3ObjectStore, attempts: int = 30, delay: float = 2) -> None:
+    """Create the bucket, waiting for a store whose port is open before it can serve."""
+    for attempt in range(1, attempts + 1):
+        try:
+            await store.create_bucket()
+            return
+        except DependencyUnavailableError:
+            if attempt == attempts:
+                raise
+            await asyncio.sleep(delay)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     log.info("schema is up to date")
     try:
         if store := store_from(settings, admin=True):
-            asyncio.run(store.create_bucket())
+            asyncio.run(prepare_bucket(store))
             log.info("storage bucket is ready")
     except Exception:
         log.exception("could not prepare object storage")
