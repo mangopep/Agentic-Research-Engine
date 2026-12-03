@@ -1,0 +1,45 @@
+[build-system]
+requires = ["uv_build>=0.11.6,<0.12"]
+build-backend = "uv_build"
+
+[project]
+name = "agentic-research-engine"
+version = "0.1.0.dev0"
+description = "Self-hostable engine for retrieval-augmented generation and agents with cited evidence."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "mangopep" }]
+# One minor version: a single interpreter is tested. Widen when CI covers more.
+requires-python = ">=3.12,<3.13"
+# Runtime dependencies are added by the change that first imports them.
+dependencies = []
+# Blocks accidental upload to PyPI before a release process exists.
+classifiers = ["Private :: Do Not Upload"]
+
+[project.urls]
+Repository = "https://github.com/mangopep/Agentic-Research-Engine"
+Issues = "https://github.com/mangopep/Agentic-Research-Engine/issues"
+
+[dependency-groups]
+lint = ["mypy>=1.15", "ruff>=0.11"]
+test = ["pytest>=8.3"]
+dev = [{ include-group = "lint" }, { include-group = "test" }]
+
+[tool.uv]
+required-version = ">=0.11.6,<0.12"
+# Resolve only for supported platforms.
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+# Fail locking if a dependency has no installable distribution for any of these.
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+
+[tool.uv.build-backend]
+module-name = "rag_engine"

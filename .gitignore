@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Tool caches and reports
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Documentation build
+/site/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Local data
+/data/
+
+# Operating system and editors
+.DS_Store
+.idea/
+.vscode/
