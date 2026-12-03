@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     database_name: str = "rag"
     database_user: str = "rag"
     database_password: SecretStr | None = Field(default=None, min_length=1)
+    otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 

@@ -1,0 +1,55 @@
+# Runbooks
+
+!!! success "Status: implemented"
+    These match the alerts in `deploy/observability/alerts.yaml`. Alerts appear in Prometheus and on the dashboard; no notification channel is configured.
+
+## Start observability
+
+```sh
+make local-secrets
+RAG_OTLP_ENDPOINT=http://otel-collector:4318 \
+  docker compose --profile app --profile observability up -d --build --wait
+```
+
+| Interface | Address |
+|---|---|
+| Grafana, user `admin`, password in `.secrets/grafana_admin_password` | `http://127.0.0.1:3000` |
+| Prometheus and alerts | `http://127.0.0.1:9090/alerts` |
+| Traces | `http://127.0.0.1:16686` |
+
+Prometheus and Jaeger have no authentication; they are published on loopback only. Without `RAG_OTLP_ENDPOINT` nothing is exported.
+
+To follow one request, take `X-Request-ID` from the response, find it in the logs (`docker compose logs api | grep <id>`), then open the `trace_id` of that line in Jaeger.
+
+## Telemetry missing
+
+A process has sent nothing for two minutes.
+
+1. `docker compose ps -a`: is the process or the collector stopped?
+2. `docker compose logs api worker otel-collector`: look for export errors.
+3. Check that the processes were started with `RAG_OTLP_ENDPOINT`.
+
+Requests are unaffected by a collector outage. Data from the outage is lost.
+
+## Dependency down
+
+1. `docker compose ps postgres` and `docker compose logs postgres`.
+2. Check disk space with `df -h` and `docker system df`. Do not delete volumes.
+3. Start it with `docker compose start postgres`. The API and worker recover without a restart.
+
+If PostgreSQL runs but authentication fails, the password file no longer matches the one the volume was created with.
+
+## High error rate
+
+1. On the dashboard, note which status codes rose.
+2. 503: follow [dependency down](#dependency-down). 504: follow [high latency](#high-latency). 500: find `request failed` in the API logs and open its trace.
+3. If it began with a deployment, return to the previous version.
+
+## High latency
+
+1. Compare routes on the latency panel, then open slow traces in Jaeger.
+2. Check host load with `docker stats --no-stream`.
+
+## Requests rejected
+
+The concurrency limit is reached. Check for slow requests first; they hold slots. Raise `RAG_LIMITS__MAX_CONCURRENT_REQUESTS` only if the host has spare capacity.

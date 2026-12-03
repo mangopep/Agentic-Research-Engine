@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 DIRECTORY = Path(__file__).resolve().parent.parent / ".secrets"
-NAMES = ("rag_database_password", "rag_api_token")
+NAMES = ("rag_database_password", "rag_api_token", "grafana_admin_password")
 
 
 def create(directory: Path) -> list[str]:

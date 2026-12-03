@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from types import TracebackType
 from typing import Any, TextIO, override
 
+from opentelemetry import trace
+
 from rag_engine.engine.core.context import current_context
 
 REDACTED = "[REDACTED]"
@@ -122,6 +124,9 @@ class JsonFormatter(logging.Formatter):
         if context := current_context():
             entry["request_id"] = context.request_id
             entry["correlation_id"] = context.correlation_id
+        span = trace.get_current_span().get_span_context()
+        if span.is_valid:
+            entry["trace_id"] = trace.format_trace_id(span.trace_id)
         if record.exc_info:
             entry["exception"] = self._redactor.text(self.formatException(record.exc_info))
         return entry

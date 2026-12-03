@@ -13,7 +13,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from rag_engine.apps import runtime
+from rag_engine.apps import runtime, telemetry
 from rag_engine.engine.core.errors import DependencyUnavailableError
 
 log = logging.getLogger("rag_engine.worker")
@@ -42,17 +42,19 @@ async def run(
     stop: asyncio.Event,
     heartbeat: Path = HEARTBEAT,
     interval: float = INTERVAL_SECONDS,
+    instruments: telemetry.Telemetry | None = None,
 ) -> None:
     """Beat while every dependency answers, until asked to stop."""
     for dependency in dependencies:
         await dependency.open()
+    instruments = instruments or telemetry.Telemetry()
     log.info("started", extra={"version": runtime.VERSION})
     healthy: bool | None = None
     try:
         while not stop.is_set():
             try:
                 for dependency in dependencies:
-                    await dependency.check()
+                    await instruments.check(dependency)
             except DependencyUnavailableError as error:
                 if healthy is not False:  # log changes, not every attempt
                     log.warning("waiting for a dependency", extra={"reason": error.detail})
@@ -71,15 +73,16 @@ async def run(
         beat(heartbeat, False)
         for dependency in reversed(dependencies):
             await dependency.close()
+        await instruments.close()
         log.info("shutdown complete")
 
 
-async def _serve(dependencies: Sequence[runtime.Dependency]) -> None:
+async def _serve(dependencies: Sequence[runtime.Dependency], instruments: telemetry.Telemetry) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(number, stop.set)
-    await run(dependencies, stop)
+    await run(dependencies, stop, instruments=instruments)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -89,7 +92,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     if arguments.healthcheck:
         sys.exit(0 if is_healthy(HEARTBEAT, 3 * INTERVAL_SECONDS) else 1)
     settings = runtime.start(arguments)
-    asyncio.run(_serve([runtime.database_from(settings)]))
+    instruments = telemetry.configure(settings.otlp_endpoint, "rag-worker")
+    asyncio.run(_serve([runtime.database_from(settings)], instruments))
 
 
 if __name__ == "__main__":

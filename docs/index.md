@@ -16,9 +16,10 @@ No release has been published. Each page states which of these it describes:
 | Documentation build and checks | Implemented |
 | API with health and version endpoints, authentication and request limits | Implemented |
 | Worker process (no job types yet), PostgreSQL connectivity, local Compose stack | Implemented |
+| HTTP and dependency metrics, request traces, alerts, dashboard, [runbooks](production/runbooks.md) | Implemented |
 | Release automation (written, not yet run) | Partly implemented |
 | Ingestion, retrieval, generation, agents | Target design |
-| Metrics, traces, cloud deployment, published releases and images | Target design |
+| Model and agent telemetry, cloud deployment, published releases and images | Target design |
 
 ## Where to start
 
