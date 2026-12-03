@@ -34,4 +34,4 @@ Dependabot signs off with a different email from the one it authors with. The co
 
 ## Not included
 
-Trivy does not analyse Compose files, and the third-party PostgreSQL image is not scanned.
+Trivy does not analyse Compose files. The PostgreSQL image is the official one with Alpine security updates applied and its `gosu` helper removed; it is built and scanned like the application image.

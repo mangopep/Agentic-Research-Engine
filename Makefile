@@ -106,13 +106,16 @@ local-secrets: ## Create missing secret files for Docker Compose (never overwrit
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
 	$(UV_RUN) pytest -m stack
 
-image: ## Build the container image for this machine
+image: ## Build the project images for this machine
 	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
+	docker build --pull --tag rag-engine-postgres:local deploy/postgres
 
-scan: ## Scan the built image and the Dockerfile with Trivy (needs Docker and network)
+scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and network)
 	$(UV_RUN) python scripts/install_tools.py trivy
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL Dockerfile
+	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/postgres
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine:local
+	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-postgres:local
 
 ##@ Documentation
 docs-assets: ## Fetch the pinned Mermaid bundle the site serves
