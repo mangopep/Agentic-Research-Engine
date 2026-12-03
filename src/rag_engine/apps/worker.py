@@ -17,7 +17,7 @@ from pathlib import Path
 from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.storage import ObservedStore, store_from
-from rag_engine.engine.core.errors import DependencyUnavailableError, EngineError
+from rag_engine.engine.core.errors import DependencyUnavailableError
 
 log = logging.getLogger("rag_engine.worker")
 
@@ -86,8 +86,8 @@ async def run(
 async def _try(report: Callable[[], Awaitable[None]]) -> None:
     try:
         await report()
-    except EngineError as error:  # reporting must not stop the worker
-        log.warning("could not report", extra={"reason": error.detail})
+    except Exception as error:  # reporting is best effort and must not stop the worker
+        log.warning("could not report", extra={"reason": type(error).__name__})
 
 
 def reconciliation_report(
