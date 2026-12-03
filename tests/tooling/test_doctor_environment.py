@@ -6,6 +6,7 @@ Tests run uv offline, from the cache that `make setup` fills. Only those marked 
 import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,12 @@ def edit(root: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1))
 
 
+def change_version(root: Path) -> None:
+    """Change the version whatever it currently is: every release raises it."""
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    edit(root, f'version = "{version}"', 'version = "999.0.0"')
+
+
 def test_fresh_environment_is_healthy(project: Path) -> None:
     assert statuses(project) == HEALTHY
 
@@ -78,14 +85,14 @@ def test_missing_package_is_detected(project: Path) -> None:
 
 
 def test_version_change_is_detected(project: Path) -> None:
-    edit(project, 'version = "0.1.0.dev0"', 'version = "0.2.0"')
+    change_version(project)
     assert doctor.check_installed_project(project).status == "fail"
 
 
 # Re-locking needs index metadata for every supported platform, not only the one installed here.
 @pytest.mark.network
 def test_version_change_is_detected_until_synced(project: Path) -> None:
-    edit(project, 'version = "0.1.0.dev0"', 'version = "0.2.0"')
+    change_version(project)
     uv(project, "lock")
     assert statuses(project) == {**HEALTHY, "project install": "fail"}
     uv(project, "sync", "--locked")

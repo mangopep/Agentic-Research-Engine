@@ -64,7 +64,30 @@ def test_rejects_archive_without_the_named_binary(tmp_path: Path) -> None:
         install_tools.extract_verified(archive, hashlib.sha256(archive).hexdigest(), tmp_path / "actionlint")
 
 
-@pytest.mark.parametrize("tool", install_tools.TOOLS, ids=lambda tool: tool.name)
+def test_optional_tools_are_installed_only_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    installed: list[str] = []
+    monkeypatch.setattr(install_tools, "install", lambda tool: installed.append(tool.name))
+    install_tools.main([])
+    assert installed == ["gitleaks", "actionlint"]
+    installed.clear()
+    install_tools.main(["trivy"])
+    assert installed == ["trivy"]
+    with pytest.raises(SystemExit, match="unknown tool: nope"):
+        install_tools.main(["nope"])
+
+
+def test_reads_a_labelled_version(tmp_path: Path) -> None:
+    target = tmp_path / "trivy"
+    target.write_text("#!/bin/sh\necho 'Version: 1.2.3'\n")
+    target.chmod(0o755)
+    assert install_tools.installed_version(target, "--version") == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [*install_tools.TOOLS, *install_tools.OPTIONAL_TOOLS.values()],
+    ids=lambda tool: tool.name,
+)
 def test_every_tool_pins_a_checksum_for_each_supported_platform(tool: install_tools.Tool) -> None:
     assert set(tool.assets) == {("Darwin", "arm64"), ("Linux", "x86_64"), ("Linux", "aarch64")}
     assert all(len(digest) == 64 and int(digest, 16) >= 0 for _, digest in tool.assets.values())
