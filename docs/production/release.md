@@ -12,7 +12,7 @@ flowchart TB
     pr[Merged pull requests] --> rp[Release pull request<br/>version and changelog]
     rp -->|merge| dist[Build and install<br/>wheel and sdist]
     rp -->|merge| build[Build amd64 and arm64<br/>on native runners]
-    build --> stage[Push to the private<br/>staging package]
+    build --> stage[Push to the<br/>staging package]
     stage --> scan[Smoke test, scan,<br/>SBOM, non-root check]
     dist --> gate
     scan --> gate{Maintainer<br/>approval}
@@ -36,7 +36,7 @@ Neither workflow runs for pull requests.
 4. **Approve.** The publish job waits for a reviewer. Read the scan reports (`scan-amd64` and `scan-arm64` artifacts) first.
 5. **Publish.** Requires successful CI and CodeQL checks on the commit. Signs provenance and SBOM attestations for the images and distributions and verifies them. Copies the verified images, unchanged, to `ghcr.io/mangopep/agentic-research-engine:X.Y.Z`. Then creates the `vX.Y.Z` tag and a GitHub release with the wheel, source distribution, `SHA256SUMS`, SBOMs, scan reports and image digest. Nothing is uploaded to PyPI.
 
-**Before approval**, images exist only in the staging package. Keep that package private: nothing in it is a release. Images from rejected or failed runs stay there until a maintainer deletes them.
+**Before approval**, images exist only in the staging package. **That package is public**: GitHub made it so when the workflow first pushed to it. Anyone who knows a digest can pull an unapproved image. Nothing in it is a release. The images are built from public source and hold no secrets. Images from rejected or failed runs stay there until a maintainer deletes them.
 
 The workflow refuses to move an existing image tag. GHCR itself does not make tags immutable, so deploy by digest. No `latest` tag is published.
 
@@ -57,8 +57,7 @@ The workflows need these settings, made by hand.
 | Environment `release`: deployment branches | `main` only | Other branches cannot publish |
 | Release immutability | On | Published release files and tags cannot be altered |
 | Tag ruleset for `v*`: block updates and deletion | Active | Protects tags of draft releases too |
-| Visibility of `agentic-research-engine`, after the first release | Public | GHCR creates packages as private |
-| Visibility of `agentic-research-engine-staging` | Private | It holds unapproved images |
+| Visibility of `agentic-research-engine` | Public | So that releases can be pulled without signing in. Check it after a first release |
 
 No repository secrets or personal access tokens are used.
 
