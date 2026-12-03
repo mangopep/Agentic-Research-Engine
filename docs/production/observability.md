@@ -1,7 +1,15 @@
 # Observability
 
-!!! info "Status: target design"
-    Not implemented.
+!!! info "Status: partly implemented"
+    JSON logging, request identifiers and redaction exist as a library. Metrics, traces and the collector do not.
+
+## Logging, implemented
+
+- One JSON object per line: `time`, `level`, `logger`, `message`, fields passed with `extra`, `request_id`, `correlation_id` and `exception`.
+- Identifiers are local to each task and thread. Incoming ones are accepted only if short and made of letters, digits, `.`, `_` or `-`.
+- Redaction hides configured secrets, fields with secret-like names, bearer tokens, passwords in URLs and `key=value` secrets, including in tracebacks.
+
+Redaction is a safety net with limits: it cannot recognise an unlabelled secret it was not told about, a secret under an unusual field name, or document content. Do not log those.
 
 ```mermaid
 flowchart LR

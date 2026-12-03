@@ -65,7 +65,7 @@ def test_touching_pyproject_without_changes_stays_healthy(project: Path) -> None
 
 
 def test_new_dependency_is_detected_until_synced(project: Path) -> None:
-    edit(project, "dependencies = []", 'dependencies = ["idna-absent-from-lock"]')
+    edit(project, "dependencies = [", 'dependencies = ["idna-absent-from-lock",')
     assert statuses(project)["lockfile"] == "fail"
     assert statuses(project)["dependencies"] == "fail"
 

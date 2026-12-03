@@ -1,7 +1,7 @@
 # Python Reference
 
 !!! success "Status: implemented"
-    Generated from docstrings. The packages define boundaries and expose no functions or classes yet.
+    Generated from docstrings. Most packages still only define boundaries.
 
 ::: rag_engine
     options:
