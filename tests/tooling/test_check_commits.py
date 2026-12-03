@@ -105,3 +105,24 @@ def test_dependabot_exception_is_not_wider_than_the_pair(signer: str, author: st
 
 def test_dependabot_without_sign_off_is_rejected() -> None:
     assert check_commits.check_message("ci: bump an action\n", DEPENDABOT) != []
+
+
+LONG = "build: bump a-package-with-a-very-long-name from 100.200.300 to 100.200.301"
+
+
+def test_dependabot_subject_may_exceed_the_limit() -> None:
+    assert len(LONG) > check_commits.MAX_SUBJECT
+    message = f"{LONG}\n\nSigned-off-by: dependabot[bot] <support@github.com>\n"
+    assert check_commits.check_message(message, DEPENDABOT) == []
+
+
+@pytest.mark.parametrize(
+    ("signer", "author"), [(EMAIL, EMAIL), ("support@github.com", EMAIL), (EMAIL, DEPENDABOT)]
+)
+def test_long_subject_is_rejected_for_everyone_else(signer: str, author: str) -> None:
+    message = f"{LONG}\n\nSigned-off-by: someone <{signer}>\n"
+    assert any("the limit is" in problem for problem in check_commits.check_message(message, author))
+
+
+def test_dependabot_subject_must_still_be_conventional() -> None:
+    assert check_commits.check_message(signed("support@github.com").replace("ci: ", ""), DEPENDABOT) != []

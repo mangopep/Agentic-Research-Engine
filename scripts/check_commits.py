@@ -27,12 +27,15 @@ def check_message(message: str, author_email: str) -> list[str]:
     problems = []
     if not SUBJECT.fullmatch(subject):
         problems.append(f"subject must look like 'type(scope): summary'; types: {', '.join(TYPES)}")
-    if len(subject) > MAX_SUBJECT:
+    signers = {email.lower() for email in SIGN_OFF.findall(message)}
+    author = author_email.lower()
+    expected = SIGNS_AS.get(author, author)
+    # Dependabot builds subjects from package names and versions, which cannot be shortened.
+    generated = author in SIGNS_AS and expected in signers
+    if len(subject) > MAX_SUBJECT and not generated:
         problems.append(f"subject is {len(subject)} characters; the limit is {MAX_SUBJECT}")
     if len(lines) > 1 and lines[1]:
         problems.append("leave a blank line between the subject and the body")
-    signers = {email.lower() for email in SIGN_OFF.findall(message)}
-    expected = SIGNS_AS.get(author_email.lower(), author_email.lower())
     if expected not in signers:
         problems.append(f"missing 'Signed-off-by' for {author_email}; commit with 'git commit -s'")
     return problems

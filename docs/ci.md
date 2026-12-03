@@ -19,11 +19,11 @@ Workflows call the same `make` targets that contributors run, so a failure can b
 - Checkouts do not keep credentials, and no workflow uses repository secrets or `pull_request_target`.
 - Only runs on `main` write the dependency cache.
 - Every job has a timeout. Superseded pull request runs are cancelled.
-- `actionlint` and `zizmor` check these files as part of `make check`. They run offline, so advisories about the actions themselves are not looked up. Shell scripts inside workflows are not linted.
+- `actionlint` and `zizmor` check these files as part of `make check`. `make check` runs them offline. When `GH_TOKEN` is set, `zizmor` also looks up advisories about the actions themselves; CI does this in a separate step on one runner. Shell scripts inside workflows are not linted.
 
 ## Dependabot and sign-off
 
-Dependabot signs off with a different email from the one it authors with. The commit check accepts that exact pair and nothing wider. Commit author addresses can be forged, so this check never replaces review.
+Dependabot signs off with a different email from the one it authors with. The commit check accepts that exact pair, and lets its generated subjects exceed the length limit. All other rules apply, and other authors get no exception. Commit author addresses can be forged, so this check never replaces review.
 
 ## Not included
 

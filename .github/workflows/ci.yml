@@ -53,6 +53,12 @@ jobs:
             echo "range=${HEAD}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check workflows against online advisories
+        if: matrix.runner == 'ubuntu-24.04'
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only, and visible to this step alone
+        run: make workflows
+
       - name: Run all gates
         env:
           RANGE: ${{ steps.commits.outputs.range }}

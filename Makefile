@@ -86,7 +86,7 @@ licenses: ## Check dependency licenses against the policy
 
 workflows: ## Lint and security-check the GitHub Actions configuration
 	.tools/actionlint -shellcheck= -pyflakes=
-	$(UV_RUN) zizmor --offline .github
+	$(UV_RUN) zizmor $(if $(GH_TOKEN),,--offline) .github
 
 secrets: ## Scan history, uncommitted changes and untracked files for secrets
 	@test -x $(GITLEAKS) || { echo "gitleaks is missing: run 'make bootstrap'" >&2; exit 1; }
