@@ -11,5 +11,6 @@ COPY --from=upstream /usr/bin/weed /usr/local/bin/weed
 COPY start.sh /usr/local/bin/start-objectstore
 USER 10002:10002
 EXPOSE 8333
-HEALTHCHECK --interval=5s --timeout=3s --retries=20 CMD nc -z 127.0.0.1 8333
+# Looks for the listener without connecting: a bare connection to a TLS port is logged as an error.
+HEALTHCHECK --interval=5s --timeout=3s --retries=20 CMD netstat -ltn | grep -q ':8333 '
 ENTRYPOINT ["sh", "/usr/local/bin/start-objectstore"]
