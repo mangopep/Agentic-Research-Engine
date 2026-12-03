@@ -30,6 +30,7 @@ ENVIRONMENT = os.environ | {
     "RAG_PROMETHEUS_PUBLISHED_PORT": "19090",
     "RAG_GRAFANA_PUBLISHED_PORT": "13000",
     "RAG_OTLP_ENDPOINT": "",
+    "RAG_TRACES_EXPORTER": "nop",
 }
 COMPOSE = (
     "docker",
@@ -176,12 +177,14 @@ def alert_states(name: str) -> set[str]:
 @pytest.fixture(scope="module")
 def observed(stack: None) -> Iterator[None]:
     ENVIRONMENT["RAG_OTLP_ENDPOINT"] = "http://otel-collector:4318"
-    everything = ("--profile=observability",)
+    ENVIRONMENT["RAG_TRACES_EXPORTER"] = "otlp_grpc"
+    everything = ("--profile=observability", "--profile=traces")
     try:
         compose(*everything, "up", "--detach", "--wait", "--wait-timeout=180")
         yield
     finally:
         ENVIRONMENT["RAG_OTLP_ENDPOINT"] = ""
+        ENVIRONMENT["RAG_TRACES_EXPORTER"] = "nop"
         compose(*everything, "down", "--timeout=40")
 
 
@@ -215,6 +218,17 @@ def test_metrics_traces_dashboard_and_rules_arrive(observed: None, token: str, s
         lambda: fetch(13000, "/api/dashboards/uid/rag-overview", password)["dashboard"]["panels"] != [],
         "the dashboard",
     )
+
+
+def test_the_trace_store_is_reachable_only_by_the_collector(observed: None) -> None:
+    probe = "import socket\ntry: socket.getaddrinfo('jaeger', 4317)\nexcept OSError: print('unreachable')"
+    assert compose("exec", "-T", "api", "python", "-c", probe).strip() == "unreachable"
+
+
+def test_the_trace_store_is_off_unless_asked_for(stack: None) -> None:
+    services = compose("--profile=observability", "config", "--services").split()
+    assert "otel-collector" in services
+    assert "jaeger" not in services
 
 
 def test_losing_the_collector_costs_only_telemetry(observed: None, token: str) -> None:

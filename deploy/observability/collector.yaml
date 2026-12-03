@@ -9,6 +9,7 @@ processors:
     limit_mib: 192
   batch: {}
 exporters:
+  nop: {}
   prometheus:
     endpoint: 0.0.0.0:8889
     metric_expiration: 1m # so that a stopped process disappears and can be alerted on
@@ -21,7 +22,7 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [otlp_grpc]
+      exporters: ["${env:RAG_TRACES_EXPORTER}"] # nop discards traces
     metrics:
       receivers: [otlp]
       processors: [memory_limiter, batch]
