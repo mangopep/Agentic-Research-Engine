@@ -1,0 +1,86 @@
+site_name: Agentic Research Engine
+site_description: Self-hostable engine for retrieval-augmented generation and agents with cited evidence.
+site_url: https://mangopep.github.io/Agentic-Research-Engine/
+repo_url: https://github.com/mangopep/Agentic-Research-Engine
+repo_name: mangopep/Agentic-Research-Engine
+edit_uri: edit/main/docs/
+strict: true
+
+theme:
+  name: material
+  font: false # no requests to third-party font servers
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/weather-night, name: Dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/weather-sunny, name: Light mode }
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+# Keep the same version as tools/mermaid/package.json.
+extra_javascript:
+  - https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js
+
+validation:
+  nav: { omitted_files: warn, not_found: warn }
+  links: { not_found: warn, anchors: warn, unrecognized_links: warn, absolute_links: warn }
+
+nav:
+  - Home: index.md
+  - Architecture:
+      - Overview: architecture/index.md
+      - Modules and boundaries: architecture/modules.md
+      - Domain packs and extensions: architecture/extensions.md
+  - System design:
+      - Ingestion: design/ingestion.md
+      - Retrieval and generation: design/retrieval.md
+      - Agents: design/agents.md
+      - Data, consistency and recovery: design/data.md
+      - API contracts: design/api.md
+      - Configuration: design/configuration.md
+  - Production engineering:
+      - Observability: production/observability.md
+      - Security and threat model: production/security.md
+      - Reliability: production/reliability.md
+      - Testing and evaluation: production/testing.md
+      - Deployment: production/deployment.md
+      - Releases and rollback: production/release.md
+  - Development:
+      - Continuous integration: development/ci.md
+      - Dependencies and licensing: development/dependencies.md
+      - Documentation: development/documentation.md
+  - Reference:
+      - Python: reference/python.md
+  - Decisions:
+      - Index: adr/index.md
+      - "0001. Modular monolith with API and worker processes": adr/0001-modular-monolith.md
+      - "0002. PostgreSQL for records, job queue and run state": adr/0002-postgresql-source-of-truth.md
+      - "0003. OpenSearch as a derived search index": adr/0003-opensearch-derived-index.md
+      - "0004. Local models behind ports": adr/0004-local-models-first.md
+      - "0005. Engine-owned agent state machine": adr/0005-agent-state-machine.md
+      - "0006. OpenTelemetry first, Langfuse optional": adr/0006-opentelemetry-first.md
+      - "0007. No answer cache at first": adr/0007-no-answer-cache.md
+      - "0008. MkDocs Material for documentation": adr/0008-documentation-tooling.md
+      - "0009. Enforced boundaries in one package": adr/0009-enforced-package-boundaries.md

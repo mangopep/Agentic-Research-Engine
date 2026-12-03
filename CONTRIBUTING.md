@@ -5,7 +5,7 @@ Thank you for helping. This guide covers setup, testing, commits and pull reques
 ## Before you start
 
 - Open an [issue](https://github.com/mangopep/Agentic-Research-Engine/issues) before a substantial change, so the approach can be agreed first. Small fixes can go straight to a pull request.
-- Read the [architecture](README.md#architecture), and the [dependency rules](docs/architecture.md), which are checked automatically.
+- Read the [architecture](README.md#architecture), and the [dependency rules](docs/architecture/modules.md), which are checked automatically.
 
 ## Set up
 
@@ -45,9 +45,11 @@ Create a short-lived branch from `main`. Keep each pull request to one concern.
 | `make audit` | Check dependencies for known vulnerabilities (needs network) |
 | `make licenses` | Check dependency licenses against the policy |
 | `make workflows` | Check the GitHub Actions configuration |
+| `make docs` | Preview the [documentation](docs/development/documentation.md) |
+| `make docs-check` | Build the documentation strictly and check links |
 | `make check` | Run every local quality gate (needs network) |
 
-Run `make check` before opening a pull request. [Continuous integration](docs/ci.md) runs the same command.
+Run `make check` before opening a pull request. [Continuous integration](docs/development/ci.md) runs the same command.
 
 ## Testing
 
@@ -58,7 +60,7 @@ Run `make check` before opening a pull request. [Continuous integration](docs/ci
 
 ## Dependencies
 
-Follow the [dependency and licensing policy](docs/dependencies.md). After editing dependencies in `pyproject.toml`, run `make lock` and commit `uv.lock` in the same change.
+Follow the [dependency and licensing policy](docs/development/dependencies.md). After editing dependencies in `pyproject.toml`, run `make lock` and commit `uv.lock` in the same change.
 
 ## Commit messages
 

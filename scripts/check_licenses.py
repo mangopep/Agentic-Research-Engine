@@ -1,6 +1,6 @@
 """Fail if an installed package has a license the dependency policy does not allow outright.
 
-Policy: docs/dependencies.md. Reads the metadata of the locked environment, so it runs offline.
+Policy: docs/development/dependencies.md. Reads the metadata of the locked environment, so it runs offline.
 """
 
 import importlib.metadata

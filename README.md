@@ -2,7 +2,7 @@
 
 A free, self-hostable engine for retrieval-augmented generation (RAG) and agents that answers questions from your documents with cited, traceable evidence. Research papers are its first application, not its limit.
 
-> No release has been published yet. This README describes the system's design.
+> No release has been published yet. This README describes the system's design. The [technical documentation](docs/index.md) marks what is implemented and what is planned.
 
 [Goals](#goals) · [Architecture](#architecture) · [Domains and providers](#domains-and-providers) · [Deployment](#deployment) · [Security](#security-and-privacy) · [Contributing](#contributing) · [License](#license)
 
@@ -58,7 +58,7 @@ flowchart TB
     adapters -->|implement ports| core
 ```
 
-Arrows between code modules show dependencies. The engine never imports a domain pack or an adapter. Automated checks enforce these rules; see [package structure and dependency rules](docs/architecture.md).
+Arrows between code modules show dependencies. The engine never imports a domain pack or an adapter. Automated checks enforce these rules; see [package structure and dependency rules](docs/architecture/modules.md).
 
 ### Runtime services
 
@@ -185,7 +185,7 @@ Adapters declare their capabilities, such as embedding dimension and context len
 | PostgreSQL with Alembic | One service for records, jobs and checkpoints, with versioned schema changes | Limited queue throughput |
 | OpenSearch | Keyword and vector search in one engine | Significant memory use |
 | Ollama | Local and offline models | Speed and quality limited by hardware |
-| LangGraph | Explicit agent graphs with checkpoints | Framework dependency, kept behind the agent runtime |
+| Own agent state machine | Bounded, testable workflow with no framework in the engine ([proposed](docs/adr/0005-agent-state-machine.md)) | Checkpoint and resume code is ours to maintain |
 | OpenTelemetry | Vendor-neutral telemetry | Needs a backend to explore data |
 | uv and Docker Compose | Reproducible local setup | Single host by default |
 
@@ -240,7 +240,8 @@ src/rag_engine/
 tests/                      tooling and architecture tests
 .github/workflows/          continuous integration
 scripts/                    developer tooling
-docs/                       design and policies
+docs/                       technical documentation
+tools/                      documentation checks
 ```
 
 The packages under `src/rag_engine` define boundaries and do not contain functionality yet.
@@ -255,7 +256,7 @@ Detailed design, decision records and operating guides belong in `docs/`. The HT
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, commit and pull request guidelines, and [SUPPORT.md](SUPPORT.md) for help. Related policies: [versioning and changelog](VERSIONING.md), [dependencies and licensing](docs/dependencies.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, commit and pull request guidelines, and [SUPPORT.md](SUPPORT.md) for help. Related policies: [versioning and changelog](VERSIONING.md), [dependencies and licensing](docs/development/dependencies.md).
 
 ## Code of Conduct
 
@@ -271,6 +272,6 @@ Licensed under the [Apache License 2.0](LICENSE).
 
 ## Acknowledgments
 
-Built on the work of the FastAPI, PostgreSQL, OpenSearch, Docling, Ollama, LangGraph and OpenTelemetry communities.
+Built on the work of the FastAPI, PostgreSQL, OpenSearch, Docling, Ollama and OpenTelemetry communities.
 
 Thank you to arXiv for use of its open access interoperability. This project is not affiliated with or endorsed by arXiv. Use of arXiv must follow its terms, including rate limits and each paper's license.

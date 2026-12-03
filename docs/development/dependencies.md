@@ -1,6 +1,9 @@
 # Dependency and Licensing Policy
 
-The project is licensed under the [Apache License 2.0](../LICENSE). This policy covers the third-party software, models and data it relies on.
+!!! success "Status: implemented"
+    This policy is in force.
+
+The project is licensed under the [Apache License 2.0](https://github.com/mangopep/Agentic-Research-Engine/blob/main/LICENSE). This policy covers the third-party software, models and data it relies on.
 
 ## Adding a dependency
 
@@ -24,6 +27,10 @@ Explain in the pull request:
 `make audit` checks the locked versions for known vulnerabilities. Dependabot proposes updates to Python dependencies and GitHub Actions. The versions of `uv`, Gitleaks, actionlint and the pre-commit hooks are updated by hand.
 
 Security updates take priority over other upgrades.
+
+## JavaScript tooling
+
+`tools/mermaid` validates diagrams and is never distributed. Its versions are locked in `package-lock.json`. `make licenses` does not cover it: licenses there are reviewed by hand, and `npm audit` checks vulnerabilities. One transitive package, `khroma`, declares no license in its metadata and is accepted as a development-only exception.
 
 ## Licenses
 

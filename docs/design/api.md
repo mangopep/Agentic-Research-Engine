@@ -1,0 +1,48 @@
+# API Contracts
+
+!!! info "Status: target design"
+    No HTTP API exists. Paths may change before the first release.
+
+## Endpoints
+
+| Method and path | Purpose |
+|---|---|
+| `GET /health/live` | The process is running; checks no dependency |
+| `GET /health/ready` | Required dependencies are usable |
+| `GET /version` | Build version and commit |
+| `POST /v1/search` | Ranked passages with locators |
+| `POST /v1/answers` | Cited answer; streams with server-sent events if requested |
+| `POST /v1/agent/runs` | Start a run; returns an ID |
+| `GET /v1/agent/runs/{id}` | State, result and steps |
+| `DELETE /v1/agent/runs/{id}` | Cancel |
+| `POST /v1/collections/{id}/ingestions` | Queue ingestion |
+| `GET /v1/jobs/{id}` | Job state |
+
+## Conventions
+
+- JSON with typed schemas; unknown request fields are rejected.
+- Errors use [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a stable type, and never include stack traces.
+- Requests that create work accept `Idempotency-Key`.
+- Lists use cursor pagination.
+- Every response carries a request ID.
+- Degraded results are marked in the response body.
+- Breaking changes need a new path version. See [versioning](https://github.com/mangopep/Agentic-Research-Engine/blob/main/VERSIONING.md).
+
+## Streaming events
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    C->>A: POST /v1/answers
+    A-->>C: sources
+    A-->>C: token (repeated, unverified)
+    A-->>C: verdict
+    A-->>C: done
+```
+
+An `error` event replaces `verdict` and `done` if generation fails. A client treats a stream without `done` as incomplete.
+
+## API documentation
+
+The OpenAPI schema will be generated from the code and published with this site, and a check will fail on unreviewed breaking changes. The [Python reference](../reference/python.md) is generated from docstrings today.
