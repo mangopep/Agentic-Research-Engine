@@ -1,0 +1,12 @@
+# For the backup test only: real volumes, so that losing them is a real loss, and ports the
+# test can reach. The test removes the volumes of its own project.
+services:
+  objectstore:
+    ports: ["127.0.0.1:${RAG_S3_PUBLISHED_PORT:-38339}:8333"]
+    restart: "no"
+  postgres:
+    restart: "no"
+
+networks:
+  storage:
+    internal: false

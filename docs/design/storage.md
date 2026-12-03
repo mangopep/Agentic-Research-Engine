@@ -22,6 +22,7 @@ flowchart LR
 | Adapter | `adapters/s3_store.py` | S3 calls, streaming, error mapping |
 | Locks and references | `adapters/postgres/documents.py` | Advisory lock per collection |
 | Wiring and telemetry | `apps/storage.py` | Settings, spans, metrics |
+| Backup | `apps/backup.py`, `scripts/backup.py` | Export, restore and verify |
 
 ## Contract
 
@@ -225,7 +226,7 @@ Not tested: network loss in the middle of a download, a full disk, store data lo
 
 - Key rotation for encryption at rest; encryption of metadata, gRPC, PostgreSQL and backups.
 - Per-collection access control in the store.
-- Backup and restore.
+- Scheduled backup, backup encryption and retention. Manual [backup and restore](../production/runbooks.md#back-up-and-restore) is implemented and tested.
 - Scheduled reconciliation.
 - Uploads by an application process, and therefore storage metrics outside the reconcile command.
 - Temporary space and memory sizing of the worker for large uploads.
