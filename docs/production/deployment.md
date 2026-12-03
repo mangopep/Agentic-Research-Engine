@@ -1,7 +1,7 @@
 # Deployment
 
 !!! info "Status: partly implemented"
-    A local Compose stack with the API, worker and PostgreSQL exists. An optional observability profile exists ([runbooks](runbooks.md)). No image is published. Everything else on this page is target design; cloud mappings are unverified.
+    A local Compose stack with the API, worker and PostgreSQL exists. An optional observability profile exists ([runbooks](runbooks.md)). Released images are described in [install](install.md). Everything else on this page is target design; cloud mappings are unverified.
 
 ## Run the local stack, implemented
 
@@ -14,7 +14,7 @@ curl -H "Authorization: Bearer $(cat .secrets/rag_api_token)" http://127.0.0.1:8
 docker compose --profile app down   # keeps the database volume
 ```
 
-Ports are published on `127.0.0.1` only. API and worker containers run as an unprivileged user, with a read-only filesystem and no Linux capabilities. `.env.example` lists optional overrides.
+Ports are published on `127.0.0.1` only. API and worker containers run as an unprivileged user, with a read-only filesystem and no Linux capabilities. `.env.example` lists optional overrides. How the parts connect: [how it works](../how-it-works.md).
 
 Changing the password file does not change the password of an existing database. `docker compose down --volumes` deletes the data.
 

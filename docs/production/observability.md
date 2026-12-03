@@ -1,7 +1,7 @@
 # Observability
 
 !!! info "Status: partly implemented"
-    The API and worker emit JSON logs, HTTP and dependency metrics and request traces, with a collector, Prometheus, Jaeger, Grafana and alerts in an optional Compose profile ([runbooks](runbooks.md)). Model, retrieval, job and agent signals do not exist, and neither does log collection, Langfuse or alert notification. Grafana is AGPL-3.0 software, run unmodified from its own image and not distributed with this project.
+    The API and worker emit JSON logs, HTTP and dependency metrics and request traces, with a collector, Prometheus, Grafana and alerts in an optional Compose profile, and Jaeger in a separate opt-in profile ([runbooks](runbooks.md)). Model, retrieval, job and agent signals do not exist, and neither does log collection, Langfuse or alert notification. Grafana is AGPL-3.0 software, run unmodified from its own image and not distributed with this project.
 
 ## Logging, implemented
 

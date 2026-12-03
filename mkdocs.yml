@@ -51,6 +51,8 @@ validation:
 
 nav:
   - Home: index.md
+  - Getting started: getting-started.md
+  - How it works: how-it-works.md
   - Architecture:
       - Overview: architecture/index.md
       - Modules and boundaries: architecture/modules.md
@@ -69,6 +71,7 @@ nav:
       - Reliability: production/reliability.md
       - Testing and evaluation: production/testing.md
       - Deployment: production/deployment.md
+      - Install a release: production/install.md
       - Releases and rollback: production/release.md
   - Development:
       - Continuous integration: development/ci.md

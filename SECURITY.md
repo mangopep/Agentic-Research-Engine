@@ -21,7 +21,7 @@ Reports are handled on a best-effort basis, with no guaranteed response time. Pl
 
 ## Supported versions
 
-No release has been published. Fixes are made on the `main` branch only. This section will list supported versions once releases exist.
+Only the latest [release](https://github.com/mangopep/Agentic-Research-Engine/releases) is supported. A fix is made on `main` and published as a new version.
 
 ## Scope
 

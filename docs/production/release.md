@@ -1,7 +1,7 @@
 # Releases, Images and Rollback
 
-!!! info "Status: partly implemented"
-    The release workflows are written and their decision logic is tested. Release Please runs and proposes versions. The publishing steps have never run: nothing has been released and no image or documentation site has been published. The repository settings below are in place.
+!!! success "Status: implemented"
+    Published versions are on the [releases page](https://github.com/mangopep/Agentic-Research-Engine/releases). To use one, see [install](install.md).
 
 Version numbers follow the [versioning policy](https://github.com/mangopep/Agentic-Research-Engine/blob/main/VERSIONING.md).
 
@@ -105,7 +105,7 @@ Data and configuration need their own rollback once they exist:
 
 ## Documentation publishing
 
-A manual workflow, [`pages.yml`](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/pages.yml), publishes the site with GitHub Pages. The site has not been deployed.
+A manual workflow, [`pages.yml`](https://github.com/mangopep/Agentic-Research-Engine/blob/main/.github/workflows/pages.yml), publishes the site to <https://mangopep.github.io/Agentic-Research-Engine/>.
 
 - Pull requests build and check the site in continuous integration, with read-only permissions. They never publish.
 - The workflow starts only by hand and runs only from `main`. A push or merge deploys nothing.
