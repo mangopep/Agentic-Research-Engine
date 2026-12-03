@@ -1,0 +1,146 @@
+"""The checks every HTTP request passes through, as one plain ASGI middleware.
+
+Order: request identifiers, authentication, concurrency, body size, deadline. Health endpoints
+skip all but the first, so that an overloaded or locked-down service can still be probed.
+"""
+
+import asyncio
+import hmac
+import json
+import logging
+import time
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from rag_engine.apps.config import Settings
+from rag_engine.apps.logs import Redactor
+from rag_engine.apps.problems import MEDIA_TYPE, problem_details
+from rag_engine.engine.core import errors
+from rag_engine.engine.core.context import current_context, request_context
+
+log = logging.getLogger("rag_engine.http")
+
+PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
+RETRY_AFTER_SECONDS = 1
+
+
+async def send_problem(send: Send, error: BaseException, redactor: Redactor) -> None:
+    status, body = problem_details(error, redactor)
+    payload = json.dumps(body).encode()
+    headers = [(b"content-type", MEDIA_TYPE.encode()), (b"content-length", str(len(payload)).encode())]
+    if status == 401:
+        headers.append((b"www-authenticate", b"Bearer"))
+    if "retry_after_seconds" in body:
+        headers.append((b"retry-after", str(body["retry_after_seconds"]).encode()))
+    await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": payload})
+
+
+class RequestGuard:
+    def __init__(self, app: ASGIApp, settings: Settings) -> None:
+        self._app = app
+        self._limits = settings.limits
+        self._token = settings.api_token.get_secret_value().encode() if settings.api_token else None
+        self._redactor = Redactor(settings.secret_values())
+        self._active = 0
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self._app(scope, receive, send)
+            return
+        if scope["type"] != "http":  # no other protocol is served, so none bypasses the checks
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        headers = Headers(scope=scope)
+        with request_context(headers.get("x-request-id"), headers.get("x-correlation-id")):
+            await self._observe(scope, headers, receive, send)
+
+    async def _observe(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> None:
+        context = current_context()
+        assert context is not None  # noqa: S101  bound by the caller
+        started = time.monotonic()
+        status: int | None = None
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                outgoing = MutableHeaders(scope=message)
+                outgoing["x-request-id"] = context.request_id
+                outgoing["x-correlation-id"] = context.correlation_id
+                outgoing["x-content-type-options"] = "nosniff"
+                outgoing["cache-control"] = "no-store"
+            await send(message)
+
+        try:
+            await self._guard(scope, headers, receive, tracked_send)
+        except Exception as error:
+            if not isinstance(error, errors.EngineError):
+                log.exception("request failed")
+            if status is not None:  # too late to replace the response
+                raise
+            await send_problem(tracked_send, error, self._redactor)
+        finally:
+            # The path only: a query string can carry sensitive values.
+            log.info(
+                "request",
+                extra={
+                    "method": scope["method"],
+                    "path": scope["path"],
+                    "status": status,
+                    "duration_ms": round((time.monotonic() - started) * 1000, 1),
+                },
+            )
+
+    async def _guard(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> None:
+        if scope["path"] in PUBLIC_PATHS:
+            await self._app(scope, receive, send)
+            return
+        self._authenticate(headers)
+        if self._active >= self._limits.max_concurrent_requests:
+            raise errors.OverloadedError("too many concurrent requests", RETRY_AFTER_SECONDS)
+        self._active += 1
+        try:
+            async with asyncio.timeout(self._limits.request_timeout_seconds):
+                await self._app(scope, await self._limited(headers, receive), send)
+        except TimeoutError:
+            raise errors.DeadlineExceededError("the request took too long") from None
+        finally:
+            self._active -= 1
+
+    def _authenticate(self, headers: Headers) -> None:
+        if self._token is None:  # settings allow this only on a loopback address
+            return
+        scheme, _, supplied = headers.get("authorization", "").partition(" ")
+        # Compare as bytes in constant time: header text may hold any Latin-1 character.
+        if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.encode("latin-1"), self._token):
+            raise errors.AuthenticationError("a valid bearer token is required")
+
+    async def _limited(self, headers: Headers, receive: Receive) -> Receive:
+        """Read the whole body within the size limit, then replay it to the application."""
+        maximum = self._limits.max_request_bytes
+        too_large = errors.PayloadTooLargeError(f"the request body exceeds {maximum} bytes")
+        declared = headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > maximum:
+            raise too_large
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":  # the client went away
+                break
+            body += message.get("body", b"")
+            if len(body) > maximum:
+                raise too_large
+            if not message.get("more_body", False):
+                break
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if replayed:
+                return await receive()
+            replayed = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        return replay

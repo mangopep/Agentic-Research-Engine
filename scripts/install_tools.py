@@ -69,7 +69,30 @@ ACTIONLINT = Tool(
         ),
     },
 )
+# Release 0.69.4 was compromised (GHSA-69fq-xp46-6x23). Check advisories before changing the version.
+TRIVY = Tool(
+    name="trivy",
+    version="0.76.2",
+    version_argument="--version",
+    url="https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_{asset}.tar.gz",
+    assets={
+        ("Darwin", "arm64"): (
+            "macOS-ARM64",
+            "ae7ea358326960406b703c77b2ac490190797d80b306b5b50c2a27221da0a5b8",
+        ),
+        ("Linux", "x86_64"): (
+            "Linux-64bit",
+            "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf",
+        ),
+        ("Linux", "aarch64"): (
+            "Linux-ARM64",
+            "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3",
+        ),
+    },
+)
 TOOLS = (GITLEAKS, ACTIONLINT)
+# Large, and needed only to scan containers: installed on request.
+OPTIONAL_TOOLS = (TRIVY,)
 
 
 def asset_for(tool: Tool, system: str, machine: str) -> tuple[str, str]:
@@ -118,8 +141,9 @@ def installed_version(target: Path, version_argument: str) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):  # truncated, wrong architecture or hung
         return None
-    lines = result.stdout.split()
-    return lines[0] if result.returncode == 0 and lines else None
+    # The first word starting with a digit: some tools label it, as in "Version: 1.2.3".
+    words = [word for word in result.stdout.split() if word[0].isdigit()]
+    return words[0] if result.returncode == 0 and words else None
 
 
 def install(tool: Tool) -> None:
@@ -138,11 +162,15 @@ def install(tool: Tool) -> None:
     print(f"installed {tool.name} {tool.version} to {tool.target}")
 
 
-def main() -> int:
-    for tool in TOOLS:
+def main(names: list[str]) -> int:
+    """Install the default tools, or only the optional ones named."""
+    optional = {tool.name: tool for tool in OPTIONAL_TOOLS}
+    if unknown := set(names) - set(optional):
+        raise SystemExit(f"unknown tool: {', '.join(sorted(unknown))}")
+    for tool in [optional[name] for name in names] or TOOLS:
         install(tool)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

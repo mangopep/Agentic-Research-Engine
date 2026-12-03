@@ -14,9 +14,10 @@ No release has been published. Each page states which of these it describes:
 | Package boundaries and their enforcement | Implemented |
 | Developer tooling, continuous integration, supply-chain checks | Implemented |
 | Documentation build and checks | Implemented |
-| Runtime foundation: settings, logging, error format (not yet used by a running service) | Implemented |
-| API, worker, ingestion, retrieval, generation, agents | Target design |
-| Observability, deployment, releases, published images | Target design |
+| API with health and version endpoints, authentication and request limits | Implemented |
+| Worker process (no job types yet), PostgreSQL connectivity, local Compose stack | Implemented |
+| Ingestion, retrieval, generation, agents | Target design |
+| Metrics, traces, cloud deployment, releases, published images | Target design |
 
 ## Where to start
 

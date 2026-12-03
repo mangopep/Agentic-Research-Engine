@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     bind_host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     api_token: SecretStr | None = Field(default=None, min_length=MIN_TOKEN_LENGTH)
+    database_host: str = "127.0.0.1"
+    database_port: int = Field(default=5432, ge=1, le=65535)
+    database_name: str = "rag"
+    database_user: str = "rag"
+    database_password: SecretStr | None = Field(default=None, min_length=1)
+    build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 
     @model_validator(mode="after")
@@ -52,7 +58,7 @@ class Settings(BaseSettings):
 
     def secret_values(self) -> tuple[str, ...]:
         """Values the log redactor must never let through."""
-        return (self.api_token.get_secret_value(),) if self.api_token else ()
+        return tuple(s.get_secret_value() for s in (self.api_token, self.database_password) if s)
 
 
 def is_loopback(host: str) -> bool:

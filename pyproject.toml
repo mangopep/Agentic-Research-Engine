@@ -14,8 +14,11 @@ authors = [{ name = "mangopep" }]
 requires-python = ">=3.12,<3.13"
 # Runtime dependencies are added by the change that first imports them.
 dependencies = [
+    "asyncpg>=0.30,<1",
+    "fastapi>=0.115,<1",
     "pydantic>=2.11,<3",
     "pydantic-settings>=2.10,<3",
+    "uvicorn>=0.34,<1",
 ]
 # Blocks accidental upload to PyPI before a release process exists.
 classifiers = ["Private :: Do Not Upload"]
@@ -40,7 +43,10 @@ lint = [
     "pre-commit>=4.2",
     "ruff>=0.11",
 ]
-test = ["pytest>=8.3"]
+test = [
+    "httpx>=0.28,<1",
+    "pytest>=8.3",
+]
 dev = [{ include-group = "audit" }, { include-group = "docs" }, { include-group = "lint" }, { include-group = "test" }]
 
 [tool.uv]
@@ -92,12 +98,20 @@ mypy_path = ["scripts"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 
+# asyncpg ships no type information; its use is confined to one adapter.
+[[tool.mypy.overrides]]
+module = "asyncpg"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 minversion = "8.3"
 testpaths = ["tests"]
 pythonpath = ["scripts"]
 addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
-markers = ["network: needs access to the package index (make test-network)"]
+markers = [
+    "network: needs access to the package index (make test-network)",
+    "stack: needs Docker and builds the Compose stack (make test-stack)",
+]
 xfail_strict = true
 filterwarnings = ["error"]
 

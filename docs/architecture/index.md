@@ -1,7 +1,7 @@
 # Architecture Overview
 
 !!! info "Status: target design"
-    Only the [package boundaries](modules.md) exist today. The runtime described here is not built.
+    The [package boundaries](modules.md), a minimal API and worker, and PostgreSQL connectivity exist. The rest of the runtime described here is not built.
 
 ## Goals that shape the design
 

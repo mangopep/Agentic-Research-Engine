@@ -1,0 +1,96 @@
+"""The background worker process.
+
+No job type exists yet. The worker keeps its dependencies checked, reports its health through
+a heartbeat file, and stops cleanly on SIGTERM or SIGINT.
+"""
+
+import asyncio
+import logging
+import signal
+import sys
+import tempfile
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+from rag_engine.apps import runtime
+from rag_engine.engine.core.errors import DependencyUnavailableError
+
+log = logging.getLogger("rag_engine.worker")
+
+HEARTBEAT = Path(tempfile.gettempdir()) / "rag-engine-worker.heartbeat"
+INTERVAL_SECONDS = 5.0
+
+
+def is_healthy(heartbeat: Path, max_age_seconds: float) -> bool:
+    try:
+        return time.time() - heartbeat.stat().st_mtime <= max_age_seconds
+    except OSError:
+        return False
+
+
+def beat(heartbeat: Path, healthy: bool) -> None:
+    """One tiny local file operation, quick enough to run on the event loop."""
+    if healthy:
+        heartbeat.touch()
+    else:
+        heartbeat.unlink(missing_ok=True)
+
+
+async def run(
+    dependencies: Sequence[runtime.Dependency],
+    stop: asyncio.Event,
+    heartbeat: Path = HEARTBEAT,
+    interval: float = INTERVAL_SECONDS,
+) -> None:
+    """Beat while every dependency answers, until asked to stop."""
+    for dependency in dependencies:
+        await dependency.open()
+    log.info("started", extra={"version": runtime.VERSION})
+    healthy: bool | None = None
+    try:
+        while not stop.is_set():
+            try:
+                for dependency in dependencies:
+                    await dependency.check()
+            except DependencyUnavailableError as error:
+                if healthy is not False:  # log changes, not every attempt
+                    log.warning("waiting for a dependency", extra={"reason": error.detail})
+                healthy = False
+            else:
+                if healthy is not True:
+                    log.info("ready")
+                healthy = True
+            beat(heartbeat, healthy)
+            try:
+                async with asyncio.timeout(interval):
+                    await stop.wait()
+            except TimeoutError:
+                pass
+    finally:
+        beat(heartbeat, False)
+        for dependency in reversed(dependencies):
+            await dependency.close()
+        log.info("shutdown complete")
+
+
+async def _serve(dependencies: Sequence[runtime.Dependency]) -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(number, stop.set)
+    await run(dependencies, stop)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = runtime.argument_parser("Run the background worker.")
+    parser.add_argument("--healthcheck", action="store_true", help="exit 0 if a running worker is healthy")
+    arguments = parser.parse_args(argv)
+    if arguments.healthcheck:
+        sys.exit(0 if is_healthy(HEARTBEAT, 3 * INTERVAL_SECONDS) else 1)
+    settings = runtime.start(arguments)
+    asyncio.run(_serve([runtime.database_from(settings)]))
+
+
+if __name__ == "__main__":
+    main()

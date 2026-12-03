@@ -71,7 +71,7 @@ architecture: ## Check dependency direction between packages
 	$(UV_RUN) lint-imports --no-cache
 
 test: ## Run tests that need no network
-	$(UV_RUN) pytest -m "not network"
+	$(UV_RUN) pytest -m "not network and not stack"
 
 test-network: ## Run tests that need the package index
 	$(UV_RUN) pytest -m network
@@ -98,6 +98,21 @@ secrets: ## Scan history, uncommitted changes and untracked files for secrets
 
 commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 	$(UV_RUN) python scripts/check_commits.py --range "$(RANGE)"
+
+##@ Local stack
+local-secrets: ## Create missing secret files for Docker Compose (never overwrites)
+	$(UV_RUN) python scripts/local_secrets.py
+
+test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
+	$(UV_RUN) pytest -m stack
+
+image: ## Build the container image for this machine
+	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
+
+scan: ## Scan the built image and the Dockerfile with Trivy (needs Docker and network)
+	$(UV_RUN) python scripts/install_tools.py trivy
+	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL Dockerfile
+	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine:local
 
 ##@ Documentation
 docs-assets: ## Fetch the pinned Mermaid bundle the site serves

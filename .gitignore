@@ -21,6 +21,7 @@ node_modules/
 /docs/assets/vendor/
 
 # Local configuration and secrets
+/.secrets/
 .env
 .env.*
 !.env.example
