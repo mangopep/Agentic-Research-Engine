@@ -99,6 +99,23 @@ Per collection, under an exclusive lock, so no save is between its two steps:
 
 Before each deletion it confirms the lock is still held and reads the object's time again, so a lost database connection or a repeated upload stops the removal. This narrows the window between check and delete to one call; it cannot close it.
 
+### A collection that is written all the time
+
+Without help, a collection that is always being saved to is never free when reconciliation tries, so it is skipped every time. Measured on real services with five writers (the number of lock connections): the plain attempt found the collection busy **20 times out of 20**.
+
+Reconciliation therefore does its slow work without any lock (listing, freeing old unfinished uploads, finding recorded objects that are gone), and takes the collection to itself only to delete objects that are **old and unreferenced** in that snapshot. If there are none, it takes no lock at all. When there are, it asks for the collection: an advisory lock request that makes new saves pause for at most `max_pause_seconds` (5 s) while the ones in flight finish. A request that is never released cannot stop saves for longer than that, and it disappears if the reconciliation dies, because it is a lock held by its connection. The exclusive lock is then tried within `wait` (30 s in the reconcile command), maintenance locks have their own connections so they never queue behind saves, and the deletion is one batch call. A reconciliation that does not get the collection in time is skipped and counted as before.
+
+Trial (`tests/integration/test_reconcile_priority.py`, criteria fixed before the first run): 20 trials, 5 continuous writers, 30 unreferenced old objects added before each.
+
+| Criterion | Target | Result |
+|---|---|---|
+| Control without the request | shows starvation | 20 of 20 starved |
+| Reconciled within 3 attempts of 5 s | every trial | **met**: every trial on the first attempt |
+| p95 save latency for saves during a request | at most 2 times the steady p95 | **not met**: 118 ms against a steady 24.5 ms (5 times) |
+| Acknowledged saves intact, nothing recorded missing | yes | met |
+
+The first design had a p95 of 334 ms. Moving listing outside the lock, giving maintenance its own connections, waiting for the request lock instead of trying it once and deleting in one call brought it to 118 ms, and the remaining pause is the drain of in-flight saves plus the lock round trips and the batch delete. The latency target is **not met and the threshold is not changed**. Closing the gap needs a different design (for example recording objects to delete and deleting them without holding saves back), which is M05 work.
+
 The exclusive lock never waits: a collection in use is skipped and checked next time. One failing collection does not stop the others. Saves hold their lock on one of five database connections kept for locks, so at most five run at once in a process; others wait up to the connect timeout and then fail as retryable.
 
 ### Scheduling contract
