@@ -33,7 +33,7 @@ from rag_engine.adapters.s3_store import S3ObjectStore
 from rag_engine.apps.config import Settings
 from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.documents import NewVersion
-from rag_engine.engine.core.errors import EngineError
+from rag_engine.engine.core.errors import ConflictError, EngineError
 from rag_engine.engine.core.storage import ObjectRef, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
@@ -45,6 +45,8 @@ COMPOSE = (
 )  # fmt: skip
 GROUPS = ("soaka", "soakb")
 WRITERS, READERS = 4, 4
+SIZES = (0, 100, 10_000, 100_000, 300_000, 1_000_000, 9_000_000)
+WEIGHTS = (1, 1, 2, 6, 6, 4, 0.5)
 FAULT_EVERY, RECONCILE_EVERY = 240.0, 150.0
 
 
@@ -127,7 +129,8 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
 
     acknowledged: dict[tuple[UUID, str], bytes] = {}
     counts = {"saves": 0, "save_refused": 0, "reads": 0, "read_refused": 0, "reads_damaged": 0,
-              "reconciles": 0, "reconcile_failed": 0, "faults": 0}  # fmt: skip
+              "reconciles": 0, "reconcile_busy": 0, "reconcile_failed": 0, "bytes": 0,
+              "faults": 0}  # fmt: skip
     latencies: list[float] = []
     reasons: Counter[str] = Counter()  # why work was refused, and whether a fault was recent
     fault_until = 0.0
@@ -142,7 +145,9 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
     async def writer() -> None:
         while not stop.is_set():
             collection = rng.choice(collections)
-            size = rng.choice((0, 100, 10_000, 1_000_000, 9_000_000))
+            # Mostly small, sometimes multipart; about 0.5 MB on average, so a run stays below the
+            # store's 20 GB capacity, which is a limit to report and not a fault to survive.
+            size = rng.choices(SIZES, WEIGHTS)[0]
             data = os.urandom(size) + uuid4().bytes
 
             def describe(ref: ObjectRef, collection: UUID = collection) -> NewVersion:
@@ -167,6 +172,8 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
             else:
                 latencies.append(time.perf_counter() - started)
                 counts["saves"] += 1
+                counts["bytes"] += size
+                await asyncio.sleep(0.2)  # a steady rate, not a flood
                 acknowledged[(collection, ref.sha256)] = (
                     data if size < 1_000_001 else b""
                 )  # large: digest only
@@ -200,6 +207,8 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
                     try:
                         await vault.reconcile(collection)
                         counts["reconciles"] += 1
+                    except ConflictError:
+                        counts["reconcile_busy"] += 1  # in use: skipped by design, checked next time
                     except EngineError as error:
                         reasons[why("reconcile", error)] += 1
                         counts["reconcile_failed"] += 1
