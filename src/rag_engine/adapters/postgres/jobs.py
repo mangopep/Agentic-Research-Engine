@@ -88,12 +88,19 @@ class JobQueue:
         Repeating a request returns the first job. Reusing its key for a different one is refused.
         """
         async with self._database.transaction() as connection:
-            created = await connection.fetchval(_ENQUEUE, kind, idempotency_key, dict(payload), max_attempts)
-            if created is not None:
-                return created, True
-            existing = await connection.fetchrow(
-                "SELECT id, kind, payload FROM jobs WHERE idempotency_key = $1", idempotency_key
-            )
+            return await self.enqueue_in(connection, kind, idempotency_key, payload, max_attempts)
+
+    @staticmethod
+    async def enqueue_in(
+        connection: Any, kind: str, idempotency_key: str, payload: Mapping[str, Any], max_attempts: int = 3
+    ) -> tuple[UUID, bool]:
+        """`enqueue` inside a transaction the caller owns, so that other writes commit with it."""
+        created = await connection.fetchval(_ENQUEUE, kind, idempotency_key, dict(payload), max_attempts)
+        if created is not None:
+            return created, True
+        existing = await connection.fetchrow(
+            "SELECT id, kind, payload FROM jobs WHERE idempotency_key = $1", idempotency_key
+        )
         if existing["kind"] != kind or existing["payload"] != dict(payload):
             raise ConflictError("this idempotency key was used for a different request")
         return existing["id"], False
