@@ -67,6 +67,8 @@ class Records:
         self.fail_registration = False
         self.deleted: dict[str, datetime] = {}
         self.lock_lost = False
+        self.priority_busy = False
+        self.busy_attempts = 0  # how many exclusive attempts find the collection in use
 
     async def for_collection(self, collection_id: UUID, role: StoreRole) -> "Records":
         self.events.append(f"resolve {role.value}")
@@ -111,7 +113,21 @@ class Records:
         return set(self.referenced) | retained
 
     @asynccontextmanager
+    async def reconcile_priority(self, collection_id: UUID) -> AsyncIterator[None]:
+        if self.priority_busy:
+            raise errors.ConflictError("the collection is already being reconciled")
+        self.events.append("priority")
+        try:
+            yield
+        finally:
+            self.events.append("priority released")
+
+    @asynccontextmanager
     async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[StillHeld]:
+        if exclusive and self.busy_attempts > 0:
+            self.busy_attempts -= 1
+            self.events.append("busy")
+            raise errors.ConflictError("the collection is in use")
         self.events.append("lock exclusive" if exclusive else "lock shared")
 
         async def still_held() -> None:
@@ -208,3 +224,61 @@ def test_a_record_that_does_not_refer_to_the_object_is_refused(change: dict[str,
     with pytest.raises(errors.InvalidInputError):
         asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"x"), wrong))
     assert "register" not in records.events
+
+
+# --- reconciliation that cannot be starved ------------------------------------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def priority_vault(records: Records, clock: Clock) -> DocumentVault:
+    return DocumentVault(records, records, now=lambda: NOW, monotonic=clock.monotonic, sleep=clock.sleep)
+
+
+def test_without_a_wait_a_busy_collection_is_skipped_at_once_as_before() -> None:
+    records, clock = Records(), Clock()
+    records.busy_attempts = 1
+    with pytest.raises(errors.ConflictError):
+        asyncio.run(priority_vault(records, clock).reconcile(COLLECTION))
+    assert "priority" not in records.events
+    assert clock.slept == []
+
+
+def test_with_a_wait_the_collection_is_asked_for_and_taken_once_the_saves_in_flight_finish() -> None:
+    records, clock = Records(), Clock()
+    records.busy_attempts = 3
+    result = asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
+    assert result.removed == ()
+    assert records.events[0] == "priority"
+    assert records.events.count("busy") == 3
+    assert records.events[-1] == "priority released"  # the request is always released
+    assert len(clock.slept) == 3  # it retried, with a pause between attempts
+
+
+def test_the_wait_is_bounded_and_the_request_is_released_when_it_runs_out() -> None:
+    records, clock = Records(), Clock()
+    records.busy_attempts = 10_000
+    with pytest.raises(errors.ConflictError):
+        asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=1)))
+    assert records.events[-1] == "priority released"
+    assert clock.now >= 1.0  # it waited the whole time and no longer
+    assert clock.now < 1.2
+
+
+def test_a_second_reconciliation_of_the_same_collection_gives_way() -> None:
+    records, clock = Records(), Clock()
+    records.priority_busy = True
+    with pytest.raises(errors.ConflictError, match="already being reconciled"):
+        asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
+    assert records.events == []  # nothing was taken or deleted

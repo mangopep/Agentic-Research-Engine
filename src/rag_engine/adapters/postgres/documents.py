@@ -4,6 +4,7 @@ A new version is prepared beside the active one and switched in by a single tran
 readers see the old version or the new one, never a mixture.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -74,6 +75,9 @@ WHERE d.deleted_at IS NULL AND d.collection_id = ANY($2::uuid[])
 """
 
 
+PRIORITY_POLL_SECONDS = 0.02
+
+
 @dataclass(frozen=True)
 class StoredVersion:
     collection_id: UUID
@@ -84,8 +88,11 @@ class StoredVersion:
 
 
 class DocumentStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, *, max_pause_seconds: float = 5.0) -> None:
         self._database = database
+        # How long a save waits for a reconciliation that asked for the collection. It then goes
+        # ahead whatever happens, so a reconciliation can delay saves but never stop them.
+        self._max_pause = max_pause_seconds
 
     async def ensure_collection(self, name: str) -> UUID:
         async with self._database.transaction() as connection:
@@ -332,6 +339,8 @@ class DocumentStore:
 
         It occupies one of the connections reserved for locks while held.
         """
+        if not exclusive:
+            await self._wait_for_priority(collection_id)
         async with self._database.lock_transaction() as connection:
             # This runs in the body of lock_transaction, which passes the work's errors through
             # unchanged, so a failure of the database here must be translated here.
@@ -356,6 +365,42 @@ class DocumentStore:
                     raise DependencyUnavailableError("the storage lock was lost") from error
 
             yield still_held
+
+    async def _wait_for_priority(self, collection_id: UUID) -> None:
+        """Pause, for at most `max_pause_seconds`, while a reconciliation has asked for the collection.
+
+        The request is an advisory lock held by the reconciliation, so it vanishes with it: a
+        reconciliation that dies leaves nothing behind to wait for."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._max_pause
+        while True:
+            try:
+                async with self._database.transaction() as connection:
+                    free = await connection.fetchval(
+                        "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0))",
+                        f"reconcile:{collection_id}",
+                    )
+            except DependencyUnavailableError:
+                return  # the lock below reports the database's state; do not fail twice
+            if free or loop.time() >= deadline:
+                return
+            await asyncio.sleep(PRIORITY_POLL_SECONDS)
+
+    @asynccontextmanager
+    async def reconcile_priority(self, collection_id: UUID) -> AsyncIterator[None]:
+        """Ask for the collection: new saves wait (a bounded time) until this block ends.
+
+        Raises ConflictError if another reconciliation of the collection has already asked."""
+        async with self._database.lock_transaction() as connection:
+            try:
+                got = await connection.fetchval(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", f"reconcile:{collection_id}"
+                )
+            except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+                raise DependencyUnavailableError("the reconciliation request could not be made") from error
+            if not got:
+                raise ConflictError("the collection is already being reconciled")
+            yield
 
     async def record_reconciliation(self, run: ReconciliationRun) -> None:
         async with self._database.transaction() as connection:
