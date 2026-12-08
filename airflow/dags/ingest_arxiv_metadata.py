@@ -2,15 +2,18 @@
 
 Content stays denied until an arrangement is recorded, so by default this keeps metadata and links.
 
-Thin on purpose: each task runs one command of the application image and holds no logic.
+Thin on purpose: each task runs one command of the application and holds no logic.
 """
 
 from datetime import datetime, timedelta
 
-from airflow import DAG
-from airflow.operators.bash import BashOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG
 
-COMPOSE = "docker compose --profile maintenance run --rm --no-deps"
+# The application runs from its own virtual environment, never from Airflow's.
+APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
+INGEST = f"{APP}.ingest --secrets-dir /run/secrets"
+RECONCILE = f"{APP}.reconcile --secrets-dir /run/secrets"
 
 with DAG(
     dag_id="ingest_arxiv_metadata",
@@ -30,11 +33,11 @@ with DAG(
     discover = BashOperator(
         task_id="discover",
         bash_command=(
-            f"{COMPOSE} ingest discover --source arxiv --collection arxiv "
+            f"{INGEST} discover --source arxiv --collection arxiv "
             "--arxiv-category cs.AI --arxiv-category cs.LG"
         ),
     )
     work = BashOperator(
-        task_id="work", bash_command=f"{COMPOSE} ingest work --source arxiv --collection arxiv --seconds 3000"
+        task_id="work", bash_command=f"{INGEST} work --source arxiv --collection arxiv --seconds 3000"
     )
     discover >> work

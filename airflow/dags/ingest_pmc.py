@@ -1,14 +1,17 @@
 """Discover and ingest PubMed Central open access articles.
 
-Thin on purpose: each task runs one command of the application image and holds no logic.
+Thin on purpose: each task runs one command of the application and holds no logic.
 """
 
 from datetime import datetime, timedelta
 
-from airflow import DAG
-from airflow.operators.bash import BashOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG
 
-COMPOSE = "docker compose --profile maintenance run --rm --no-deps"
+# The application runs from its own virtual environment, never from Airflow's.
+APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
+INGEST = f"{APP}.ingest --secrets-dir /run/secrets"
+RECONCILE = f"{APP}.reconcile --secrets-dir /run/secrets"
 
 with DAG(
     dag_id="ingest_pmc",
@@ -26,9 +29,9 @@ with DAG(
     tags=["ingestion"],
 ) as dag:
     discover = BashOperator(
-        task_id="discover", bash_command=f"{COMPOSE} ingest discover --source pmc --collection pmc"
+        task_id="discover", bash_command=f"{INGEST} discover --source pmc --collection pmc"
     )
     work = BashOperator(
-        task_id="work", bash_command=f"{COMPOSE} ingest work --source pmc --collection pmc --seconds 3000"
+        task_id="work", bash_command=f"{INGEST} work --source pmc --collection pmc --seconds 3000"
     )
     discover >> work

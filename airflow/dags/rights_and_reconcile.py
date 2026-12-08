@@ -1,14 +1,17 @@
 """Verify rights again, finish pending remediation, then reconcile storage.
 
-Thin on purpose: each task runs one command of the application image and holds no logic.
+Thin on purpose: each task runs one command of the application and holds no logic.
 """
 
 from datetime import datetime, timedelta
 
-from airflow import DAG
-from airflow.operators.bash import BashOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG
 
-COMPOSE = "docker compose --profile maintenance run --rm --no-deps"
+# The application runs from its own virtual environment, never from Airflow's.
+APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
+INGEST = f"{APP}.ingest --secrets-dir /run/secrets"
+RECONCILE = f"{APP}.reconcile --secrets-dir /run/secrets"
 
 with DAG(
     dag_id="rights_and_reconcile",
@@ -25,11 +28,9 @@ with DAG(
     },
     tags=["ingestion"],
 ) as dag:
-    revalidate_pmc = BashOperator(
-        task_id="revalidate_pmc", bash_command=f"{COMPOSE} ingest revalidate --source pmc"
-    )
+    revalidate_pmc = BashOperator(task_id="revalidate_pmc", bash_command=f"{INGEST} revalidate --source pmc")
     revalidate_arxiv = BashOperator(
-        task_id="revalidate_arxiv", bash_command=f"{COMPOSE} ingest revalidate --source arxiv"
+        task_id="revalidate_arxiv", bash_command=f"{INGEST} revalidate --source arxiv"
     )
-    reconcile = BashOperator(task_id="reconcile", bash_command=f"{COMPOSE} reconcile")
+    reconcile = BashOperator(task_id="reconcile", bash_command=f"{RECONCILE}")
     [revalidate_pmc, revalidate_arxiv] >> reconcile
