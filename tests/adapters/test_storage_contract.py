@@ -1,7 +1,7 @@
 """Names, error mapping and the consistency service, without a server."""
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -76,6 +76,11 @@ class Records:
 
     async def for_group(self, group: str, role: StoreRole) -> "Records":
         return self
+
+    async def referenced_among(
+        self, collection_id: UUID, keys: Sequence[str], deleted_since: datetime | None = None
+    ) -> set[str]:
+        return set(keys) & await self.referenced_object_keys(collection_id, deleted_since)
 
     async def trust_group(self, collection_id: UUID) -> str:
         return "red"
@@ -242,7 +247,9 @@ class Clock:
         self.now += seconds
 
 
-def priority_vault(records: Records, clock: Clock) -> DocumentVault:
+def priority_vault(records: Records, clock: Clock, old_object: bool = True) -> DocumentVault:
+    if old_object:  # something old enough to judge, so that the collection has to be locked
+        records.objects[f"{COLLECTION}/{'1' * 64}"] = NOW - timedelta(days=3)
     return DocumentVault(records, records, now=lambda: NOW, monotonic=clock.monotonic, sleep=clock.sleep)
 
 
@@ -259,7 +266,7 @@ def test_with_a_wait_the_collection_is_asked_for_and_taken_once_the_saves_in_fli
     records, clock = Records(), Clock()
     records.busy_attempts = 3
     result = asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
-    assert result.removed == ()
+    assert result.removed == (f"{COLLECTION}/{'1' * 64}",)  # the old unused object, once the lock was taken
     assert records.events[0] == "resolve maint"  # listed and swept first, outside any lock or request
     assert records.events[1].startswith("discard")
     assert records.events[2] == "priority"
@@ -285,3 +292,14 @@ def test_a_second_reconciliation_of_the_same_collection_gives_way() -> None:
         asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
     assert records.events[0] == "resolve maint"
     assert len(records.events) == 2  # it only looked: no lock was taken and nothing was deleted
+
+
+def test_a_collection_with_nothing_old_enough_to_delete_is_never_locked_or_asked_for() -> None:
+    records, clock = Records(), Clock()
+    records.busy_attempts = 10_000  # it would be skipped if it needed the lock
+    result = asyncio.run(
+        priority_vault(records, clock, old_object=False).reconcile(COLLECTION, wait=timedelta(seconds=5))
+    )
+    assert result.removed == ()
+    assert "priority" not in records.events
+    assert "lock exclusive" not in records.events

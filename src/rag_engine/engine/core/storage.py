@@ -6,7 +6,7 @@ new object. No caller chooses a name, so no name can escape its collection.
 """
 
 import re
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -137,6 +137,12 @@ class DocumentRegistry(Protocol):
     ) -> set[str]:
         """Keys of every version of every live document, and of documents deleted after
         `deleted_since`."""
+        ...
+
+    async def referenced_among(
+        self, collection_id: UUID, keys: Sequence[str], deleted_since: datetime | None = None
+    ) -> set[str]:
+        """Those of `keys` that a live document, or one deleted after `deleted_since`, refers to."""
         ...
 
     async def trust_group(self, collection_id: UUID) -> str:
