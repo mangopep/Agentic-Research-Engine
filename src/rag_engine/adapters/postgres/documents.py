@@ -333,6 +333,23 @@ class DocumentStore:
             )
         return {row["object_key"] for row in rows}
 
+    async def referenced_among(
+        self, collection_id: UUID, keys: Sequence[str], deleted_since: datetime | None = None
+    ) -> set[str]:
+        if not keys:
+            return set()
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT DISTINCT v.object_key FROM document_versions v "
+                "JOIN documents d ON d.id = v.document_id "
+                "WHERE d.collection_id = $1 AND v.object_key = ANY($3::text[]) "
+                "AND (d.deleted_at IS NULL OR d.deleted_at > $2)",
+                collection_id,
+                deleted_since,
+                list(keys),
+            )
+        return {row["object_key"] for row in rows}
+
     @asynccontextmanager
     async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[StillHeld]:
         """An advisory lock held by an open transaction, so it is released if the process dies.

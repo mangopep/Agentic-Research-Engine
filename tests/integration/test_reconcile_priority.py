@@ -54,6 +54,9 @@ def test_a_continuously_written_collection_is_reconciled_within_three_attempts_e
         documents = DocumentStore(database, max_pause_seconds=5.0)
         stores = services.stores(documents)
         vault = DocumentVault(stores, documents)
+        # Two days on, every object is older than the grace period: all of them are candidates, so
+        # each reconciliation has to take the collection to itself, which is the hard case.
+        reconciler = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
         collection = await documents.ensure_collection(f"prio-{uuid4()}")
         await documents.assign_trust_group(collection, "red", "trial")
         acknowledged: list[ObjectRef] = []
@@ -97,7 +100,7 @@ def test_a_continuously_written_collection_is_reconciled_within_three_attempts_e
         starved = 0
         for _ in range(CONTROL_TRIALS):
             try:
-                await vault.reconcile(collection)
+                await reconciler.reconcile(collection)
             except ConflictError:
                 starved += 1
             await asyncio.sleep(0.2)
@@ -107,7 +110,7 @@ def test_a_continuously_written_collection_is_reconciled_within_three_attempts_e
             for attempt in range(1, ATTEMPTS + 1):
                 began = time.monotonic()
                 try:
-                    await vault.reconcile(collection, wait=ATTEMPT_WAIT)
+                    await reconciler.reconcile(collection, wait=ATTEMPT_WAIT)
                 except ConflictError:
                     windows.append((began, time.monotonic()))
                     continue

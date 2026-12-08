@@ -98,44 +98,61 @@ class DocumentVault:
         finish, and takes the exclusive lock within `wait`. It still raises ConflictError if that
         does not happen in time, and releases its request either way.
         """
-        # Listing is the slow part and needs no lock and no request: it only finds candidates, and
-        # it is done once however many times the exclusive lock has to be tried.
+        # Everything slow happens without a lock or a request, so saves are not held up for it:
+        # listing, freeing old unfinished uploads, and finding recorded objects that are gone.
         store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
         present = {stored.ref.key: stored async for stored in store.list(collection_id)}
-        # Unfinished uploads older than the grace period belong to no running save: free them here,
-        # outside the lock.
-        discarded = await store.discard_partial_uploads(collection_id, self._now() - grace)
+        cutoff = self._now() - grace
+        discarded = await store.discard_partial_uploads(collection_id, cutoff)
+        live = await self._registry.referenced_object_keys(collection_id)
+        # A key the listing did not show may belong to a save that finished since: look before saying so.
+        missing = [
+            key
+            for key in sorted(live - present.keys())
+            if await store.stat(ObjectRef(collection_id, key.rsplit("/", 1)[1])) is None
+        ]
+        candidates = [stored for stored in present.values() if stored.modified_at <= cutoff]
+        cleanup = await self._registry.pending_cleanup_group(collection_id) is not None
+        removed: tuple[str, ...] = ()
+        if candidates or cleanup:  # only deleting needs the collection to itself
+            removed = await self._remove(collection_id, store, candidates, cutoff, wait)
+        return Reconciliation(removed, tuple(missing), discarded)
+
+    async def _remove(
+        self,
+        collection_id: UUID,
+        store: ObjectStore,
+        candidates: list[StoredObject],
+        cutoff: datetime,
+        wait: timedelta,
+    ) -> tuple[str, ...]:
         if wait <= timedelta(0):
-            return await self._judge(collection_id, grace, store, present, discarded)
+            return await self._judge(collection_id, store, candidates, cutoff)
         async with self._registry.reconcile_priority(collection_id):
             deadline = self._monotonic() + wait.total_seconds()
             while True:
                 try:
-                    return await self._judge(collection_id, grace, store, present, discarded)
+                    return await self._judge(collection_id, store, candidates, cutoff)
                 except ConflictError:
                     if self._monotonic() >= deadline:
                         raise
                     await self._sleep(RETRY_SECONDS)
 
     async def _judge(
-        self,
-        collection_id: UUID,
-        grace: timedelta,
-        store: ObjectStore,
-        present: dict[str, StoredObject],
-        discarded: int,
-    ) -> Reconciliation:
-        """The short part, under the exclusive lock: judge the listed objects against the records."""
+        self, collection_id: UUID, store: ObjectStore, candidates: list[StoredObject], cutoff: datetime
+    ) -> tuple[str, ...]:
+        """The short part, under the exclusive lock: of the old objects found, delete those no
+        record needs. Only the candidates are checked, so it takes the same time however large the
+        collection is."""
         removed: list[str] = []
-        cutoff = self._now() - grace
         # Exclusive, so that no save is between its two steps while objects are judged unused.
         async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
-            live = await self._registry.referenced_object_keys(collection_id)
-            # A deleted document keeps its content for the grace period, counted from deletion.
-            retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
+            retained = await self._registry.referenced_among(
+                collection_id, [c.ref.key for c in candidates], cutoff
+            )
             await still_held()
-            for key, stored in present.items():
-                if key in retained or stored.modified_at > cutoff:
+            for stored in candidates:
+                if stored.ref.key in retained:
                     continue
                 # The listing is older than the lock: look again before deleting anything.
                 await still_held()
@@ -143,14 +160,9 @@ class DocumentVault:
                 if current is None or current.modified_at > cutoff:
                     continue
                 await store.delete(stored.ref)
-                removed.append(key)
-            # A recorded key the listing did not show may belong to a save that finished since.
-            missing = []
-            for key in sorted(live - present.keys()):
-                if await store.stat(ObjectRef(collection_id, key.rsplit("/", 1)[1])) is None:
-                    missing.append(key)
+                removed.append(stored.ref.key)
             await self._finish_cleanup(collection_id, "reconcile", still_held)
-        return Reconciliation(tuple(sorted(removed)), tuple(missing), discarded)
+        return tuple(sorted(removed))
 
     async def reassign(self, collection_id: UUID, group: str, actor: str) -> None:
         """Move the collection's objects to another trust group. Safe to repeat after a failure.
