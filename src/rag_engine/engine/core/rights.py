@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from rag_engine.engine.core.errors import ContentRightsError, InvalidInputError
 
-POLICY_VERSION = "2026-12-08.1"
+POLICY_VERSION = "2026-12-08.2"
 MAX_URI_CHARS = 300
 
 
@@ -86,6 +86,7 @@ class SourceTerms:
     full_content: str = "per-licence"
     arrangement: str | None = None  # the operator's reference to such an arrangement
     link_back_required: bool = False  # links to content must point to the source
+    notice: str | None = None  # what the source requires to be shown wherever its data is used
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,56 @@ LICENCES: tuple[Grant, ...] = (
         conditions=dict.fromkeys((Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE), (_NC, "unchanged copies only")),
         note="NoDerivatives: extraction, embedding, indexing and quotation are not granted",
     ),
+    # PMC states a Creative Commons licence by code and not by version. The terms that matter here
+    # do not differ between versions, so these grants are written without one.
+    _grant("CC BY", ("creativecommons.org/licenses/by",), ALL, True),
+    _grant(
+        "CC BY-SA",
+        ("creativecommons.org/licenses/by-sa",),
+        ALL,
+        True,
+        conditions={Use.REDISTRIBUTE: (_SA,), Use.EMBED: (_SA,), Use.INDEX: (_SA,), Use.EXTRACT: (_SA,)},
+    ),
+    _grant(
+        "CC BY-NC",
+        ("creativecommons.org/licenses/by-nc",),
+        ALL - {Use.COMMERCIAL},
+        True,
+        conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL},
+    ),
+    _grant(
+        "CC BY-NC-SA",
+        ("creativecommons.org/licenses/by-nc-sa",),
+        ALL - {Use.COMMERCIAL},
+        True,
+        conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL} | {Use.REDISTRIBUTE: (_NC, _SA)},
+    ),
+    _grant(
+        "CC BY-ND",
+        ("creativecommons.org/licenses/by-nd",),
+        {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE, Use.COMMERCIAL},
+        True,
+        conditions=dict.fromkeys((Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE), ("unchanged copies only",)),
+        note="NoDerivatives: extraction, embedding, indexing and quotation are not granted",
+    ),
+    _grant(
+        "CC BY-NC-ND",
+        ("creativecommons.org/licenses/by-nc-nd",),
+        {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE},
+        True,
+        conditions=dict.fromkeys((Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE), (_NC, "unchanged copies only")),
+        note="NoDerivatives: extraction, embedding, indexing and quotation are not granted",
+    ),
+    # PMC marks author manuscripts whose full text is "available for text mining" and "may also be
+    # used consistent with the principles of fair use". Mining is extraction and analysis; keeping,
+    # embedding, indexing and quoting are not named, so they are not assumed.
+    _grant(
+        "PMC author manuscript, text mining",
+        ("pmc.ncbi.nlm.nih.gov/tools/textmining/tdm",),
+        {Use.DOWNLOAD, Use.STORE, Use.EXTRACT},
+        False,
+        note="PMC allows text mining of this manuscript; other uses are not stated",
+    ),
     # The licence a submitter gives arXiv grants rights to arXiv only; third parties get none.
     _grant(
         "arXiv non-exclusive distribution licence 1.0",
@@ -188,6 +239,19 @@ LICENCES: tuple[Grant, ...] = (
         (),
         False,
         note="treated like the non-exclusive licence",
+    ),
+)
+
+# PubMed Central Article Datasets on AWS: provided for text mining under each article's own licence.
+# The dataset README asks that NLM be acknowledged clearly, forbids using the PMC name mark or
+# logo to suggest endorsement, and allows redistribution only of data licensed for it.
+PMC_TERMS = SourceTerms(
+    source="pmc",
+    metadata_licence="the licence of the article",
+    full_content="per-licence",
+    notice=(
+        "Source: NIH NLM NCBI PubMed Central (PMC) Article Datasets, "
+        "https://registry.opendata.aws/ncbi-pmc. Not endorsed by NLM, NIH or HHS."
     ),
 )
 
@@ -230,6 +294,7 @@ class RightsDecision:
     evaluated_at: datetime
     policy_version: str
     arrangement: str | None = None
+    notice: str | None = None  # what the source requires to be shown with its data
 
     def allows(self, *uses: Use) -> bool:
         return all(self.permissions[use].allowed for use in uses)
@@ -253,6 +318,7 @@ class RightsDecision:
             "metadata": self.metadata.allowed,
             "link": self.link.allowed,
             "attribution": self.attribution,
+            "notice": self.notice,
             "policy": self.policy_version,
         }
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
@@ -261,7 +327,7 @@ class RightsDecision:
 class RightsPolicy:
     def __init__(
         self,
-        terms: Collection[SourceTerms] = (ARXIV_TERMS,),
+        terms: Collection[SourceTerms] = (ARXIV_TERMS, PMC_TERMS),
         licences: Collection[Grant] = LICENCES,
         version: str = POLICY_VERSION,
     ) -> None:
@@ -281,6 +347,7 @@ class RightsPolicy:
             terms.full_content,
             reference.strip(),
             terms.link_back_required,
+            terms.notice,
         )
         others = [t for name, t in self._terms.items() if name != source]
         return RightsPolicy((*others, changed), self._licences, self.version)
@@ -343,6 +410,7 @@ class RightsPolicy:
             evaluated_at=now,
             policy_version=self.version,
             arrangement=terms.arrangement if terms else None,
+            notice=terms.notice if terms else None,
         )
 
     def _status(
@@ -492,6 +560,7 @@ def decision_to_dict(decision: RightsDecision) -> dict[str, object]:
         "evaluated_at": decision.evaluated_at.isoformat(),
         "policy_version": decision.policy_version,
         "arrangement": decision.arrangement,
+        "notice": decision.notice,
     }
 
 
@@ -533,6 +602,7 @@ def decision_from_dict(data: Mapping[str, object]) -> RightsDecision:
             evaluated_at=datetime.fromisoformat(str(data["evaluated_at"])),
             policy_version=str(data["policy_version"]),
             arrangement=None if data.get("arrangement") is None else str(data["arrangement"]),
+            notice=None if data.get("notice") is None else str(data["notice"]),
         )
     except (KeyError, ValueError, TypeError) as error:
         raise InvalidInputError("a stored decision is damaged") from error

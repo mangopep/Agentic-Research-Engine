@@ -352,3 +352,54 @@ def test_a_damaged_stored_decision_is_an_error_never_a_more_permissive_one(damag
     damage(data)  # type: ignore[operator]
     with pytest.raises(InvalidInputError):
         decision_from_dict(data)
+
+
+# --- sources that name a licence without a version, and sources that require a notice -----------
+
+PMC_ALLOWED = {
+    "CC0": ("https://creativecommons.org/publicdomain/zero/1.0/", EVERYTHING),
+    "CC BY": ("https://creativecommons.org/licenses/by/", EVERYTHING),
+    "CC BY-SA": ("https://creativecommons.org/licenses/by-sa/", EVERYTHING),
+    "CC BY-NC": ("https://creativecommons.org/licenses/by-nc/", EVERYTHING - {Use.COMMERCIAL}),
+    "CC BY-NC-SA": ("https://creativecommons.org/licenses/by-nc-sa/", EVERYTHING - {Use.COMMERCIAL}),
+    "CC BY-ND": (
+        "https://creativecommons.org/licenses/by-nd/",
+        {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE, Use.COMMERCIAL},
+    ),
+    "CC BY-NC-ND": (
+        "https://creativecommons.org/licenses/by-nc-nd/",
+        {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE},
+    ),
+    "TDM": ("https://pmc.ncbi.nlm.nih.gov/tools/textmining/tdm", {Use.DOWNLOAD, Use.STORE, Use.EXTRACT}),
+}
+
+
+@pytest.mark.parametrize("code", sorted(PMC_ALLOWED))
+def test_a_source_that_names_the_licence_without_a_version_gets_the_same_terms(code: str) -> None:
+    uri, expected = PMC_ALLOWED[code]
+    decision = RightsPolicy().evaluate(evidence(uri, source="pmc"), NOW)
+    assert allowed(decision) == expected  # no arrangement is needed: PMC provides it for mining
+
+
+def test_a_source_notice_travels_with_every_decision_and_survives_storage() -> None:
+    import json
+
+    from rag_engine.engine.core.rights import decision_from_dict, decision_to_dict
+
+    decision = RightsPolicy().evaluate(evidence(f"{CC}by/4.0/", source="pmc"), NOW)
+    assert decision.notice is not None
+    assert "Not endorsed by NLM" in decision.notice
+    assert decision_from_dict(json.loads(json.dumps(decision_to_dict(decision)))) == decision
+    assert RightsPolicy().evaluate(evidence(f"{CC}by/4.0/"), NOW).notice is None  # arXiv requires none
+
+
+def test_the_notice_is_kept_when_an_arrangement_is_recorded_and_changes_the_fingerprint_if_it_changes() -> (
+    None
+):
+    policy = RightsPolicy().with_arrangement("pmc", "agreement")
+    assert policy.evaluate(evidence(f"{CC}by/4.0/", source="pmc"), NOW).notice is not None
+    one = RightsPolicy().evaluate(evidence(f"{CC}by/4.0/", source="pmc"), NOW)
+    other = RightsPolicy((SourceTerms("pmc", "x", notice="a different notice"),)).evaluate(
+        evidence(f"{CC}by/4.0/", source="pmc"), NOW
+    )
+    assert one.fingerprint != other.fingerprint
