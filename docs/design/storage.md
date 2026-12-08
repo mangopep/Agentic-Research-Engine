@@ -248,6 +248,26 @@ A private network limits who can reach these paths. It does not fix any of them.
 
 Upstream 4.56 is 1.07 GB, runs as root and had three HIGH findings with fixes. The derived image is about 340 MB (the binary is about 220 MB), runs as a normal user and, scanned on 3 December 2026 on ARM64 and AMD64, has no HIGH or CRITICAL finding and no secret. One finding of unknown severity remains, GO-2026-5932 in `golang.org/x/crypto`, built into the upstream binary. Review it with the advisories.
 
+## Memory under sustained load
+
+`make memory-storage` (`scripts/memory_trend_storage.py`) writes and reads at a steady rate for three phases of 6 minutes, each followed by 3 minutes idle, and reads the container's own counters, so memory the process holds (`anon`) is told apart from page cache (`file`). Load: 4 writers and 2 readers, objects from 10 KB to 9 MB, about 18,500 objects per run. One node, 1 GiB container limit, 8 December 2026.
+
+| Run | Criteria | Own memory peak | Own memory after each idle | Total memory | Throughput | Result |
+|---|---|---|---|---|---|---|
+| 1: no heap limit | v1 (fixed before the run): total below 80 percent of the limit; own memory within 10 percent after each idle; no kill | 742 MiB | 602, 401, 591 MiB | pinned at 1,024 MiB | 18,492 objects, no refusal | **Failed** v1: total memory and the symmetric drift check |
+| 2: `GOMEMLIMIT=640MiB` | v2: own memory below 80 percent; own memory not more than 10 percent above its first idle value; no kill; throughput within 10 percent of run 1; no refusal | 543 MiB | 373, 440, 496 MiB | pinned at 1,024 MiB | 18,980 objects (+2.6 percent), no refusal, 46 CPU seconds per 1,000 objects | Peak, kill, throughput and refusal criteria met; **growth criterion failed** (+18 and +33 percent) |
+
+What the evidence supports:
+
+- **Total memory at the limit is page cache.** In both runs `file` filled the space the process did not use (up to about 500 MiB), and total memory sat at the limit while the process's own memory was 40 to 70 percent of it. The kernel reclaims cache under pressure and there was no kill in either run, so this is not a fault. It does mean an alert on total container memory would always fire; alert on own memory.
+- **Run 1's own memory showed no upward trend** (602, 401, 591) but peaked at 742 MiB, 72 percent of the limit, which leaves little headroom for a burst.
+- **A Go heap limit of 640 MiB lowered the own-memory peak by 27 percent** with no measurable cost in throughput or refusals. It does not by itself make the collector hold less when idle.
+- **Run 2's idle values rise in every phase** (373, 440, 496 MiB). Three points cannot separate real growth (for example the store's metadata and index growing with the number of objects) from heap the collector has not yet needed to give back. The growth criterion is therefore **not met and not changed**, and the question is **open**: it needs a longer run (more phases) and a heap profile of the store.
+
+Criteria v2 were written from reasoning about what a leak is, not from run 1's numbers: page cache fills any cgroup limit by design, so total memory cannot distinguish a leak from caching; and returning memory is correct, so only growth is a fault. Run 1's failure stays on record under v1.
+
+Recommendation, not applied: set `GOMEMLIMIT` to about 640 MiB for the object store (62 percent of its limit) after the growth question is answered, and alert on own memory. The container limit is not raised.
+
 ## Measurements
 
 `make bench-storage`, one run on an Apple M4 laptop (10 cores, 16 GB), Docker with 10 CPUs and 7.7 GiB, on battery, 3 December 2026. 400 objects of 1 MiB and one of 200 MiB, 8 at a time. Targets were set before the first run. Your numbers will differ.
