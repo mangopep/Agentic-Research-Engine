@@ -100,6 +100,13 @@ Capabilities found during design that the groups above do not name.
 | REQ-57 | Agentic workflow | Bounded retrieve, grade, rewrite, answer loop | Proposed |
 | REQ-58 | Ingestion reporting | Per-run summary of fetched, failed, indexed | Proposed |
 | REQ-59 | Notebooks | Runnable walkthroughs that import production modules | Proposed |
+| REQ-63 | Storage memory stability | The object store's own memory does not grow under sustained load and stays below 80 percent of its limit | Open: peak met with a heap limit; growth criterion failed twice, profile under way |
+| REQ-64 | Encryption completeness | Master key rotation; metadata, gRPC, PostgreSQL, backups and spool files encrypted | Open |
+| REQ-65 | Access isolation | Trust-group isolation done; tenant isolation, per-collection keys, operator separation | Partial |
+| REQ-66 | Backup automation | Scheduled, encrypted backups with retention; restore replays pending rights remediation | Open: manual backup and restore done |
+| REQ-67 | Distributed deployment | Replicated, multi-node storage and cloud services | Open: single node only |
+| REQ-68 | Storage observability | Alert delivery, rendered dashboards, own-memory alerts | Partial: metrics, traces, panels and alerts verified; delivery and memory alerts open |
+| REQ-69 | Reconciliation under load | A continuously written collection is reconciled with p95 save latency within twice steady | Open: starvation solved, latency target not met (M05) |
 
 ## Requirements for every area
 
