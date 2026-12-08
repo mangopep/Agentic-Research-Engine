@@ -149,7 +149,7 @@ def test_database_outage_and_recovery(stack: None, break_it: str, mend_it: str) 
 def test_logs_hold_no_secret(stack: None, secret_dir: Path) -> None:
     logs = compose("logs", "--no-color")
     assert "dependency unavailable" in logs
-    for secret in secret_dir.iterdir():
+    for secret in sorted(p for p in secret_dir.rglob("*") if p.is_file()):
         assert secret.read_text() not in logs
 
 
@@ -348,7 +348,7 @@ def test_storage_metrics_traces_and_panels_hold_real_data(observed: None, secret
         assert query(f'rag_storage_transferred_bytes_total{{direction="{direction}"}} == 8000')
     wait_for(lambda: bool(query(f'{count}{{operation="check",outcome="ok"}} > 0')), "worker checks")
 
-    sql("INSERT INTO collections (name) VALUES ('traced') ON CONFLICT DO NOTHING")
+    sql("INSERT INTO collections (name, trust_group) VALUES ('traced', 'obs') ON CONFLICT DO NOTHING")
     found = [json.loads(line) for line in reconcile(0).splitlines() if '"reconciled"' in line]
     correlation = found[0]["request_id"]  # shared by the pass's logs and spans
     assert correlation.startswith("reconcile-")
