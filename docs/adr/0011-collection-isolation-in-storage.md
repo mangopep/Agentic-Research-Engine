@@ -1,8 +1,8 @@
 # 0011. Collection isolation inside object storage
 
-**Status:** Proposed
+**Status:** Accepted (option B, approved by the owner on 4 December 2026)
 
-**Implementation:** Not started. Collections are separated by the application only.
+**Implementation:** Done and tested against a real SeaweedFS and PostgreSQL; see [Trust groups](../design/storage.md#trust-groups). It separates trust groups, **not tenants**.
 
 ## Context
 
@@ -20,10 +20,23 @@ SeaweedFS 4.56 was probed on 4 December 2026: an identity limited to `bucket/<pr
 | D. Encryption key per collection in the application | Stored bytes useless without the collection's key | The same process holds the keys; key management and rotation to build |
 | E. Separate store or bucket per tenant deployment | Complete | Infrastructure per tenant |
 
-## Recommendation
+## Decision
 
-Option B: it uses a mechanism that was verified, adds no service, and matches how access is likely to be granted. Use E where tenants must not trust each other. This is not decided: it changes how the worker holds credentials and needs the owner's approval.
+Option B. A **trust group** is a set of collections that may see each other's documents. The object store enforces the barrier between groups; inside a group only the application does.
+
+- **Separate by default.** A collection has no storage access until an operator assigns it a group whose keys exist and work. There is no default group, no shared key and no fallback to the administrator's key. A missing assignment or key raises `storage-not-configured`, which is not retried.
+- **Resolved on the server.** The group is read from the collection's row. No caller names a group or a key.
+- **Least privilege, by role.** Each group has three keys, each limited to `bucket/<group>/*`: `rw` (the application), `maint` (reconciliation and reassignment) and `ro` (backup export). A process is given only its role's files. No application identity covers the whole bucket; the administrator's key is used only to create the bucket.
+- **Auditable.** Group creation, key rotation and revocation, assignment, reassignment and cleanup are recorded in `storage_audit` with who made them. A key change is refused if it cannot be recorded first.
+- **Backward compatible.** The migration grants nothing: existing collections have no group until assigned.
+
+## Consequences
+
+- Objects live under `<group>/<collection>/<sha256>`.
+- A collection moves between groups by copy, verify, switch and remove, under its exclusive lock. A failure before the switch removes the copies; after it, reconciliation finishes the removal.
+- Keys are read from files on each request, so rotation and revocation need no application restart. The object store reads its identities at start and must be restarted for a change to take effect there; until then old keys still work.
+- **Blast radius.** A stolen `rw` key reads, writes and deletes in its own group only. A stolen `ro` key reads one group. Neither reaches another group. Compromise of the application process, the database or the administrator's key defeats the barrier.
+- SeaweedFS's "write" permission includes delete, so `rw` and `maint` have the same power in the store; the roles differ in which process holds them.
+- Inside a group, and for the object store's operator, there is no isolation. Use option E where tenants must not trust each other. This is not tenant isolation and must not be described as such.
 
 On AWS S3, option C is the usual answer; the engine's contract allows it without change.
-
-**Revisit when:** The approval is given, or ingestion introduces more than one trust group.

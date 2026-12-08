@@ -346,10 +346,10 @@ def test_access_is_limited_to_what_the_engine_needs(services: Services) -> None:
         for forbidden in refused:
             with pytest.raises(errors.PermissionDeniedError):
                 await forbidden()
-        # SeaweedFS lets this identity ask for the bucket policy. There is none to disclose.
-        with pytest.raises(ClientError, match="NoSuchBucketPolicy"):
+        # A group's key is not even allowed to ask for the bucket policy.
+        with pytest.raises(ClientError, match="AccessDenied"):
             client.get_bucket_policy(Bucket=BUCKET)
-        assert [b["Name"] for b in client.list_buckets()["Buckets"]] == [BUCKET]
+        assert client.list_buckets()["Buckets"] == []  # it cannot even see the bucket's name
         await engine.check()
 
     run(scenario())
@@ -662,8 +662,18 @@ def restart_with(services: Services, name: str, value: str) -> None:
     services.compose("restart", "--timeout=10", "objectstore")
 
 
-def restart_store(services: Services) -> None:
+def restart_store(services: Services, group: str = "red") -> None:
+    """Restart the store and wait until it can write: it answers a listing before it can place data."""
     services.compose("restart", "--timeout=10", "objectstore")
+
+    async def write() -> None:
+        store = services.group_store(group)
+        try:
+            await store.put(uuid4(), _content(b"ready"))
+        finally:
+            await store.close()
+
+    wait_until(lambda: run(write()), seconds=120)
 
 
 def test_keys_can_be_rotated_and_the_wrong_encryption_key_reveals_nothing(services: Services) -> None:
@@ -855,27 +865,41 @@ def test_collections_reach_only_the_group_they_are_assigned(services: Services) 
             # The credential the application holds for A's group is refused outside it.
             mine = await app.stores.for_collection(a, StoreRole.READ_WRITE)
             client, theirs = mine._client, f"redder/{b}/{ref_b.sha256}"
-            for attempt in (
-                lambda: client.get_object(Bucket=BUCKET, Key=theirs),
-                lambda: client.head_object(Bucket=BUCKET, Key=theirs),
-                lambda: client.delete_object(Bucket=BUCKET, Key=theirs),
-                lambda: client.put_object(Bucket=BUCKET, Key=f"redder/{a}/x", Body=b"x"),
-                lambda: client.list_objects_v2(Bucket=BUCKET, Prefix=f"redder/{b}/"),
-                lambda: client.list_objects_v2(Bucket=BUCKET),
-                lambda: client.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": theirs}]}),
-                lambda: client.create_multipart_upload(Bucket=BUCKET, Key=f"redder/{a}/big"),
-                lambda: client.copy_object(
+            attempts = {
+                "get": lambda: client.get_object(Bucket=BUCKET, Key=theirs),
+                "head": lambda: client.head_object(Bucket=BUCKET, Key=theirs),
+                "delete": lambda: client.delete_object(Bucket=BUCKET, Key=theirs),
+                "put": lambda: client.put_object(Bucket=BUCKET, Key=f"redder/{a}/x", Body=b"x"),
+                "list their prefix": lambda: client.list_objects_v2(Bucket=BUCKET, Prefix=f"redder/{b}/"),
+                "list the bucket": lambda: client.list_objects_v2(Bucket=BUCKET),
+                "batch delete": lambda: client.delete_objects(
+                    Bucket=BUCKET, Delete={"Objects": [{"Key": theirs}]}
+                ),
+                "multipart": lambda: client.create_multipart_upload(Bucket=BUCKET, Key=f"redder/{a}/big"),
+                "copy out": lambda: client.copy_object(
                     Bucket=BUCKET, Key=f"red/{a}/stolen", CopySource={"Bucket": BUCKET, "Key": theirs}
                 ),
-                lambda: client.copy_object(
+                "copy in": lambda: client.copy_object(
                     Bucket=BUCKET,
                     Key=f"redder/{a}/planted",
                     CopySource={"Bucket": BUCKET, "Key": f"red/{a}/{ref_a.sha256}"},
                 ),
-            ):
-                with pytest.raises(ClientError) as refused:
-                    await asyncio.to_thread(attempt)
-                assert refused.value.response["ResponseMetadata"]["HTTPStatusCode"] == 403
+            }
+            for name, attempt in attempts.items():
+                status = None
+                try:
+                    answer = await asyncio.to_thread(attempt)
+                except ClientError as refused:
+                    status = refused.response["ResponseMetadata"]["HTTPStatusCode"]
+                else:
+                    # A batch delete answers 200 and refuses each key inside the answer.
+                    refused_inside = name == "batch delete" and not answer.get("Deleted")
+                    refused_inside = refused_inside and {e["Code"] for e in answer["Errors"]} == {
+                        "AccessDenied"
+                    }
+                    assert refused_inside, f"{name} was allowed: {answer}"
+                    status = 403
+                assert status == 403, name
             assert await app.where(b) == {"red": 0, "redder": 1, "temp": 0}
             assert await read(await app.stores.for_collection(b, StoreRole.READ_ONLY), ref_b) == b"bravo"
 
@@ -1005,10 +1029,17 @@ def test_a_revoked_group_key_stops_working_at_once_and_the_group_is_isolated(ser
         async with Deployment(services) as app:
             c = await app.collection(None)
             trust_groups.add(services.directory, "temp")
-            await asyncio.to_thread(restart_store, services)
-            await asyncio.to_thread(wait_until, lambda: run(services.group_store("temp").check()))
+            await asyncio.to_thread(restart_store, services, "temp")
             await app.documents.assign_trust_group(c, "temp", "tester")
-            ref = await app.save(c, b"temporary")
+            try:
+                ref = await app.save(c, b"temporary")
+            except errors.EngineError as error:
+                chain = []
+                link: BaseException | None = error
+                while link is not None:
+                    chain.append(repr(link)[:400])
+                    link = link.__cause__ or link.__context__
+                pytest.fail("first save failed: " + " <- ".join(chain))
             old_secret = (services.directory / "groups" / "rw" / "temp").read_text()
 
             trust_groups.revoke(services.directory, "temp")

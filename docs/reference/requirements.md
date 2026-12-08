@@ -11,7 +11,7 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 |---|---|---|---|---|
 | REQ-01 | Database | PostgreSQL schema, constraints, indexes, migrations, pooling, transactions, locking | Migrations apply once and roll back whole on failure; constraints reject invalid data; load targets met | Done |
 | REQ-02 | Job management | Durable queue with leases, fencing, retries, idempotency, cancellation, recovery | No job lost or run twice under concurrent workers and killed processes | Partial |
-| REQ-03 | Object storage | Provider-independent streaming storage with checksums, encryption, versioning, access control, orphan recovery | Real-service tests for transfer, integrity, outage, access and reconciliation; scanned image; encryption at rest and in transit | Partial |
+| REQ-03 | Object storage | Provider-independent streaming storage with checksums, encryption, versioning, access control, orphan recovery | Real-service tests for transfer, integrity, outage, access and reconciliation; scanned image; encryption at rest and in transit; per-trust-group keys, rotation, revocation and reassignment | Partial |
 | REQ-04 | Source adapters | arXiv, local documents, extensible interface, provenance and licence | Each adapter passes one contract test; provenance and licence recorded | Partial |
 | REQ-05 | Data ingestion | Discovery, download, deduplication, incremental updates, checkpoints | Re-running creates no duplicates; resumes from checkpoint | Open |
 | REQ-06 | Airflow | Scheduled ingestion, backfills, DAG versioning, retries, monitoring | DAG runs, backfills and retries safely | Open |
