@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # The store's metrics address, used to tell a full store from an outage and to report capacity.
     s3_capacity_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     s3_ca_file: Path | None = None  # trust only this authority for the store's certificate
+    # Rights. An arrangement with arXiv is a human step: this stays empty until one is recorded, and
+    # then arXiv content is allowed only for papers whose licence permits each use.
+    arxiv_arrangement: str | None = Field(default=None, min_length=1, max_length=200)
+    # A commercial deployment also needs the commercial right for everything it ingests.
+    commercial_deployment: bool = False
     otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
