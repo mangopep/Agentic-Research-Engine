@@ -98,3 +98,6 @@ nav:
       - "0009. Enforced boundaries in one package": adr/0009-enforced-package-boundaries.md
       - "0010. SeaweedFS for local object storage": adr/0010-object-storage.md
       - "0011. Collection isolation inside object storage": adr/0011-collection-isolation-in-storage.md
+
+extra:
+  generator: false # no "Made with Material for MkDocs" footer
