@@ -299,9 +299,14 @@ class PmcSource:
         number = f"v{versioned.rsplit('.', 1)[1]}"
 
         def make(
-            status: EvidenceStatus, uris: tuple[str, ...] = (), credit: Credit | None = None
+            status: EvidenceStatus,
+            uris: tuple[str, ...] = (),
+            credit: Credit | None = None,
+            retracted: bool = False,
         ) -> LicenceEvidence:
-            return LicenceEvidence("pmc", external_id, number, status, uris, PROVENANCE, verified_at, credit)
+            return LicenceEvidence(
+                "pmc", external_id, number, status, uris, PROVENANCE, verified_at, credit, retracted=retracted
+            )
 
         try:
             record = await self._record(versioned)
@@ -313,14 +318,13 @@ class PmcSource:
             (),
             f"{SOURCE_URL}{external_id}/",
         )
-        if record.get("is_retracted") is True:
-            return make(EvidenceStatus.WITHDRAWN, (), credit)
+        retracted = record.get("is_retracted") is True  # a judgement on the work, not on its rights
         code = record.get("license_code")
         if code is None or code == "":
-            return make(EvidenceStatus.MISSING, (), credit)
+            return make(EvidenceStatus.MISSING, (), credit, retracted)
         if not isinstance(code, str) or code not in LICENCE_URIS:
-            return make(EvidenceStatus.MALFORMED, (str(code)[:80],), credit)
-        return make(EvidenceStatus.KNOWN, (LICENCE_URIS[code],), credit)
+            return make(EvidenceStatus.MALFORMED, (str(code)[:80],), credit, retracted)
+        return make(EvidenceStatus.KNOWN, (LICENCE_URIS[code],), credit, retracted)
 
     # --- download --------------------------------------------------------------------------
 

@@ -30,7 +30,7 @@ from rag_engine.adapters.postgres.rights import RightsStore
 from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.documents import Chunk
 from rag_engine.engine.core.ingestion import INGEST_KIND
-from rag_engine.engine.core.rights import Action, RightsPolicy
+from rag_engine.engine.core.rights import Action, RightsPolicy, Use
 from rag_engine.engine.core.storage import ObjectRef, StoreRole
 from rag_engine.engine.services.ingestion import DiscoveryRunner, IngestionHandler, process_one
 from rag_engine.engine.services.rights import ContentRights
@@ -188,7 +188,11 @@ def test_authorised_documents_are_stored_and_the_rest_keep_only_what_is_permitte
             if r["external_id"] in {f"PMC{n}" for n in range(b + 1, b + 8)}
         }
         assert decisions[f"PMC{b + 4}"] == "missing"
-        assert decisions[f"PMC{b + 5}"] == "withdrawn"
+        assert decisions[f"PMC{b + 5}"] == "known"  # retracted is not withdrawn: its rights are intact
+        retracted = await p.registry.get("pmc", f"PMC{b + 5}", "v1")
+        assert retracted is not None
+        assert retracted.retracted
+        assert retracted.warnings
         jobs = await p.rows(
             "SELECT state, count(*) AS n FROM jobs WHERE payload->>'collection_id' = $1 GROUP BY state",
             str(p.collection),
@@ -241,9 +245,9 @@ def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdraw
         await p.documents.save_chunks(version_id, [Chunk(0, "chunk text")])  # as if parsed
         assert await p.documents.activate(document_id, version_id)
 
-        # PMC1001 becomes CC BY-NC-ND (keep, do not mine); PMC1002 is retracted.
+        # PMC1001 becomes CC BY-NC-ND (keep, do not mine); PMC1002 is removed from the bucket.
         s3.articles[0].license_code = "CC BY-NC-ND"
-        s3.articles[1].retracted = True
+        removed = s3.articles.pop(1)  # PMC does not announce a removal: the version just goes
         result = await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
         assert (result.checked, result.failed) >= (2, 0)
         assert result.narrowed >= 1
@@ -270,7 +274,7 @@ def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdraw
         assert (await later_vault.reconcile(p.collection)).missing == ()  # nothing recorded is missing
 
         # The same bytes stored again after the rights return are a new, unprocessed version.
-        s3.articles[1].retracted = False
+        s3.articles.insert(1, removed)
         refreshed = await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
         assert refreshed.failed == 0
         await p.discover()
@@ -289,7 +293,7 @@ def test_a_failure_removing_content_leaves_the_work_pending_and_it_finishes_afte
     async def scenario(p: Pipeline) -> None:
         await p.discover()
         await p.drain()
-        s3.articles[1].retracted = True
+        s3.articles.pop(1)
         p.stores.arm = ("red", StoreRole.MAINTENANCE, "delete", 0)  # the object store fails the deletion
         result = await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
         assert result.failed >= 1  # counted, not hidden, and not fatal to the others
@@ -363,3 +367,54 @@ def test_storage_is_unavailable_means_the_job_is_retried_not_lost_and_not_record
 
     b = fresh()
     go(services, corpus(b), scenario, flaky=True)
+
+
+def test_a_retraction_keeps_the_stored_work_for_historical_access_but_removes_it_from_retrieval(
+    services: Services,
+) -> None:
+    b = fresh()
+    s3 = corpus(b)
+
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+        await p.drain()
+        before = await p.versions()
+        version_id = (
+            await p.rows(
+                "SELECT v.id FROM document_versions v JOIN documents d ON d.id = v.document_id "
+                "WHERE d.collection_id = $1 AND d.external_id = $2",
+                p.collection,
+                f"PMC{b + 1}",
+            )
+        )[0]["id"]
+        document_id = (
+            await p.rows(
+                "SELECT id FROM documents WHERE collection_id = $1 AND external_id = $2",
+                p.collection,
+                f"PMC{b + 1}",
+            )
+        )[0]["id"]
+        await p.documents.save_chunks(version_id, [Chunk(0, "chunk text")])
+        assert await p.documents.activate(document_id, version_id)
+
+        s3.articles[0].retracted = True  # the publisher retracts it; the licence is unchanged
+        await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
+
+        decision = await p.registry.get("pmc", f"PMC{b + 1}", "v1")
+        assert decision is not None
+        assert decision.retracted
+        assert decision.status.value == "known"  # a retraction is not a withdrawal
+        assert decision.warnings
+        assert not decision.allows(Use.INDEX)
+        assert decision.allows(Use.STORE)
+        history = await p.registry.history("pmc", f"PMC{b + 1}", "v1")
+        assert history[-1][0] == "retracted"
+        after = await p.versions()
+        assert after[f"PMC{b + 1}.v1"]["status"] != "withdrawn"
+        assert await p.stored(before[f"PMC{b + 1}.v1"]["object_key"]) is not None  # kept: nothing was deleted
+        assert (
+            await p.rows("SELECT 1 FROM chunks WHERE version_id = $1", version_id) != []
+        )  # and so is its text
+        assert [x for x in await p.registry.pending(10_000) if x.external_id == f"PMC{b + 1}"] == []
+
+    go(services, s3, scenario)

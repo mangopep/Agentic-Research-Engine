@@ -212,7 +212,6 @@ def test_a_text_mining_manuscript_may_be_mined_but_nothing_more_is_assumed() -> 
         (Article(1, license_code=None), EvidenceStatus.MISSING),
         (Article(1, license_code=""), EvidenceStatus.MISSING),
         (Article(1, license_code="Custom license"), EvidenceStatus.MALFORMED),
-        (Article(1, retracted=True), EvidenceStatus.WITHDRAWN),
     ],
 )
 def test_missing_unknown_and_retracted_evidence_allows_nothing(
@@ -341,3 +340,22 @@ def test_closing_an_unread_download_releases_the_connection() -> None:
         assert stream._body.closed
 
     asyncio.run(go())
+
+
+def test_a_retracted_article_keeps_its_licence_and_is_excluded_from_retrieval_with_a_warning() -> None:
+    found = evidence(Article(1, license_code="CC BY", retracted=True))
+    assert found.status is EvidenceStatus.KNOWN
+    assert found.retracted
+    decision = POLICY.evaluate(found, revision_asked="v1")
+    assert decision.retracted
+    assert decision.warnings
+    assert decision.allows(Use.DOWNLOAD, Use.STORE)
+    assert not decision.allows(Use.INDEX)
+
+
+def test_a_public_domain_article_may_go_to_a_provider_and_a_cc_by_article_may_not() -> None:
+    zero = POLICY.evaluate(evidence(Article(1, license_code="CC0")), revision_asked="v1")
+    by = POLICY.evaluate(evidence(Article(1, license_code="CC BY")), revision_asked="v1")
+    assert zero.allows(Use.EXTERNAL_PROCESSING, Use.TRAIN)
+    assert not by.allows(Use.EXTERNAL_PROCESSING)
+    assert not by.allows(Use.TRAIN)

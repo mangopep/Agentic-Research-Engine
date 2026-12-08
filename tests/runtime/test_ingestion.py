@@ -301,10 +301,8 @@ def test_a_withdrawal_found_while_ingesting_stops_it_and_unwinds_what_exists() -
     server.papers[0].deleted = True
     h._rights._max_age = __import__("datetime").timedelta(0)
     assert run(h.handle(job(job_for()))) is Outcome.METADATA_ONLY
-    assert set(sink.applied[-1][2]) == set(Action) - {
-        Action.DELETE_DESCRIPTIVE_METADATA,
-        Action.REMOVE_SOURCE_LINK,
-    }
+    assert Action.DELETE_STORED_CONTENT in sink.applied[-1][2]
+    assert Action.REMOVE_FROM_INDEX in sink.applied[-1][2]
     assert len(vault.saved) == 1  # nothing new was stored
 
 

@@ -165,10 +165,10 @@ def test_withdrawal_removes_everything_and_is_recorded(options: dict[str, Any]) 
         await rights.authorize(source, ref(3))
         source.status = EvidenceStatus.WITHDRAWN
         await rights.decide(source, ref(3))
-        assert set(next(a for e, a in sink.applied if e == "2412.00003")) == set(Action) - {
-            Action.DELETE_DESCRIPTIVE_METADATA,
-            Action.REMOVE_SOURCE_LINK,
-        }
+        undone = set(next(a for e, a in sink.applied if e == "2412.00003"))
+        assert Action.DELETE_STORED_CONTENT in undone
+        assert Action.REMOVE_FROM_INDEX in undone
+        assert Action.MARK_RETRACTED not in undone  # a withdrawal is not a retraction
         kept = await store.get("arxiv", "2412.00003", "v1")
         assert kept is not None
         assert kept.status is EvidenceStatus.WITHDRAWN
