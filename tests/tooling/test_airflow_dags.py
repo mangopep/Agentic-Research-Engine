@@ -11,7 +11,11 @@ from rag_engine.apps import ingest
 
 ROOT = Path(__file__).resolve().parents[2]
 DAGS = sorted((ROOT / "airflow" / "dags").glob("*.py"))
-COMPOSE_PREFIX = "docker compose --profile maintenance run --rm --no-deps"
+APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
+PLACEHOLDERS = {
+    "INGEST": f"{APP}.ingest --secrets-dir /run/secrets",
+    "RECONCILE": f"{APP}.reconcile --secrets-dir /run/secrets",
+}
 
 
 def calls(tree: ast.AST, name: str) -> list[ast.Call]:
@@ -26,7 +30,7 @@ def literal(node: ast.AST) -> Any:
 
 
 def render(node: ast.AST) -> str:
-    """The text of a string or an f-string whose only placeholder is the COMPOSE prefix."""
+    """The text of a string or an f-string whose only placeholders are the module's command prefixes."""
     if isinstance(node, ast.Constant):
         return str(node.value)
     assert isinstance(node, ast.JoinedStr)
@@ -36,8 +40,9 @@ def render(node: ast.AST) -> str:
             out += str(part.value)
         else:
             assert isinstance(part, ast.FormattedValue)
-            assert getattr(part.value, "id", None) == "COMPOSE"  # no other placeholder is allowed
-            out += COMPOSE_PREFIX
+            name = getattr(part.value, "id", None)
+            assert name in PLACEHOLDERS, name  # no other placeholder is allowed
+            out += PLACEHOLDERS[name]
     return out
 
 
@@ -85,12 +90,13 @@ def test_every_task_runs_one_real_command_of_the_application(path: Path) -> None
     found = commands(path)
     assert found
     for task_id, text in found:
-        assert text.startswith(COMPOSE_PREFIX + " "), (task_id, text)
-        rest = text.removeprefix(COMPOSE_PREFIX + " ")
-        if rest.startswith("ingest "):
-            ingest.parser().parse_args(rest.removeprefix("ingest ").split())  # the real parser accepts it
+        assert not any(word in text for word in ("docker", "sudo")), (task_id, text)  # no container control
+        if text.startswith(PLACEHOLDERS["INGEST"] + " "):
+            ingest.parser().parse_args(
+                text.removeprefix(PLACEHOLDERS["INGEST"] + " ").split()
+            )  # the real parser
         else:
-            assert rest == "reconcile"
+            assert text == PLACEHOLDERS["RECONCILE"], (task_id, text)
         assert "&&" not in text
         assert ";" not in text  # one command per task: sequencing is the DAG's job
 
@@ -106,12 +112,43 @@ def test_dependencies_run_in_the_right_order() -> None:
     assert ">> reconcile" in (ROOT / "airflow" / "dags" / "rights_and_reconcile.py").read_text()
 
 
-def test_the_compose_service_the_dags_call_has_only_the_keys_it_needs() -> None:
+def service(name: str) -> str:
     text = (ROOT / "compose.yaml").read_text()
-    block = text[text.index("\n  ingest:") : text.index("\n  backup:")]
-    assert "profiles: [maintenance]" in block
-    assert "/groups/rw:/run/groups/rw:ro" in block
-    assert "/groups/maint:/run/groups/maint:ro" in block  # to delete withdrawn content
-    assert "/groups/ro" not in block  # no backup key
-    assert "rag_s3_admin_secret_key" not in block  # never the administrator's key
-    assert "rag_database_password" in block
+    start = re.search(rf"\n  {name}:[^\n]*\n", text).start()  # type: ignore[union-attr]
+    following = re.search(r"\n  [a-z-]+:[^\n]*\n|\n[a-z]", text[start + 1 :])
+    return text[start : start + 1 + following.start()] if following else text[start:]
+
+
+def test_only_the_scheduler_holds_application_keys_and_none_holds_the_administrator_key() -> None:
+    scheduler = service("airflow-scheduler")
+    assert "/groups/rw:/run/groups/rw:ro" in scheduler
+    assert "/groups/maint:/run/groups/maint:ro" in scheduler  # to delete withdrawn content
+    assert "/groups/ro" not in scheduler  # no backup key
+    assert "rag_database_password" in scheduler
+    for name in (
+        "airflow-db",
+        "airflow-init",
+        "airflow-api-server",
+        "airflow-dag-processor",
+        "airflow-scheduler",
+    ):
+        block = service(name)
+        assert "rag_s3_admin_secret_key" not in block, name  # never the administrator's key
+        assert "docker.sock" not in block, name  # no way to control the host's containers
+        assert "privileged" not in block, name
+    for name in ("airflow-api-server", "airflow-dag-processor", "airflow-init"):
+        block = service(name)
+        assert "/run/groups" not in block, name
+        assert "rag_database_password" not in block, name
+
+
+def test_airflow_is_pinned_bounded_and_kept_apart() -> None:
+    dockerfile = (ROOT / "airflow" / "Dockerfile").read_text()
+    assert re.search(r"FROM apache/airflow:3\.\d+\.\d+-python3\.12@sha256:[0-9a-f]{64}", dockerfile)
+    text = (ROOT / "compose.yaml").read_text()
+    assert "AIRFLOW__CORE__EXECUTOR: LocalExecutor" in text
+    assert "airflow-pgdata" in service("airflow-db")  # its own metadata database and volume
+    for name in ("airflow-db", "airflow-api-server", "airflow-dag-processor", "airflow-scheduler"):
+        assert "mem_limit:" in service(name), name
+    assert "profiles: [airflow]" in text  # optional: the default stack does not start it
+    assert "127.0.0.1:" in service("airflow-api-server")  # published on the loopback only
