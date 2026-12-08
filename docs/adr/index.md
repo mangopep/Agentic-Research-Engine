@@ -15,8 +15,9 @@
 | [0009](0009-enforced-package-boundaries.md) | Enforced boundaries in one package | Accepted | Implemented. |
 | [0010](0010-object-storage.md) | SeaweedFS for local object storage | Accepted | Single node. |
 | [0011](0011-collection-isolation-in-storage.md) | A second barrier between collections in object storage | Accepted | Implemented for trust groups; not tenant isolation. |
+| [0015](0015-reconciliation-without-pausing-saves.md) | Reconciliation deletes under per-object locks | Accepted | In implementation; trial pending. |
 | [0014](0014-pmc-as-the-first-full-text-source.md) | PubMed Central Open Access as the first full-text source | Accepted | Adapter and live run done; biomedical domain only. |
-| [0013](0013-content-rights-policy.md) | A content rights policy decides what may be done with a document | Accepted | Policy, evidence and store done; not yet enforced by ingestion. |
+| [0013](0013-content-rights-policy.md) | A content rights policy decides what may be done with a document | Accepted | Policy, evidence, store and ingestion enforcement done. |
 | [0012](0012-source-adapter-contracts.md) | Source adapters declare capabilities | Accepted | Local directory and arXiv. |
 
 Add a record for a decision that is costly to reverse. Do not rewrite an accepted record; add one that supersedes it.

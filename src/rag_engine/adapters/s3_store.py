@@ -138,7 +138,12 @@ class S3ObjectStore:
     def _key(self, ref: ObjectRef) -> str:
         return self._prefix + ref.key
 
-    async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
+    async def put(
+        self,
+        collection_id: UUID,
+        content: AsyncIterable[bytes],
+        on_digest: Callable[[ObjectRef], Awaitable[None]] | None = None,
+    ) -> StoredObject:
         digest = hashlib.sha256()
         size = 0
         with tempfile.SpooledTemporaryFile(max_size=IN_MEMORY) as spool:
@@ -150,6 +155,8 @@ class S3ObjectStore:
                 await _in_thread(spool.write, piece)
             spool.seek(0)
             ref = ObjectRef(collection_id, digest.hexdigest())
+            if on_digest is not None:
+                await on_digest(ref)
             # Written even if present: this refreshes its age and repairs a damaged copy.
             # The library aborts a multipart upload that fails.
             try:

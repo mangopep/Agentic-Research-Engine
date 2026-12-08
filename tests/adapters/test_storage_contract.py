@@ -1,7 +1,7 @@
 """Names, error mapping and the consistency service, without a server."""
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -14,8 +14,8 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from rag_engine.adapters.s3_store import _translated
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
-from rag_engine.engine.core.storage import ObjectRef, StillHeld, StoredObject, StoreRole
-from rag_engine.engine.services.vault import DocumentVault
+from rag_engine.engine.core.storage import ObjectRef, StoredObject, StoreRole
+from rag_engine.engine.services.vault import DELETE_BATCH, DocumentVault
 
 COLLECTION = uuid4()
 NOW = datetime(2026, 1, 10, tzinfo=UTC)
@@ -55,6 +55,28 @@ def test_library_errors_become_engine_errors(raised: Exception, expected: type[e
     assert "secret-host" not in caught.value.detail
 
 
+class FakeLock:
+    """What the registry's lock offers: a check that it is held, and object locks."""
+
+    def __init__(self, records: "Records") -> None:
+        self._records = records
+
+    async def __call__(self) -> None:
+        if self._records.lock_lost:
+            raise errors.DependencyUnavailableError("the storage lock was lost")
+
+    async def lock_object(self, key: str) -> None:
+        self._records.events.append("lock object")
+        if key in self._records.object_busy:
+            raise errors.ConflictError("the object is being saved or removed by another operation")
+
+    async def try_lock_objects(self, keys: Sequence[str]) -> set[str]:
+        self._records.events.append("try object locks")
+        if self._records.when_objects_are_locked:
+            self._records.when_objects_are_locked()
+        return {key for key in keys if key not in self._records.object_busy}
+
+
 class Records:
     """A registry and store in memory, enough to observe ordering and locking.
 
@@ -69,6 +91,10 @@ class Records:
         self.lock_lost = False
         self.priority_busy = False
         self.busy_attempts = 0  # how many exclusive attempts find the collection in use
+        self.object_busy: set[str] = set()  # objects whose lock another operation holds
+        self.cleanup_group: str | None = None  # a group a reassigned collection left
+        self.fail_delete = False
+        self.when_objects_are_locked: Callable[[], None] | None = None  # something that happens meanwhile
 
     async def for_collection(self, collection_id: UUID, role: StoreRole) -> "Records":
         self.events.append(f"resolve {role.value}")
@@ -86,19 +112,28 @@ class Records:
         return "red"
 
     async def pending_cleanup_group(self, collection_id: UUID) -> str | None:
-        return None
+        return self.cleanup_group
 
     async def switch_trust_group(self, collection_id: UUID, group: str, actor: str) -> None: ...
 
-    async def finish_cleanup(self, collection_id: UUID, actor: str) -> None: ...
+    async def finish_cleanup(self, collection_id: UUID, actor: str) -> None:
+        self.events.append("cleanup finished")
+        self.cleanup_group = None
 
     async def check(self) -> None: ...
 
     async def close(self) -> None: ...
 
-    async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
+    async def put(
+        self,
+        collection_id: UUID,
+        content: AsyncIterable[bytes],
+        on_digest: Callable[[ObjectRef], Awaitable[None]] | None = None,
+    ) -> StoredObject:
         data = b"".join([piece async for piece in content])
         ref = ObjectRef(collection_id, f"{len(data):064x}")
+        if on_digest is not None:
+            await on_digest(ref)
         self.objects[ref.key] = NOW
         self.events.append("put")
         return StoredObject(ref, len(data), NOW)
@@ -128,18 +163,14 @@ class Records:
             self.events.append("priority released")
 
     @asynccontextmanager
-    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[StillHeld]:
+    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[FakeLock]:
         if exclusive and self.busy_attempts > 0:
             self.busy_attempts -= 1
             self.events.append("busy")
             raise errors.ConflictError("the collection is in use")
         self.events.append("lock exclusive" if exclusive else "lock shared")
 
-        async def still_held() -> None:
-            if self.lock_lost:
-                raise errors.DependencyUnavailableError("the storage lock was lost")
-
-        yield still_held
+        yield FakeLock(self)
         self.events.append("unlock")
 
     async def list(self, collection_id: UUID) -> AsyncIterator[StoredObject]:
@@ -150,6 +181,9 @@ class Records:
         del self.objects[ref.key]
 
     async def delete_many(self, refs: Sequence[ObjectRef]) -> None:
+        if self.fail_delete:
+            raise errors.DependencyUnavailableError("the object store is unavailable")
+        self.events.append("delete")
         for ref in refs:
             self.objects.pop(ref.key, None)
 
@@ -176,7 +210,18 @@ def describe(ref: ObjectRef) -> NewVersion:
 def test_content_is_stored_before_it_is_recorded_under_a_shared_lock() -> None:
     records = Records()
     asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"x"), describe))
-    assert records.events == ["lock shared", "resolve rw", "put", "register", "unlock"]
+    # The object's own lock is taken once its name is known, before anything is written, and is
+    # held (inside the shared lock) until the record exists.
+    assert records.events == ["lock shared", "resolve rw", "lock object", "put", "register", "unlock"]
+
+
+def test_a_save_whose_object_is_locked_writes_nothing_and_says_to_try_again() -> None:
+    records = Records()
+    records.object_busy = {f"{COLLECTION}/{1:064x}"}  # the digest the fake gives one byte
+    with pytest.raises(errors.ConflictError):
+        asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"x"), describe))
+    assert records.objects == {}
+    assert "register" not in records.events
 
 
 def test_reconciling_removes_only_old_unused_objects_and_reports_missing_ones() -> None:
@@ -189,7 +234,60 @@ def test_reconciling_removes_only_old_unused_objects_and_reports_missing_ones() 
     result = asyncio.run(vault.reconcile(COLLECTION))
     assert (result.removed, result.missing) == ((old,), (lost,))
     assert set(records.objects) == {recent, used}
-    assert records.events[:3] == ["resolve maint", "discard before 2026-01-09", "lock exclusive"]
+    assert records.events[:2] == ["resolve maint", "discard before 2026-01-09"]
+    # Deleting never takes the collection exclusively, so saves of other content are not held up.
+    assert "lock exclusive" not in records.events
+    assert records.events.index("try object locks") < records.events.index("delete")
+
+
+def test_an_unused_object_whose_lock_is_held_is_left_for_the_next_pass() -> None:
+    records = Records()
+    saving, idle = (f"{COLLECTION}/{n:064x}" for n in (1, 2))
+    records.objects = {saving: NOW - timedelta(days=2), idle: NOW - timedelta(days=2)}
+    records.object_busy = {saving}  # a save of this content is between writing and recording
+    result = asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert result.removed == (idle,)
+    assert result.busy == 1
+    assert saving in records.objects
+    records.object_busy = set()
+    later = asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert later.removed == (saving,)
+
+
+def test_an_object_recorded_after_it_was_judged_unused_is_not_deleted() -> None:
+    """The records are read again once the object's lock is held, so a save that finished after
+    the first look, and recorded the version, protects its object."""
+    records = Records()
+    key = f"{COLLECTION}/{1:064x}"
+    records.objects = {key: NOW - timedelta(days=2)}
+    records.when_objects_are_locked = lambda: records.referenced.add(key)
+    result = asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert result.removed == ()
+    assert key in records.objects
+    assert "delete" not in records.events
+
+
+def test_a_failed_deletion_is_not_reported_as_done_and_is_found_again_next_pass() -> None:
+    records = Records()
+    key = f"{COLLECTION}/{1:064x}"
+    records.objects = {key: NOW - timedelta(days=2)}
+    records.fail_delete = True
+    vault = DocumentVault(records, records, now=lambda: NOW)
+    with pytest.raises(errors.DependencyUnavailableError):
+        asyncio.run(vault.reconcile(COLLECTION))
+    assert key in records.objects
+    records.fail_delete = False
+    again = asyncio.run(vault.reconcile(COLLECTION))
+    assert again.removed == (key,)  # nothing was remembered, so nothing is stuck
+
+
+def test_a_large_collection_is_judged_in_bounded_batches() -> None:
+    records = Records()
+    count = DELETE_BATCH * 2 + 1
+    records.objects = {f"{COLLECTION}/{n:064x}": NOW - timedelta(days=2) for n in range(1, count + 1)}
+    result = asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert len(result.removed) == count
+    assert records.events.count("try object locks") == 3
 
 
 def test_a_failed_record_leaves_an_unused_object_that_is_later_removed() -> None:
@@ -252,7 +350,8 @@ class Clock:
 
 
 def priority_vault(records: Records, clock: Clock, old_object: bool = True) -> DocumentVault:
-    if old_object:  # something old enough to judge, so that the collection has to be locked
+    if old_object:  # a group was left: finishing that needs the collection to itself
+        records.cleanup_group = "old"
         records.objects[f"{COLLECTION}/{'1' * 64}"] = NOW - timedelta(days=3)
     return DocumentVault(records, records, now=lambda: NOW, monotonic=clock.monotonic, sleep=clock.sleep)
 
@@ -270,10 +369,11 @@ def test_with_a_wait_the_collection_is_asked_for_and_taken_once_the_saves_in_fli
     records, clock = Records(), Clock()
     records.busy_attempts = 3
     result = asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
-    assert result.removed == (f"{COLLECTION}/{'1' * 64}",)  # the old unused object, once the lock was taken
+    assert result.removed == (f"{COLLECTION}/{'1' * 64}",)  # the old unused object
     assert records.events[0] == "resolve maint"  # listed and swept first, outside any lock or request
     assert records.events[1].startswith("discard")
-    assert records.events[2] == "priority"
+    assert "priority" in records.events
+    assert "cleanup finished" in records.events
     assert records.events.count("busy") == 3
     assert records.events[-1] == "priority released"  # the request is always released
     assert len(clock.slept) == 3  # it retried, with a pause between attempts
@@ -295,7 +395,7 @@ def test_a_second_reconciliation_of_the_same_collection_gives_way() -> None:
     with pytest.raises(errors.ConflictError, match="already being reconciled"):
         asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
     assert records.events[0] == "resolve maint"
-    assert len(records.events) == 2  # it only looked: no lock was taken and nothing was deleted
+    assert "lock exclusive" not in records.events  # it gave way without ever taking the collection
 
 
 def test_a_collection_with_nothing_old_enough_to_delete_is_never_locked_or_asked_for() -> None:
