@@ -120,7 +120,9 @@ Capabilities found during design that the groups above do not name.
 | REQ-57 | Agentic workflow | Bounded retrieve, grade, rewrite, answer loop | Proposed |
 | REQ-58 | Ingestion reporting | Per-run summary of fetched, failed, indexed | Proposed |
 | REQ-59 | Notebooks | Runnable walkthroughs that import production modules | Proposed |
-| REQ-60 | Content rights | Licence evidence per revision, a separate decision per use, deny by default, change detection and deletion propagation, attribution | Partial: policy, arXiv evidence and store done; enforcement by ingestion open |
+| REQ-60 | Content rights | Licence evidence per revision, a separate decision per use (including external model processing and training), deny by default, retraction kept distinct from withdrawal, change detection and deletion propagation, attribution | Partial: policy, arXiv and PMC evidence, store and stored-content enforcement done and tested on real services; retrieval, embedding and index enforcement open |
+| REQ-61 | Knowledge lifecycle | Retraction, withdrawal, licence change and source removal handled idempotently and recoverably, including after backup restore | Partial: stored content and extracted text; restore replay and derived stages open |
+| REQ-62 | Research safety | Retraction warnings, claim-level evidence, abstention, medical research safety | Open |
 | REQ-63 | Storage memory stability | The object store's own memory does not grow under sustained load and stays below 80 percent of its limit | Partial: six-phase runs show no growth and a peak of about 550 MiB with a heap limit; a clean run within configured capacity is still needed |
 | REQ-64 | Encryption completeness | Master key rotation; metadata, gRPC, PostgreSQL, backups and spool files encrypted | Open |
 | REQ-65 | Access isolation | Trust-group isolation done; tenant isolation, per-collection keys, operator separation | Partial |

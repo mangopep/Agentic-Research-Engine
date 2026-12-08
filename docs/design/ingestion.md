@@ -222,6 +222,14 @@ These say what is built and what the remaining milestones must do.
 3. Be thin: a DAG task calls the same function the worker calls, and holds no source logic.
 4. **Mandatory acceptance: reconciliation must not starve.** A collection that is written continuously is skipped by design, because reconciliation takes an exclusive lock that never waits. In a 20-minute soak with four continuous writers, reconciliation of the two collections completed 5 times and found them busy 9 times: 64 percent of attempts skipped, with nothing guaranteeing that any attempt succeeds. M05 must add a mechanism (for example a bounded pause of new saves while a reconciliation is requested) and prove it: with writers saving continuously into a collection at the lock-connection limit, a reconciliation of that collection completes within 3 consecutive scheduled attempts in every one of 20 trials, and the 95th percentile of save latency during the pause stays within twice its steady value. These limits are fixed now and are not to be changed to fit a result.
 
+### Preparing M05 (automation) and M06 (extraction)
+
+**M05 (Airflow).** Thin DAGs that call the application's own functions and hold no source logic: `DiscoveryRunner.run`, the job loop (`process_one`), `ContentRights.revalidate` and `finish_pending`, and reconciliation with `wait`. One discovery per source and collection at a time; one request line per upstream shared by every process; arXiv at most daily. Acceptance, fixed now: a DAG run with an injected failure at each task resumes without a duplicate job, a lost checkpoint or an unapplied remediation; backfills are resumable windows; the reconciliation trial in this page passes, including its latency target, which the first design does not meet (starvation is solved, the pause is not yet within twice the steady latency).
+
+**M06 (extraction).** Prefer the structured source over reconstructing from PDF: PMC's JATS XML first, then text, then PDF with OCR as a fallback. Requirements, each judged against human-reviewed ground truth and not against a parser that ran: section hierarchy, reading order for multi-column pages, table structure, equations kept as the source gives them, figure captions, references, Unicode normalisation that never changes a number, unit or sign, page and source offsets for every chunk, a confidence and quality score per document, and quarantine with a reason for a document that fails them. Cleaning may not change scientific meaning; a change that does is a defect. The original is kept unchanged.
+
+**Downstream (not built).** Retrieval must read each decision before serving: exclude retracted works by default and show their warning, never serve content the decision denies, show attribution and the source notice, and treat a withdrawal as immediate. Answers need claim-level evidence, verified citations, abstention under uncertainty, prompt-injection resistance and handling of harmful queries; preprints and single papers are not consensus. Medical answers must separate research evidence from personal diagnosis or treatment advice, and no clinical validation or device compliance is claimed. Backups and restores must not bring back content that was withdrawn: a restore replays the pending remediation before the data is served.
+
 ### Requirements traceability (arXiv source)
 
 | Requirement | Evidence |
@@ -240,6 +248,27 @@ These say what is built and what the remaining milestones must do.
 | One contract for several sources | `test_source_contract` (local directory and arXiv) |
 | Telemetry is emitted and low-cardinality | `test_source_telemetry` (values read back from a metric reader) |
 | Storage and database integration, end to end | **Depends on M04**; not claimed here |
+
+## arXiv: what each acquisition mechanism permits
+
+Read from arXiv's official pages on 8 December 2026. Source access permissions and the copyright holder's permissions are separate: a mechanism being available grants no right in the paper, and a paper's licence grants nothing about how it may be harvested.
+
+| Mechanism | Provides | Terms that apply | Per-paper licence | Status here |
+|---|---|---|---|---|
+| Search API | Metadata and search | Terms of use; at most one request every 3 seconds, one connection, for all machines together; commercial projects review the API terms and acknowledge arXiv | None ("not part of the current search API schema") | **Enabled**: discovery, metadata, revisions, canonical links |
+| OAI-PMH | Metadata; formats `arXiv` and `arXivRaw` carry the licence of the **latest version only** | Same 3-second rule; metadata may be reused in non-commercial and commercial systems (CC0); links to full text must point to arXiv | Yes | **Enabled**: licence evidence, per revision |
+| Direct `arxiv.org/pdf` | One PDF at a time | The terms grant retrieving and storing content "for your own personal use, or for research purposes"; robots page: "Indiscriminate automated downloads … are not permitted"; data policy: "Full-content harvesting … not permitted except by special arrangement" | On the abstract page and in OAI-PMH | **Disabled** until an arrangement is recorded. No automated bulk path to it is built around the restriction |
+| Amazon S3 bulk (PDF and source tars, monthly) | Full text | The accepted mechanism for the complete corpus; requester pays; the terms of use apply; "you must link back to arXiv" if building indexes on full text; the purposes it supports are described only as "certain purposes" | Not in the bucket; from OAI-PMH | **Optional and disabled.** It is a paid resource and no payment is approved. Content would still need each paper's licence to allow storing and the uses |
+| Kaggle dataset | Metadata and, by arXiv's description, full-text PDFs | Not verified: the page could not be read | Not verified | Not used |
+| RSS | New-update feeds | Same 3-second rule | Not verified | Not used |
+
+What this means for the product:
+
+- Metadata discovery, titles, abstracts, authors, identifiers, categories, revisions and canonical links are available now and are kept (CC0). Metadata-only search works for every arXiv paper without full text.
+- Full-text acquisition needs both the acquisition terms and the content rights. The rights policy enforces that: arXiv content is denied until an arrangement is recorded, and then only for papers whose licence grants each use. CC0 and CC BY papers are the clearly permitted ones; the arXiv default licence grants third parties nothing.
+- Revision-specific: OAI-PMH gives the licence of the latest version, so an older revision is never given that licence; what was verified while it was latest is kept.
+- Acknowledgement: arXiv asks every product using its data to state "Thank you to arXiv for use of its open access interoperability."; it is attached to every arXiv rights decision. The product must not use arXiv's names as its own brand or imply endorsement.
+- Not stated by arXiv, so unresolved and treated as not granted: text and data mining, machine learning and AI use, embeddings and other derived data, commercial use of full text, and the process for a "special arrangement" (the contact page lists no category for it). A recorded arrangement is the owner's responsibility; asking arXiv is a human step.
 
 ## PubMed Central
 
