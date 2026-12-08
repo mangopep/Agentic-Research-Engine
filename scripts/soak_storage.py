@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -128,6 +129,13 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
     counts = {"saves": 0, "save_refused": 0, "reads": 0, "read_refused": 0, "reads_damaged": 0,
               "reconciles": 0, "reconcile_failed": 0, "faults": 0}  # fmt: skip
     latencies: list[float] = []
+    reasons: Counter[str] = Counter()  # why work was refused, and whether a fault was recent
+    fault_until = 0.0
+
+    def why(operation: str, error: EngineError) -> str:
+        phase = "during-fault" if time.monotonic() < fault_until else "steady"
+        return f"{operation}|{phase}|{type(error).__name__}: {error.detail}"
+
     stop = asyncio.Event()
     rng = random.Random(7)  # noqa: S311  the shape of the load, not security
 
@@ -152,7 +160,8 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
             started = time.perf_counter()
             try:
                 ref, _ = await vault.save(collection, pieces(data), describe)
-            except EngineError:
+            except EngineError as error:
+                reasons[why("save", error)] += 1
                 counts["save_refused"] += 1
                 await asyncio.sleep(0.5)
             else:
@@ -171,7 +180,8 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
             try:
                 store = await stores.for_collection(collection, StoreRole.READ_ONLY)
                 body = b"".join([p async for p in store.get(ObjectRef(collection, sha))])
-            except EngineError:
+            except EngineError as error:
+                reasons[why("read", error)] += 1
                 counts["read_refused"] += 1
                 await asyncio.sleep(0.5)
                 continue
@@ -190,11 +200,14 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
                     try:
                         await vault.reconcile(collection)
                         counts["reconciles"] += 1
-                    except EngineError:
+                    except EngineError as error:
+                        reasons[why("reconcile", error)] += 1
                         counts["reconcile_failed"] += 1
             if now - last_fault > FAULT_EVERY:
                 last_fault = now
                 counts["faults"] += 1
+                nonlocal fault_until
+                fault_until = time.monotonic() + 90
                 if counts["faults"] % 2:
                     await asyncio.to_thread(rig.compose, "restart", "--timeout=1", "objectstore")
                 else:
@@ -233,6 +246,7 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
     ordered = sorted(latencies)
     result: dict[str, object] = {
         "minutes": round(elapsed / 60, 1), **counts, "acknowledged_objects": len(acknowledged),
+        "refusals": dict(reasons.most_common()),
         "lost": lost, "damaged": damaged, "missing_after_reconcile": missing,
         "save_p50_ms": round(ordered[len(ordered) // 2] * 1000, 1) if ordered else None,
         "save_p95_ms": round(ordered[int(len(ordered) * 0.95)] * 1000, 1) if ordered else None,
