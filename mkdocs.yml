@@ -100,6 +100,7 @@ nav:
       - "0010. SeaweedFS for local object storage": adr/0010-object-storage.md
       - "0011. Collection isolation inside object storage": adr/0011-collection-isolation-in-storage.md
       - "0012. Source adapters declare capabilities": adr/0012-source-adapter-contracts.md
+      - "0013. A content rights policy decides what may be done with a document": adr/0013-content-rights-policy.md
 
 extra:
   generator: false # no "Made with Material for MkDocs" footer
