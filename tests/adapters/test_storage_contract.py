@@ -180,7 +180,7 @@ def test_reconciling_removes_only_old_unused_objects_and_reports_missing_ones() 
     result = asyncio.run(vault.reconcile(COLLECTION))
     assert (result.removed, result.missing) == ((old,), (lost,))
     assert set(records.objects) == {recent, used}
-    assert records.events[:3] == ["resolve maint", "lock exclusive", "discard before 2026-01-09"]
+    assert records.events[:3] == ["resolve maint", "discard before 2026-01-09", "lock exclusive"]
 
 
 def test_a_failed_record_leaves_an_unused_object_that_is_later_removed() -> None:
@@ -260,7 +260,9 @@ def test_with_a_wait_the_collection_is_asked_for_and_taken_once_the_saves_in_fli
     records.busy_attempts = 3
     result = asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
     assert result.removed == ()
-    assert records.events[:2] == ["resolve maint", "priority"]  # listed first, then asked, once
+    assert records.events[0] == "resolve maint"  # listed and swept first, outside any lock or request
+    assert records.events[1].startswith("discard")
+    assert records.events[2] == "priority"
     assert records.events.count("busy") == 3
     assert records.events[-1] == "priority released"  # the request is always released
     assert len(clock.slept) == 3  # it retried, with a pause between attempts
@@ -281,4 +283,5 @@ def test_a_second_reconciliation_of_the_same_collection_gives_way() -> None:
     records.priority_busy = True
     with pytest.raises(errors.ConflictError, match="already being reconciled"):
         asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
-    assert records.events == ["resolve maint"]  # it only looked: nothing was taken or deleted
+    assert records.events[0] == "resolve maint"
+    assert len(records.events) == 2  # it only looked: no lock was taken and nothing was deleted

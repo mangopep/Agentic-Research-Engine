@@ -26,11 +26,15 @@ class Database:
         self._pool: asyncpg.Pool | None = None
         # Long-held locks have their own connections, so they never starve the work done under them.
         self._lock_pool: asyncpg.Pool | None = None
+        # Maintenance (reconciliation, reassignment, rights) has its own connections, so it never
+        # waits behind saves for one, however many saves are running.
+        self._maintenance_pool: asyncpg.Pool | None = None
 
     async def open(self) -> None:
         """Create the pool without connecting."""
         self._pool = await self._create_pool()
         self._lock_pool = await self._create_pool()
+        self._maintenance_pool = await self._create_pool()
 
     async def _create_pool(self) -> asyncpg.Pool:
         return await asyncpg.create_pool(
@@ -50,7 +54,7 @@ class Database:
         return self._transaction(self._pool)
 
     @asynccontextmanager
-    async def lock_transaction(self) -> AsyncIterator[Any]:
+    async def lock_transaction(self, *, maintenance: bool = False) -> AsyncIterator[Any]:
         """A transaction for holding a lock while `transaction` is used for the work.
 
         Errors raised by the work under the lock pass through unchanged: only the failure of
@@ -58,7 +62,9 @@ class Database:
         """
         failure: BaseException | None = None
         try:
-            async with self._transaction(self._lock_pool) as connection:
+            async with self._transaction(
+                self._maintenance_pool if maintenance else self._lock_pool
+            ) as connection:
                 # The connection is idle while the work runs; a server limit must not end it.
                 await connection.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
                 try:
@@ -103,8 +109,8 @@ class Database:
 
     async def close(self) -> None:
         """Close gracefully, and abandon connections that do not answer in time."""
-        pools = [pool for pool in (self._pool, self._lock_pool) if pool is not None]
-        self._pool = self._lock_pool = None
+        pools = [pool for pool in (self._pool, self._lock_pool, self._maintenance_pool) if pool is not None]
+        self._pool = self._lock_pool = self._maintenance_pool = None
         for pool in pools:
             try:
                 async with asyncio.timeout(self._timeout):

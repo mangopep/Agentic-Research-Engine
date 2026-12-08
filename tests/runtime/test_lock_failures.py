@@ -40,7 +40,7 @@ class Database:
         yield Connection(None)  # the check for a reconciliation's request: nobody asked
 
     @asynccontextmanager
-    async def lock_transaction(self) -> AsyncIterator[Connection]:
+    async def lock_transaction(self, *, maintenance: bool = False) -> AsyncIterator[Connection]:
         yield self._connection
 
 
