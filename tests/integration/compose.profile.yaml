@@ -1,0 +1,6 @@
+# Test override for memory investigations: serves Go runtime profiles inside the container, on a
+# port that is not published. Never part of a normal deployment.
+services:
+  objectstore:
+    environment:
+      WEED_PROFILE: "1"

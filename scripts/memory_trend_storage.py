@@ -32,6 +32,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import trust_groups
@@ -48,6 +49,10 @@ COMPOSE: tuple[str, ...] = (
 )  # fmt: skip
 if os.environ.get("RAG_GOMEMLIMIT"):  # the heap limit under test, only when asked for
     COMPOSE = (*COMPOSE[:-1], "--file=tests/integration/compose.gomemlimit.yaml", COMPOSE[-1])
+PROFILE = bool(os.environ.get("RAG_PROFILE"))  # take a heap profile at the end of every idle period
+if PROFILE:
+    COMPOSE = (*COMPOSE[:-1], "--file=tests/integration/compose.profile.yaml", COMPOSE[-1])
+PPROF = "http://127.0.0.1:6060/debug/pprof/"
 LIMIT_BYTES = 1024 * 1024 * 1024  # compose.yaml: mem_limit of the object store
 PEAK_FRACTION, SETTLE_FRACTION = 0.80, 0.10
 BASELINE_OBJECTS = 18_492  # run 1, without a heap limit, same load and duration
@@ -82,6 +87,29 @@ class Rig:
 
     def container(self) -> str:
         return self.compose("ps", "-q", "objectstore").strip()
+
+    def heap(self) -> dict[str, Any]:
+        """The Go runtime's own account of its heap, after a forced collection, and the sites that
+        hold the most. In use is live data; idle and released are memory the runtime holds or gave back."""
+        text = self.compose("exec", "-T", "objectstore", "wget", "-qO-", f"{PPROF}heap?gc=1&debug=1")
+        stats = {m[1]: int(m[2]) for m in re.finditer(r"^# (\w+) = (\d+)$", text, re.M)}
+        sites: list[tuple[int, str]] = []
+        for block in re.split(r"\n(?=\d+: \d+ \[)", text):
+            head = re.match(r"(\d+): (\d+) \[\d+: \d+\] @", block)
+            if not head:
+                continue
+            frames = re.findall(r"^#\t0x[0-9a-f]+\t(\S+)", block, re.M)
+            interesting = [f for f in frames if not f.startswith(("runtime.", "reflect."))][:3]
+            sites.append((int(head[2]), " < ".join(interesting) or (frames[0] if frames else "?")))
+        top = sorted(sites, reverse=True)[:8]
+        keys = ("HeapAlloc", "HeapSys", "HeapIdle", "HeapInuse", "HeapReleased", "NumGC", "Sys")
+        goroutines = self.compose("exec", "-T", "objectstore", "wget", "-qO-", f"{PPROF}goroutine?debug=1")
+        count = re.search(r"goroutine profile: total (\d+)", goroutines)
+        return {
+            **{k: round(stats.get(k, 0) / MIB, 1) if k != "NumGC" else stats.get(k, 0) for k in keys},
+            "goroutines": int(count[1]) if count else None,
+            "top_sites_mib": [{"mib": round(b / MIB, 2), "site": site} for b, site in top],
+        }
 
     def memory(self) -> dict[str, float]:
         """Total, process-owned ("anon") and page-cache ("file") memory in MiB, and OOM kills."""
@@ -173,6 +201,7 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
     tasks = [asyncio.create_task(writer()) for _ in range(WRITERS)]
     tasks += [asyncio.create_task(reader()) for _ in range(READERS)] + [asyncio.create_task(sampler())]
     settled: list[float] = []
+    profiles: list[dict[str, Any]] = []
     for _ in range(phases):
         writing.set()
         await asyncio.sleep(write_minutes * 60)
@@ -180,6 +209,8 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
         await asyncio.sleep(idle_minutes * 60)
         tail = [s["anon"] for s in samples[-max(3, int(idle_minutes * 60 / SAMPLE_SECONDS) // 2) :]]
         settled.append(statistics.median(tail))
+        if PROFILE:
+            profiles.append({"phase": len(settled), **await asyncio.to_thread(rig.heap)})
     stop.set()
     await asyncio.gather(*tasks)
     rig.compose("restart", "--timeout=10", "objectstore")
@@ -203,7 +234,8 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
     return {
         "phases": phases, "write_minutes": write_minutes, "idle_minutes": idle_minutes,
         "objects_written": len(written), "writes_refused": refused,
-        "criteria_version": 2, "gomemlimit": os.environ.get("RAG_GOMEMLIMIT"),
+        "criteria_version": 2, "heap_after_each_idle": profiles,
+        "gomemlimit": os.environ.get("RAG_GOMEMLIMIT"),
         "cpu_seconds_per_1000_objects": round(cpu / max(len(written), 1) * 1000, 2),
         "limit_mib": LIMIT_BYTES / MIB, "peak_total_mib": round(peak, 1),
         "peak_own_mib": round(max(s["anon"] for s in samples), 1),
