@@ -241,6 +241,32 @@ These say what is built and what the remaining milestones must do.
 | Telemetry is emitted and low-cardinality | `test_source_telemetry` (values read back from a metric reader) |
 | Storage and database integration, end to end | **Depends on M04**; not claimed here |
 
+## PubMed Central
+
+The first source that populates a full-text knowledge base without an arrangement; the choice is in [record 0014](../adr/0014-pmc-as-the-first-full-text-source.md). Code: `adapters/pmc/source.py`.
+
+| Part | Behaviour |
+|---|---|
+| Discovery | Walks the `metadata/` prefix of the public bucket in key order, a bounded number of keys and documents per run. The checkpoint holds the cursor, the newest modification seen in the current pass and the watermark of the last finished pass. A later pass reads what changed since the watermark, inclusive of it and with an overlap |
+| Identity | `PMC123` is the document, `v2` the version. Each version has its own record and its own licence |
+| Evidence | One request for the version's JSON record: `license_code` becomes a licence reference, `is_retracted` becomes a withdrawal, a missing code is missing, an unknown code is unusable, and a version that is no longer in the bucket is a withdrawal |
+| Download | The JATS XML of the version, streamed, checked for XML, bounded in size, and compared with the MD5 in its record at the end. A mismatch raises `IntegrityError` and nothing is stored |
+| Terms | Provided under the dataset's terms; the notice they require is attached to every rights decision and stored with the metadata |
+| Limits | One bucket, anonymous, read only. No URL is built from data; only keys that match a strict pattern are requested |
+
+The PMC bucket has no stated request limit. The adapter bounds concurrency (four requests) and the work per run, and uses the AWS library's retries.
+
+### What a run does with each kind of article
+
+| The record says | Result |
+|---|---|
+| CC0, CC BY, CC BY-SA (and the NC variants outside commercial use) | Stored, ready for the later stages |
+| CC BY-ND, CC BY-NC-ND | Stored unchanged; not extracted, embedded or indexed |
+| Author manuscript for text mining | Extraction only; metadata and link kept |
+| No licence, an unknown code, or retracted | Metadata and link only |
+
+`scripts/live_ingest.py` runs this against the real dataset and the real stack and checks every stored object.
+
 ## Pipeline
 
 ```mermaid
