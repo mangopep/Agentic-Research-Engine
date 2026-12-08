@@ -14,12 +14,14 @@ from uuid import uuid4
 
 import pytest
 
+import trust_groups
 from backup import BackupError, Stack, backup, restore
 from local_secrets import create
 from rag_engine.adapters.postgres import Database, DocumentStore
-from rag_engine.adapters.s3_store import S3ObjectStore
+from rag_engine.apps.config import Settings
+from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.documents import NewVersion
-from rag_engine.engine.core.storage import ObjectRef
+from rag_engine.engine.core.storage import ObjectRef, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
 pytestmark = pytest.mark.stack
@@ -37,7 +39,7 @@ async def pieces(data: bytes) -> AsyncIterator[bytes]:
         yield data[start_at : start_at + 64 * 1024]
 
 
-async def read(store: S3ObjectStore, ref: ObjectRef) -> bytes:
+async def read(store: Any, ref: ObjectRef) -> bytes:
     return b"".join([piece async for piece in store.get(ref)])
 
 
@@ -45,6 +47,7 @@ async def read(store: S3ObjectStore, ref: ObjectRef) -> bytes:
 def deployment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Stack, Path]]:
     secrets = tmp_path_factory.mktemp("backup") / "secrets"
     create(secrets)
+    trust_groups.add(secrets, "backup")
     stack = Stack(
         ("docker", "compose", f"--project-name={PROJECT}", "--file=compose.yaml",
          "--file=tests/integration/compose.backup.yaml", "--profile=app")
@@ -71,16 +74,20 @@ async def with_services(secrets: Path, work: Any) -> Any:
         host="127.0.0.1", port=DATABASE_PORT, database="rag", user="rag",
         password=(secrets / "rag_database_password").read_text(), timeout=10,
     )  # fmt: skip
-    store = S3ObjectStore(
-        endpoint=f"https://127.0.0.1:{S3_PORT}", bucket=BUCKET, access_key="rag-engine",
-        secret_key=(secrets / "rag_s3_secret_key").read_text(), ca_file=secrets / "objectstore_ca",
+    documents = DocumentStore(database)
+    stores = GroupStores(
+        Settings(
+            environment="test", s3_endpoint=f"https://127.0.0.1:{S3_PORT}", s3_bucket=BUCKET,
+            s3_ca_file=secrets / "objectstore_ca", s3_group_keys_dir=secrets / "groups",
+        ),
+        documents,
     )  # fmt: skip
     await database.open()
     try:
-        return await work(store, DocumentStore(database))
+        return await work(stores, documents)
     finally:
         await database.close()
-        await store.close()
+        await stores.close()
 
 
 def test_a_lost_deployment_is_rebuilt_from_its_backup(deployment: tuple[Stack, Path], tmp_path: Path) -> None:
@@ -90,6 +97,7 @@ def test_a_lost_deployment_is_rebuilt_from_its_backup(deployment: tuple[Stack, P
 
     async def fill(store: Any, documents: DocumentStore) -> Any:
         collection = await documents.ensure_collection(f"c-{uuid4()}")
+        await documents.assign_trust_group(collection, "backup", "test")
         vault = DocumentVault(store, documents)
         saved = []
         for number, content in enumerate(contents):
@@ -120,7 +128,8 @@ def test_a_lost_deployment_is_rebuilt_from_its_backup(deployment: tuple[Stack, P
     restore(stack, directory)
     seconds = time.monotonic() - started
 
-    async def check(store: Any, documents: DocumentStore) -> None:
+    async def check(stores: Any, documents: DocumentStore) -> None:
+        store = await stores.for_collection(collection, StoreRole.READ_ONLY)
         for content, (ref, _, _) in zip(contents, saved, strict=True):
             assert await read(store, ref) == content
         keys = await documents.referenced_object_keys(collection)

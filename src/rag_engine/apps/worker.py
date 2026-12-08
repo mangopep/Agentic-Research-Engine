@@ -16,7 +16,7 @@ from pathlib import Path
 
 from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.apps import runtime, telemetry
-from rag_engine.apps.storage import ObservedStore, store_from
+from rag_engine.apps.storage import GroupStores, ObservedStore
 from rag_engine.engine.core.errors import DependencyUnavailableError
 
 log = logging.getLogger("rag_engine.worker")
@@ -123,9 +123,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     database = runtime.database_from(settings)
     dependencies: list[runtime.Dependency] = [database]
     report = None
-    if store := store_from(settings, on_retry=instruments.storage_retried):
-        dependencies.append(ObservedStore(store, instruments))
-        report = reconciliation_report(DocumentStore(database), instruments)
+    documents = DocumentStore(database)
+    if stores := GroupStores.from_settings(
+        settings,
+        documents,
+        on_retry=instruments.storage_retried,
+        wrap=lambda store: ObservedStore(store, instruments),
+    ):
+        dependencies.append(stores)
+        report = reconciliation_report(documents, instruments)
     asyncio.run(_serve(dependencies, instruments, report))
 
 

@@ -17,7 +17,6 @@ read_key() {
   printf '%s' "$value"
 }
 key() { read_key "$secrets/$1"; }
-engine="$(key rag_s3_secret_key)"
 admin="$(key rag_s3_admin_secret_key)"
 
 # One identity for each trust group and role, limited to the group's own prefix. The roles are
@@ -45,13 +44,12 @@ done
 WEED_JWT_FILER_SIGNING_KEY="$(key objectstore_signing_key)"
 
 # Built at each start, in memory (/tmp is a tmpfs), so no second copy of the keys is kept.
-# The engine may read, write and list its bucket. The administrator creates it.
+# The application has no bucket-wide identity: every key is a trust group's, limited to its own
+# prefix. The administrator creates the bucket and is not given to any application process.
 (
   umask 077
   cat > "$identities" <<JSON
 {"identities": [
-  {"name": "rag-engine", "credentials": [{"accessKey": "rag-engine", "secretKey": "$engine"}],
-   "actions": ["Read:$bucket", "Write:$bucket", "List:$bucket"]},
   {"name": "rag-admin", "credentials": [{"accessKey": "rag-admin", "secretKey": "$admin"}],
    "actions": ["Admin"]}$group_identities
 ]}

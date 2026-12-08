@@ -17,10 +17,10 @@ from uuid import uuid4
 from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
-from rag_engine.apps.storage import ObservedStore, store_from
+from rag_engine.apps.storage import GroupStores, ObservedStore
 from rag_engine.engine.core.context import request_context
 from rag_engine.engine.core.documents import ReconciliationRun
-from rag_engine.engine.core.errors import ConflictError, EngineError
+from rag_engine.engine.core.errors import ConflictError, EngineError, StorageNotConfiguredError
 from rag_engine.engine.services.vault import DocumentVault
 
 log = logging.getLogger("rag_engine.reconcile")
@@ -36,6 +36,14 @@ async def reconcile_all(vault: DocumentVault, documents: DocumentStore) -> Recon
         except ConflictError:
             log.info("collection is in use; skipped", extra=extra)
             total = replace(total, skipped=total.skipped + 1)
+        except StorageNotConfiguredError as error:
+            # Nothing can have been stored for it. Content that is recorded but unreachable is not
+            # something to hide: that counts as a failure.
+            if await documents.referenced_object_keys(collection_id):
+                log.error("recorded content has no trust group", extra=extra | {"reason": error.detail})
+                total = replace(total, failed=total.failed + 1)
+            else:
+                log.info("collection has no trust group and no content; skipped", extra=extra)
         except EngineError as error:
             log.warning("collection could not be reconciled", extra=extra | {"reason": error.detail})
             total = replace(total, failed=total.failed + 1)
@@ -60,20 +68,25 @@ async def reconcile_all(vault: DocumentVault, documents: DocumentStore) -> Recon
 
 async def reconcile(settings: Settings) -> int:
     instruments = telemetry.configure(settings.otlp_endpoint, "rag-reconcile")
-    store = store_from(settings, on_retry=instruments.storage_retried)
-    if store is None:
+    database = runtime.database_from(settings)
+    documents = DocumentStore(database)
+    stores = GroupStores.from_settings(
+        settings,
+        documents,
+        on_retry=instruments.storage_retried,
+        wrap=lambda store: ObservedStore(store, instruments),
+    )
+    if stores is None:
         log.error("object storage is not configured")
         await instruments.close()
         return 1
-    database = runtime.database_from(settings)
     await database.open()
     try:
-        documents = DocumentStore(database)
-        total = await reconcile_all(DocumentVault(ObservedStore(store, instruments), documents), documents)
+        total = await reconcile_all(DocumentVault(stores, documents), documents)
         await documents.record_reconciliation(total)
     finally:
         await database.close()
-        await store.close()
+        await stores.close()
         await instruments.close()
     if total.missing:
         return 2

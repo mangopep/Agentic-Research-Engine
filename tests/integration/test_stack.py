@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+import trust_groups
 from local_secrets import create
 
 pytestmark = pytest.mark.stack
@@ -48,6 +49,7 @@ COMPOSE = (
 def secret_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("stack") / "secrets"
     create(directory)
+    trust_groups.add(directory, "obs")  # the group the storage tests use
     ENVIRONMENT["COMPOSE_SECRETS_DIR"] = str(directory)
     return directory
 
@@ -258,13 +260,15 @@ STORAGE_ACTIVITY = """
 import asyncio, uuid
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import load_settings
-from rag_engine.apps.storage import ObservedStore, store_from
+from rag_engine.apps.storage import GroupStores, ObservedStore
+from rag_engine.engine.core.storage import StoreRole
 from pathlib import Path
 
 async def main():
     settings = load_settings(secrets_dir=Path("/run/secrets"))
     instruments = telemetry.configure(settings.otlp_endpoint, "rag-activity")
-    store = ObservedStore(store_from(settings), instruments)
+    stores = GroupStores(settings, None, wrap=lambda s: ObservedStore(s, instruments))
+    store = await stores.for_group("obs", StoreRole.READ_WRITE)
 
     async def content():
         yield b"observed" * 1000
@@ -282,13 +286,14 @@ async def main():
     except TimeoutError:
         pass
     await store.delete(stored.ref)
+    await stores.close()
     await instruments.close()
 
 asyncio.run(main())
 """
 
 MISSING_RECORD = """
-WITH c AS (INSERT INTO collections (name) VALUES ('observability') RETURNING id),
+WITH c AS (INSERT INTO collections (name, trust_group) VALUES ('observability', 'obs') RETURNING id),
 d AS (INSERT INTO documents (collection_id, source, external_id)
       SELECT id, 'test', 'gone' FROM c RETURNING id, collection_id)
 INSERT INTO document_versions (document_id, content_hash, parser_version, chunker_version, object_key)
@@ -314,9 +319,7 @@ def run_to_exit(expect: tuple[int, ...], *arguments: str) -> str:
 
 
 def reconcile(*expect: int) -> str:
-    return run_to_exit(
-        expect, "worker", "python", "-m", "rag_engine.apps.reconcile", "--secrets-dir", "/run/secrets"
-    )
+    return run_to_exit(expect, "reconcile")
 
 
 def sql(statement: str) -> str:
@@ -396,7 +399,7 @@ def test_storage_work_goes_on_without_the_collector_and_nothing_leaks_secrets(
     finally:
         compose("--profile=observability", "start", "otel-collector")
     logs = compose("--profile=observability", "--profile=traces", "logs", "--no-color")
-    for path in secret_dir.iterdir():
+    for path in sorted(p for p in secret_dir.rglob("*") if p.is_file()):
         if path.name == "objectstore_ca" or path.name == "objectstore_tls_cert":
             continue  # public certificates
         value = path.read_text().strip()

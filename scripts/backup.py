@@ -46,8 +46,8 @@ class Stack:
         # Run as this user, so the files belong to whoever takes the backup.
         self.run(
             "run", "--rm", "--no-deps", f"--user={os.getuid()}:{os.getgid()}",
-            f"--volume={directory}:/backup", "worker",
-            "python", "-m", "rag_engine.apps.backup", "--secrets-dir", "/run/secrets", command, "/backup",
+            f"--volume={directory}:/backup", "restore" if command == "import" else "backup",
+            command, "/backup",
             stdout=subprocess.PIPE,
         )  # fmt: skip
 

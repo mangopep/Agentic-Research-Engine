@@ -23,16 +23,16 @@ def start(secrets: Path, identities: Path, groups: Path | None = None) -> subpro
     return subprocess.run(["/bin/sh", str(SCRIPT)], env=environment, capture_output=True, text=True)
 
 
-def test_credentials_are_private_and_the_engine_is_limited_to_its_bucket(tmp_path: Path) -> None:
+def test_credentials_are_private_and_no_identity_covers_the_whole_bucket(tmp_path: Path) -> None:
     create(tmp_path / "secrets")
     identities = tmp_path / "identities.json"
     done = start(tmp_path / "secrets", identities)
     assert done.returncode == 0, done.stderr
     assert identities.stat().st_mode & 0o777 == 0o600
     found = {item["name"]: item for item in json.loads(identities.read_text())["identities"]}
-    assert found["rag-engine"]["actions"] == [f"{a}:rag-documents" for a in ("Read", "Write", "List")]
+    assert set(found) == {"rag-admin"}  # no application identity until a group is added
     assert found["rag-admin"]["actions"] == ["Admin"]
-    for name, file in (("rag-engine", "rag_s3_secret_key"), ("rag-admin", "rag_s3_admin_secret_key")):
+    for name, file in (("rag-admin", "rag_s3_admin_secret_key"),):
         secret = (tmp_path / "secrets" / file).read_text()
         assert found[name]["credentials"] == [{"accessKey": name, "secretKey": secret}]
         assert secret not in done.stdout + done.stderr
@@ -42,7 +42,7 @@ def test_credentials_are_private_and_the_engine_is_limited_to_its_bucket(tmp_pat
 
 
 @pytest.mark.parametrize("value", ["", 'x", "actions": ["Admin"], "y": "', "two words"])
-@pytest.mark.parametrize("name", ["rag_s3_secret_key", "objectstore_signing_key"])
+@pytest.mark.parametrize("name", ["rag_s3_admin_secret_key", "objectstore_signing_key"])
 def test_a_key_that_could_alter_the_file_stops_the_start(tmp_path: Path, value: str, name: str) -> None:
     create(tmp_path / "secrets")
     target = tmp_path / "secrets" / name

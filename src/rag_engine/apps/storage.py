@@ -1,38 +1,135 @@
 """Wiring for object storage, and the spans and metrics around each operation."""
 
+import asyncio
 import time
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator
 from contextlib import aclosing, contextmanager
 from datetime import datetime
-from typing import TypeVar
+from pathlib import Path
+from typing import Any, Protocol, TypeVar
 from uuid import UUID
 
 from rag_engine.adapters.s3_store import S3ObjectStore
 from rag_engine.apps.config import ConfigurationError, Settings
 from rag_engine.apps.telemetry import Telemetry
-from rag_engine.engine.core.storage import ObjectRef, StoredObject
+from rag_engine.engine.core.errors import StorageNotConfiguredError
+from rag_engine.engine.core.storage import ObjectRef, ObjectStore, StoredObject, StoreRole, check_trust_group
 
 T = TypeVar("T")
 
 
-def store_from(
-    settings: Settings, *, admin: bool = False, on_retry: Callable[[], None] = lambda: None
-) -> S3ObjectStore | None:
-    """The configured store, or None when no endpoint is set."""
+def admin_store_from(settings: Settings) -> S3ObjectStore | None:
+    """The store with the administrator's key, for creating the bucket. Nothing else uses it."""
     if not settings.s3_endpoint:
         return None
-    key = settings.s3_admin_secret_key if admin else settings.s3_secret_key
+    key = settings.s3_admin_secret_key
     if key is None:
-        raise ConfigurationError("object storage needs a secret key")
+        raise ConfigurationError("object storage needs the administrator's secret key to create the bucket")
     return S3ObjectStore(
         endpoint=settings.s3_endpoint,
         bucket=settings.s3_bucket,
-        access_key=settings.s3_admin_access_key if admin else settings.s3_access_key,
+        access_key=settings.s3_admin_access_key,
         secret_key=key.get_secret_value(),
         timeout=settings.limits.connect_timeout_seconds,
-        on_retry=on_retry,
         ca_file=settings.s3_ca_file,
     )
+
+
+class TrustGroups(Protocol):
+    async def trust_group(self, collection_id: UUID) -> str: ...
+
+
+class GroupStores:
+    """Stores limited to one trust group and one role, made from the group's key files.
+
+    Keys are read again on each request, so a rotated key is used without a restart and a
+    revoked one stops being used. A missing key raises StorageNotConfiguredError: nothing falls
+    back to another group's key or to an administrator's.
+    """
+
+    name = "storage"
+
+    def __init__(
+        self,
+        settings: Settings,
+        groups: TrustGroups,
+        on_retry: Callable[[], None] = lambda: None,
+        wrap: Callable[[S3ObjectStore], ObjectStore] = lambda store: store,
+    ) -> None:
+        self._settings = settings
+        self._groups = groups
+        self._on_retry = on_retry
+        self._wrap = wrap
+        self._made: dict[tuple[str, StoreRole], tuple[str, ObjectStore]] = {}
+
+    @classmethod
+    def from_settings(cls, settings: Settings, groups: TrustGroups, **options: Any) -> "GroupStores | None":
+        """None when no endpoint is set. Raises ConfigurationError if keys are not configured."""
+        if not settings.s3_endpoint:
+            return None
+        if settings.s3_group_keys_dir is None:
+            raise ConfigurationError("object storage needs RAG_S3_GROUP_KEYS_DIR")
+        return cls(settings, groups, **options)
+
+    def _directory(self) -> Path:
+        if self._settings.s3_group_keys_dir is None:
+            raise ConfigurationError("object storage needs RAG_S3_GROUP_KEYS_DIR")
+        return self._settings.s3_group_keys_dir
+
+    def _secret(self, group: str, role: StoreRole) -> str:
+        directory = self._directory()
+        try:
+            secret = (directory / role.value / check_trust_group(group)).read_text().strip()
+        except FileNotFoundError:
+            raise StorageNotConfiguredError(f"trust group {group} has no {role.value} key") from None
+        if not secret:
+            raise StorageNotConfiguredError(f"trust group {group} has an empty {role.value} key")
+        return secret
+
+    async def for_group(self, group: str, role: StoreRole) -> ObjectStore:
+        secret = await asyncio.to_thread(self._secret, group, role)
+        current = self._made.get((group, role))
+        if current and current[0] == secret:
+            return current[1]
+        settings = self._settings
+        if not settings.s3_endpoint:
+            raise ConfigurationError("object storage needs RAG_S3_ENDPOINT")
+        store = self._wrap(
+            S3ObjectStore(
+                endpoint=settings.s3_endpoint,
+                bucket=settings.s3_bucket,
+                access_key=f"{group}-{role.value}",
+                secret_key=secret,
+                timeout=settings.limits.connect_timeout_seconds,
+                on_retry=self._on_retry,
+                ca_file=settings.s3_ca_file,
+                group=group,
+            )
+        )
+        self._made[(group, role)] = (secret, store)
+        if current:  # the key was rotated
+            await current[1].close()
+        return store
+
+    async def for_collection(self, collection_id: UUID, role: StoreRole) -> ObjectStore:
+        return await self.for_group(await self._groups.trust_group(collection_id), role)
+
+    async def open(self) -> None:
+        """Nothing to do: stores are made when first needed."""
+
+    async def check(self) -> None:
+        """Every group that has a key must answer to it. No groups is not a failure."""
+        directory = self._directory()
+        names = await asyncio.to_thread(
+            lambda: sorted(p.name for p in (directory / StoreRole.READ_WRITE.value).glob("*") if p.is_file())
+        )
+        for group in names:
+            await (await self.for_group(group, StoreRole.READ_WRITE)).check()
+
+    async def close(self) -> None:
+        made, self._made = self._made, {}
+        for _, store in made.values():
+            await store.close()
 
 
 class ObservedStore:
