@@ -40,7 +40,8 @@ A `Discovery` yields `DocumentRef`s. Only after the last one has been read does 
 | One date filter, `submittedDate`; `lastUpdatedDate` can only be sorted on | Two modes, below |
 | New articles appear in the API after midnight; no need to query more than once a day | Overlap of one day by default; schedule at most daily |
 | The API states no licence; the default is arXiv's non-exclusive licence, others are in OAI-PMH | `license` is recorded as missing (`None`), never guessed |
-| Metadata is CC0; storing and serving e-prints needs the holder's permission or a licence that allows it | **Open decision, below** |
+| Metadata is CC0; storing and serving e-prints needs the holder's permission or a licence that allows it | Decided by the [content rights policy](#content-rights) |
+| Full-content harvesting is "not permitted except by special arrangement" (OAI-PMH data policy) | Content is denied until the operator records an arrangement |
 | Contact arXiv before exceeding the limits | No bulk or parallel download is implemented |
 
 Not stated on the pages read, so verified by the live run or assumed conservatively: HTTPS support (assumed, same host), redirect behaviour (followed only within the allow-list, 3 hops), User-Agent (sent, generic), an empty-result example (a feed with zero results is valid), PDF-specific limits (the same 3 s rule is applied).
@@ -141,13 +142,58 @@ sequenceDiagram
 
 These are constructor arguments of `ArxivConfig` and `ClientConfig`. Wiring them into `RAG_*` settings belongs to the orchestration milestone.
 
-### Open decision: storing arXiv PDFs
+### Content rights
 
-arXiv's terms forbid storing and serving e-prints unless the copyright holder or the paper's licence allows it. The API does not state the licence. An ingestion that stores PDFs for retrieval therefore needs a policy: store only papers whose licence permits it (needs the OAI-PMH licence field, not implemented), store for private internal use only, or index without keeping the PDF. This is for the owner to decide before the ingestion milestone stores any arXiv PDF.
+The decision is in [record 0013](../adr/0013-content-rights-policy.md). The rule is that nothing is allowed unless the evidence and the policy both say so.
+
+```mermaid
+sequenceDiagram
+    participant O as Orchestrator (M04)
+    participant R as ContentRights
+    participant S as ArxivSource
+    participant A as arXiv OAI-PMH
+    participant D as PostgreSQL
+    participant X as Downstream sink
+    O->>R: authorize(source, ref)
+    alt stored decision is recent and current policy
+        R->>D: read
+    else
+        R->>S: licence_evidence(id, revision)
+        S->>A: GetRecord arXivRaw (after the 3 s line)
+        A-->>S: licence, versions, status
+        R->>R: policy.evaluate, compare with stored
+        R->>D: record decision, history, pending actions (one transaction)
+        R->>X: apply pending actions (idempotent)
+        R->>D: clear what was applied
+    end
+    R-->>O: decision, or ContentRightsError naming each refused use
+```
+
+**Evidence.** One OAI-PMH request per document revision gives the licence URI, the version list and whether the record is deleted. The licence is for the latest version. A record that does not exist, has no licence element, an empty one, repeated differing ones, or no usable version produces evidence that allows nothing.
+
+**Decision.** Each use (download, store, extract, embed, index, quote, redistribute, commercial) has its own answer, reasons and conditions. Full ingestion needs download, store, extract, embed and index. Answering with excerpts needs quote. A deployment that declares commercial use also needs the commercial right.
+
+| Licence | Full ingestion | Quote | Commercial | Conditions |
+|---|---|---|---|---|
+| CC0 | yes | yes | yes | none |
+| CC BY 3.0 / 4.0 | yes | yes | yes | attribution |
+| CC BY-SA 3.0 / 4.0 | yes | yes | yes | attribution; derived data that is shared carries the same licence |
+| CC BY-NC-SA 3.0 / 4.0 | yes | yes | **no** | attribution; non-commercial only; ShareAlike |
+| CC BY-NC-ND 3.0 / 4.0 | **no**: stored unchanged only | no | no | attribution; unchanged copies, non-commercial |
+| arXiv non-exclusive licence, assumed 1991-2003 licence | **no** | no | no | rights are arXiv's alone |
+| Missing, empty, conflicting, unrecognised, withdrawn, other revision | **no** | no | no | |
+
+Every "yes" additionally requires an arrangement with arXiv, because arXiv does not allow its content to be harvested without one. Without it, only metadata (CC0) and the link back to arXiv are kept.
+
+**Attribution.** For licences that require it the decision carries ready text: authors, title, canonical link, licence name, and a statement that changes are not endorsed. Show it wherever the document or an excerpt is shown. Links to full text must point to arXiv.
+
+**Change.** A decision older than a day, or made under another policy version, is verified again. A narrowed licence or a withdrawal produces the list of things to undo, which the orchestrator's sink applies idempotently: delete stored content, extracted text, embeddings, index entries, stop quoting (and invalidate cached answers that quote it), stop serving. The list is stored with the decision, so a crash cannot lose it.
+
+**Operator.** Record an arrangement with `RightsPolicy.with_arrangement("arxiv", "<reference>")`; the reference is kept with every decision made under it. Wiring this to configuration belongs to the ingestion milestone.
 
 ### Not covered by this milestone
 
-Orchestration, storing and registering versions, jobs, scheduling, shared rate limiting across processes, licence lookup, PDF parsing, OCR and cleaning. Interfaces for them are the contracts above.
+Orchestration, storing and registering versions, jobs, scheduling, shared rate limiting across processes, calling the rights gate and the deletion sink from ingestion, PDF parsing, OCR and cleaning. Interfaces for them are the contracts above.
 
 ### Contracts the next milestones build on
 
@@ -160,7 +206,7 @@ These are designed, not built. They say what M03 provides and what it expects.
 3. In each job, call `StreamingSource.open`, pass the stream to `DocumentVault.save` (which already verifies the digest while storing), and register the version with `observed_at` from the download and the revision and metadata from the reference. The collection needs a trust group (`require_storage` before accepting the job).
 4. Treat `RateLimitedError.retry_after_seconds` as the job's `run_after`, `DependencyFailedError` and `IntegrityError` as dead-letter reasons, and a `DiscoveryReport.rejected` entry as a quarantine record with its reason.
 5. Mark a version ready only after parsing and indexing succeed. A download is not success.
-6. Take the arXiv licence decision above before storing any arXiv PDF.
+6. Call `ContentRights.authorize` before downloading, and apply `finish_pending` through a sink that deletes stored content, chunks, embeddings, index entries and cached answers; schedule `revalidate` at least daily.
 
 **Scheduling (M05) must:**
 

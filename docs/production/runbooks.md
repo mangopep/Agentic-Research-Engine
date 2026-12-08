@@ -155,3 +155,21 @@ Restore refuses a database that holds collections, checks the dump against the m
 | Retention | Keep at least 7 daily backups | Manual; nothing deletes or rotates backups |
 
 If a restore fails, fix the cause and run it again against an empty database; copied objects are skipped over safely.
+
+## Rights narrowed or document withdrawn
+
+Reconciliation of rights found that a document's licence now allows less, or that arXiv withdrew it.
+
+1. The decision and its history are in `document_rights` and `rights_events`. `SELECT kind, licence_before, licence_after, revoked FROM rights_events WHERE external_id = '...' ORDER BY id`.
+2. Actions still to be applied are in `document_rights.pending_actions`. They are applied again by the next run of the deletion step; they are never dropped.
+3. If they stay pending, the downstream sink is failing: check its logs (`deletion propagation failed`). Fix the cause; do not clear the column by hand.
+4. Cached answers that quoted the document must be invalidated. A document that was quoted to users before the change cannot be recalled.
+
+## Content is refused for an arXiv paper
+
+`content-rights-denied` names each refused use and the reason.
+
+- "special arrangement": arXiv content is denied until an arrangement is recorded. This is expected by default.
+- "not recognised", "no licence", "not a usable URI", "more than one licence": the evidence is unusable; the paper is metadata-only. Do not edit the decision. If arXiv's record is wrong, ask the submitter or arXiv.
+- "verified for v2, not v1": the licence of an older revision was never verified. Use the newest revision.
+- A licence like CC BY-NC-ND: stored unchanged but not extracted, embedded or indexed.

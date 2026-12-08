@@ -80,6 +80,16 @@ Reviewed 8 December 2026 against the implementation and its real-service tests. 
 
 Not covered: the object store's operator, the administrator's key, a compromised application process or database, side channels, and tenant isolation (see decision record 0011).
 
+### Content rights
+
+| Threat | Control | Residual |
+|---|---|---|
+| Storing or serving content without the right to | Deny by default; separate answer per use; arXiv content denied without a recorded arrangement; checked before download | The licence table is an engineering reading, not legal advice |
+| A licence misread from damaged or hostile data | Evidence statuses; strict URI normalisation; unrecognised means denied; damaged stored decisions are errors | An arXiv record that is wrong is trusted as sent |
+| A licence for one revision applied to another | Decisions are per revision; evidence for another revision denies | Older revisions rely on what was verified earlier |
+| Rights removed but copies remain | Pending actions recorded with the decision, applied idempotently, cleared after | Answers already given cannot be recalled; the sink is M04's |
+| Source unreachable, so rights unknown | Error propagates; stored decision keeps governing; nothing is allowed on failure | A long outage blocks ingestion |
+
 ## Findings without a fix
 
 The application image is built on Debian. At release 0.1.0 it had 13 distinct HIGH CVEs with no fixed package. The release gate blocks only findings that have a fix. Each was [assessed](vulnerabilities.md).
