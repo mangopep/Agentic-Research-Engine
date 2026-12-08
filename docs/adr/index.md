@@ -15,6 +15,7 @@
 | [0009](0009-enforced-package-boundaries.md) | Enforced boundaries in one package | Accepted | Implemented. |
 | [0010](0010-object-storage.md) | SeaweedFS for local object storage | Accepted | Single node. |
 | [0011](0011-collection-isolation-in-storage.md) | A second barrier between collections in object storage | Accepted | Implemented for trust groups; not tenant isolation. |
+| [0014](0014-pmc-as-the-first-full-text-source.md) | PubMed Central Open Access as the first full-text source | Accepted | Adapter and live run done; biomedical domain only. |
 | [0013](0013-content-rights-policy.md) | A content rights policy decides what may be done with a document | Accepted | Policy, evidence and store done; not yet enforced by ingestion. |
 | [0012](0012-source-adapter-contracts.md) | Source adapters declare capabilities | Accepted | Local directory and arXiv. |
 
