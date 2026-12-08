@@ -157,10 +157,15 @@ class ArxivClient:
         await self._http.aclose()
 
     async def get_bytes(
-        self, url: str, params: Mapping[str, str] | None = None, *, kind: str = "api"
+        self,
+        url: str,
+        params: Mapping[str, str] | None = None,
+        *,
+        kind: str = "api",
+        accept: str = "application/atom+xml",
     ) -> bytes:
         """A small response, read whole, within `max_api_bytes`."""
-        async with self.stream(url, params, kind=kind, accept="application/atom+xml") as opened:
+        async with self.stream(url, params, kind=kind, accept=accept) as opened:
             body = bytearray()
             try:
                 async with asyncio.timeout_at(opened.deadline):

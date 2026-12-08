@@ -31,6 +31,7 @@ import httpx
 
 from rag_engine.adapters.arxiv.atom import Entry, Page, parse_page
 from rag_engine.adapters.arxiv.client import ArxivClient, Observer, Opened
+from rag_engine.adapters.arxiv.oai import OAI_URL, evidence_from, parse_record
 from rag_engine.engine.core.errors import (
     DeadlineExceededError,
     DependencyUnavailableError,
@@ -38,6 +39,7 @@ from rag_engine.engine.core.errors import (
     InvalidInputError,
     PayloadTooLargeError,
 )
+from rag_engine.engine.core.rights import LicenceEvidence
 from rag_engine.engine.core.sources import Checkpoint, Discovery, DiscoveryReport, DocumentRef
 
 log = logging.getLogger("rag_engine.sources.arxiv")
@@ -128,6 +130,7 @@ class Endpoints:
 
     api: str = API_URL
     pdf: str = PDF_URL
+    oai: str = OAI_URL
 
 
 class ArxivSource:
@@ -287,6 +290,23 @@ class ArxivSource:
         if not complete or (run.truncated and state):
             return previous
         return Checkpoint(self.name, json.dumps(new, sort_keys=True))
+
+    # --- rights ----------------------------------------------------------------------------
+
+    async def licence_evidence(self, external_id: str, revision: str | None = None) -> LicenceEvidence:
+        """What arXiv states about the licence, for the latest revision. One OAI-PMH request.
+
+        The evidence names the revision it is about; the caller asks the policy about the revision it
+        wants, so a licence verified for v2 is never applied to v1."""
+        if not _ID.fullmatch(external_id):
+            raise InvalidInputError("not an arXiv identifier")
+        params = {
+            "verb": "GetRecord",
+            "identifier": f"oai:arXiv.org:{external_id}",
+            "metadataPrefix": "arXivRaw",
+        }
+        data = await self._client.get_bytes(self._endpoints.oai, params, kind="oai", accept="text/xml")
+        return evidence_from(external_id, parse_record(data), datetime.now(UTC))
 
     # --- download --------------------------------------------------------------------------
 

@@ -25,7 +25,7 @@ import httpx
 
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError
 
-DEFAULT_HOSTS = frozenset({"export.arxiv.org", "arxiv.org"})
+DEFAULT_HOSTS = frozenset({"export.arxiv.org", "arxiv.org", "oaipmh.arxiv.org"})
 
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 IpCheck = Callable[[str], bool]
