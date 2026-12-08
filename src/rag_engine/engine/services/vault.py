@@ -111,7 +111,11 @@ class DocumentVault:
             for key in sorted(live - present.keys())
             if await store.stat(ObjectRef(collection_id, key.rsplit("/", 1)[1])) is None
         ]
-        candidates = [stored for stored in present.values() if stored.modified_at <= cutoff]
+        # A deleted document keeps its content for the grace period, counted from deletion.
+        retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
+        # Old and unreferenced in this snapshot. A referenced object can only become unreferenced
+        # later, which is the safe direction: it is kept until the next pass.
+        candidates = [s for s in present.values() if s.modified_at <= cutoff and s.ref.key not in retained]
         cleanup = await self._registry.pending_cleanup_group(collection_id) is not None
         removed: tuple[str, ...] = ()
         if candidates or cleanup:  # only deleting needs the collection to itself

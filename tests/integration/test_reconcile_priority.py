@@ -19,6 +19,7 @@ import json
 import os
 import statistics
 import time
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -96,9 +97,20 @@ def test_a_continuously_written_collection_is_reconciled_within_three_attempts_e
         baseline = [seconds for _, seconds in samples]
         baseline_end = time.monotonic()
 
+        writer_store = await stores.for_collection(collection, StoreRole.READ_WRITE)
+
+        async def add_orphans() -> None:
+            for _ in range(30):
+
+                async def one() -> AsyncIterator[bytes]:
+                    yield os.urandom(500) + uuid4().bytes
+
+                await writer_store.put(collection, one())
+
         # Control: without a request, how often is the collection free at the moment it is tried?
         starved = 0
         for _ in range(CONTROL_TRIALS):
+            await add_orphans()
             try:
                 await reconciler.reconcile(collection)
             except ConflictError:
@@ -107,6 +119,9 @@ def test_a_continuously_written_collection_is_reconciled_within_three_attempts_e
 
         attempts_used: list[int] = []
         for _ in range(TRIALS):
+            # Objects of failed saves: stored, never recorded. Each is old enough to delete, so every
+            # reconciliation has to take the collection to itself in order to remove them.
+            await add_orphans()
             for attempt in range(1, ATTEMPTS + 1):
                 began = time.monotonic()
                 try:
