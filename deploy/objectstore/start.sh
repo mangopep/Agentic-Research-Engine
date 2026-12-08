@@ -3,6 +3,9 @@
 # server and telemetry are off. Keys and certificates come from mounted secrets. The S3 port
 # serves TLS only, and objects are encrypted with a master key that is not on the data volume.
 set -eu
+# The name checks below use character ranges; in a UTF-8 locale some shells make a-z match capitals.
+LC_ALL=C
+export LC_ALL
 secrets="${SECRETS_DIR:-/run/secrets}"
 bucket="${BUCKET:-rag-documents}"
 identities="${IDENTITIES_FILE:-/tmp/identities.json}"
