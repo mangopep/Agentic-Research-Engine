@@ -149,6 +149,46 @@ arXiv's terms forbid storing and serving e-prints unless the copyright holder or
 
 Orchestration, storing and registering versions, jobs, scheduling, shared rate limiting across processes, licence lookup, PDF parsing, OCR and cleaning. Interfaces for them are the contracts above.
 
+### Contracts the next milestones build on
+
+These are designed, not built. They say what M03 provides and what it expects.
+
+**Ingestion (M04) must:**
+
+1. Read a `Discovery` to its end, register each `DocumentRef` as a job whose idempotency key is `source:external_id:revision`, and only then store the checkpoint, in the same transaction as the jobs (jobs and checkpoint are both PostgreSQL).
+2. Keep one checkpoint row per (source, configuration fingerprint), updated under a lock so that two concurrent discoveries cannot both advance it; the loser reads the winner's checkpoint.
+3. In each job, call `StreamingSource.open`, pass the stream to `DocumentVault.save` (which already verifies the digest while storing), and register the version with `observed_at` from the download and the revision and metadata from the reference. The collection needs a trust group (`require_storage` before accepting the job).
+4. Treat `RateLimitedError.retry_after_seconds` as the job's `run_after`, `DependencyFailedError` and `IntegrityError` as dead-letter reasons, and a `DiscoveryReport.rejected` entry as a quarantine record with its reason.
+5. Mark a version ready only after parsing and indexing succeed. A download is not success.
+6. Take the arXiv licence decision above before storing any arXiv PDF.
+
+**Scheduling (M05) must:**
+
+1. Run at most one discovery per source at a time, and share one request line across every process that talks to arXiv (a lease or a single worker pool), because the limit is per operator, not per process.
+2. Schedule arXiv discovery at most daily. Backfills are windows of `submitted_from` to `submitted_to`, run one after another, each resumable by its checkpoint.
+3. Be thin: a DAG task calls the same function the worker calls, and holds no source logic.
+
+**Provided by M03 for both:** the contracts in `engine/core/sources.py`, `ArxivSource`, `ArxivClient` with its observer, and the metrics `rag.source.*`. `rag.source.checkpoint.age` is set by the orchestrator, which knows when it last stored a checkpoint.
+
+### Requirements traceability (arXiv source)
+
+| Requirement | Evidence |
+|---|---|
+| Real arXiv discovery against the official interface | Live acceptance run (see the progress record); controlled-server tests for the same behaviours |
+| Pagination, empty pages, drift, short pages | `test_arxiv_source`: first run, drift, empty and short pages |
+| Metadata validated, missing is not empty, no invented licence | `test_arxiv_atom`: normalisation, rejection reasons, missing versus empty abstract, no licence field |
+| Revisions and duplicate records | `test_arxiv_source`: new revision after a checkpoint, repeats in one run |
+| Incremental discovery and checkpoint semantics | `test_arxiv_source`: overlap, truncation, interrupted runs, other query, damaged and foreign checkpoints |
+| Backfill and resumption | `test_arxiv_source`: resume after a cut, documented date filter, oversized window |
+| Secure, bounded, integrity-checked download | `test_arxiv_download`, `test_arxiv_http` (real TLS): type, signature, size, announced length, truncation, reset, 64 MiB streamed in bounded memory |
+| SSRF, redirects, DNS rebinding, TLS | `test_arxiv_net` (policy, address classes with property tests, pinned connection), `test_arxiv_client` (redirects), `test_arxiv_http` (untrusted certificate sends nothing) |
+| Rate limits, Retry-After, retry budget, deadlines | `test_arxiv_client`, `test_arxiv_http` |
+| Cancellation and the single request line | `test_arxiv_download`, `test_arxiv_client` |
+| Hostile XML | `test_arxiv_atom` (entity expansion, external entities, DTDs refused) |
+| One contract for several sources | `test_source_contract` (local directory and arXiv) |
+| Telemetry is emitted and low-cardinality | `test_source_telemetry` (values read back from a metric reader) |
+| Storage and database integration, end to end | **Depends on M04**; not claimed here |
+
 ## Pipeline
 
 ```mermaid
