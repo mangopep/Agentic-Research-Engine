@@ -114,6 +114,8 @@ soak-storage: ## Run mixed storage load with injected faults for MINUTES (defaul
 
 memory-storage: ## Measure the object store's memory over repeating load (needs Docker; about 30 minutes)
 	$(UV_RUN) python scripts/memory_trend_storage.py
+live-ingest: ## Ingest real PMC articles into the real stack (needs Docker and network)
+	$(UV_RUN) python scripts/live_ingest.py $(MAX)
 
 image: ## Build the project images for this machine
 	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
