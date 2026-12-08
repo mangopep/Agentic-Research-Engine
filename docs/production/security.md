@@ -64,6 +64,22 @@ Protection from a malicious operator or host administrator, and multi-tenant iso
 
 Controls, remaining risks and the SeaweedFS advisory review are on the [object storage page](../design/storage.md#security).
 
+### Storage trust groups: review
+
+Reviewed 8 December 2026 against the implementation and its real-service tests. See [Trust groups](../design/storage.md#trust-groups).
+
+| Threat | Control | Evidence | Residual |
+|---|---|---|---|
+| A stolen worker key reads every collection | One key per group and role, limited by the store to `bucket/<group>/*`; no bucket-wide application identity | Cross-group get, head, delete, put, list, batch delete, multipart and copy refused with 403 | Everything inside the group |
+| A collection reaches storage it was not given | No group means no access; no default or fallback key; group read from the collection row inside the lock; assignment checks the key works | Unassigned, unknown-group and revoked-key tests | A defect in the application's choice of group |
+| Reconciliation or backup used to write or delete | Separate roles; each Compose service mounts only its role's files; export uses the read-only key | Read-only key refused put and delete | `rw` and `maint` have equal power in SeaweedFS |
+| A key stays valid after rotation or revocation | Applications re-read files on every request; the store must restart | Old key refused after restart | Old keys work until the store restarts |
+| Unrecorded privileged change | Key changes are refused unless recorded first; assignment and reassignment are audited | Unit and integration tests | The audit table is not tamper-proof against a database administrator |
+| Content lost or exposed while moving a collection | Copy, verify digest, switch, then delete; old copy kept unless the new one holds the object; exclusive lock | Failure injection before and after the switch; concurrent save and reassign refused | A failed rollback leaves an abandoned copy until the move is repeated |
+| Backup directory read by others | Directory 0700, files 0600 | Not encrypted by the engine | Operator must encrypt it |
+
+Not covered: the object store's operator, the administrator's key, a compromised application process or database, side channels, and tenant isolation (see decision record 0011).
+
 ## Findings without a fix
 
 The application image is built on Debian. At release 0.1.0 it had 13 distinct HIGH CVEs with no fixed package. The release gate blocks only findings that have a fix. Each was [assessed](vulnerabilities.md).
