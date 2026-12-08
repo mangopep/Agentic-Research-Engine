@@ -1,0 +1,450 @@
+"""What a document's rights allow, decided the same way for every source.
+
+A source supplies *evidence* about a document revision: the licence it states, where that came
+from and when it was checked. A versioned *policy* turns the evidence into a *decision* with a
+separate answer for each use. The rule throughout is that nothing is allowed by default:
+missing, malformed, conflicting, unrecognised or withdrawn evidence, and licences that grant
+nothing to third parties, deny every use of the content. Only descriptive metadata and the link
+back to the source can survive, and only where the source's terms allow it.
+
+This is an engineering policy, not legal advice. Its table of licences is data with a version,
+meant to be reviewed by whoever is responsible for the deployment.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from urllib.parse import urlsplit
+
+from rag_engine.engine.core.errors import ContentRightsError, InvalidInputError
+
+POLICY_VERSION = "2026-12-08.1"
+MAX_URI_CHARS = 300
+
+
+class Use(StrEnum):
+    DOWNLOAD = "download"
+    STORE = "store"
+    EXTRACT = "extract"
+    EMBED = "embed"
+    INDEX = "index"
+    QUOTE = "quote"
+    REDISTRIBUTE = "redistribute"
+    COMMERCIAL = "commercial"
+
+
+# Reading a document into the engine needs all of these. Answering with excerpts also needs QUOTE.
+FULL_INGESTION = (Use.DOWNLOAD, Use.STORE, Use.EXTRACT, Use.EMBED, Use.INDEX)
+
+
+class EvidenceStatus(StrEnum):
+    KNOWN = "known"  # exactly one well-formed licence reference
+    MISSING = "missing"  # the source said nothing about a licence
+    MALFORMED = "malformed"  # something is there, but it is not a usable reference
+    CONFLICTING = "conflicting"  # more than one different licence for the same revision
+    UNVERIFIED_REVISION = "unverified-revision"  # the evidence is about another revision
+    WITHDRAWN = "withdrawn"  # the source says the document was withdrawn or deleted
+
+
+@dataclass(frozen=True)
+class Credit:
+    """What a person needs in order to credit the work."""
+
+    title: str
+    authors: tuple[str, ...]
+    source_url: str | None
+
+
+@dataclass(frozen=True)
+class LicenceEvidence:
+    source: str
+    external_id: str
+    revision: str | None  # the revision this evidence is about; None if the source has no revisions
+    status: EvidenceStatus
+    licence_uris: tuple[str, ...]  # exactly as the source gave them
+    provenance: str  # where it came from, for example "arXiv OAI-PMH GetRecord arXivRaw"
+    verified_at: datetime
+    credit: Credit | None = None
+
+    def __post_init__(self) -> None:
+        if self.verified_at.tzinfo is None:
+            raise InvalidInputError("verified_at needs a time zone")
+
+
+@dataclass(frozen=True)
+class SourceTerms:
+    """What a source's own terms say, apart from any one document's licence."""
+
+    source: str
+    metadata_licence: str | None  # licence of descriptive metadata; None: no grant
+    # "per-licence": the document's licence decides. "arrangement-required": the source forbids
+    # harvesting its content unless an arrangement exists. "denied": never.
+    full_content: str = "per-licence"
+    arrangement: str | None = None  # the operator's reference to such an arrangement
+    link_back_required: bool = False  # links to content must point to the source
+
+
+@dataclass(frozen=True)
+class Permission:
+    allowed: bool
+    reasons: tuple[str, ...] = ()
+    conditions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Grant:
+    name: str
+    uris: tuple[str, ...]  # normalised forms (see `normalise_uri`)
+    allowed: frozenset[Use]
+    attribution: bool
+    conditions: Mapping[Use, tuple[str, ...]] = field(default_factory=dict)
+    note: str = ""
+
+
+ALL = frozenset(Use)
+_SA = "if derived data is shared, it carries the same licence (ShareAlike)"
+_NC = "non-commercial purposes only"
+
+
+def _grant(
+    name: str, uris: tuple[str, ...], allowed: Collection[Use], attribution: bool, **kw: object
+) -> Grant:
+    return Grant(name, uris, frozenset(allowed), attribution, **kw)  # type: ignore[arg-type]
+
+
+LICENCES: tuple[Grant, ...] = (
+    _grant(
+        "CC0 1.0",
+        (
+            "creativecommons.org/publicdomain/zero/1.0",
+            "creativecommons.org/share-your-work/public-domain/cc0",
+        ),
+        ALL,
+        False,
+    ),
+    _grant("CC BY 4.0", ("creativecommons.org/licenses/by/4.0",), ALL, True),
+    _grant("CC BY 3.0", ("creativecommons.org/licenses/by/3.0",), ALL, True),
+    _grant(
+        "CC BY-SA 4.0",
+        ("creativecommons.org/licenses/by-sa/4.0",),
+        ALL,
+        True,
+        conditions={Use.REDISTRIBUTE: (_SA,), Use.EMBED: (_SA,), Use.INDEX: (_SA,), Use.EXTRACT: (_SA,)},
+    ),
+    _grant(
+        "CC BY-SA 3.0",
+        ("creativecommons.org/licenses/by-sa/3.0",),
+        ALL,
+        True,
+        conditions={Use.REDISTRIBUTE: (_SA,), Use.EMBED: (_SA,), Use.INDEX: (_SA,), Use.EXTRACT: (_SA,)},
+    ),
+    _grant(
+        "CC BY-NC-SA 4.0",
+        ("creativecommons.org/licenses/by-nc-sa/4.0",),
+        ALL - {Use.COMMERCIAL},
+        True,
+        conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL} | {Use.REDISTRIBUTE: (_NC, _SA)},
+    ),
+    _grant(
+        "CC BY-NC-SA 3.0",
+        ("creativecommons.org/licenses/by-nc-sa/3.0",),
+        ALL - {Use.COMMERCIAL},
+        True,
+        conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL} | {Use.REDISTRIBUTE: (_NC, _SA)},
+    ),
+    # NoDerivatives: copying and sharing unchanged is allowed. Whether text extraction, embeddings
+    # or an index are adaptations is not settled, so they are denied rather than assumed.
+    _grant(
+        "CC BY-NC-ND 4.0",
+        ("creativecommons.org/licenses/by-nc-nd/4.0",),
+        {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE},
+        True,
+        conditions=dict.fromkeys((Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE), (_NC, "unchanged copies only")),
+        note="NoDerivatives: extraction, embedding, indexing and quotation are not granted",
+    ),
+    _grant(
+        "CC BY-NC-ND 3.0",
+        ("creativecommons.org/licenses/by-nc-nd/3.0",),
+        {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE},
+        True,
+        conditions=dict.fromkeys((Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE), (_NC, "unchanged copies only")),
+        note="NoDerivatives: extraction, embedding, indexing and quotation are not granted",
+    ),
+    # The licence a submitter gives arXiv grants rights to arXiv only; third parties get none.
+    _grant(
+        "arXiv non-exclusive distribution licence 1.0",
+        ("arxiv.org/licenses/nonexclusive-distrib/1.0",),
+        (),
+        False,
+        note="grants rights to arXiv only; reuse needs the copyright holder's permission",
+    ),
+    _grant(
+        "arXiv assumed licence 1991-2003",
+        ("arxiv.org/licenses/assumed-1991-2003",),
+        (),
+        False,
+        note="treated like the non-exclusive licence",
+    ),
+)
+
+ARXIV_TERMS = SourceTerms(
+    source="arxiv",
+    metadata_licence="creativecommons.org/publicdomain/zero/1.0",  # CC0, per the terms of use
+    full_content="arrangement-required",  # "not permitted except by special arrangement"
+    link_back_required=True,  # "links to download full-text should point back to arXiv.org"
+)
+
+
+def normalise_uri(uri: str) -> str | None:
+    """`host/path` without scheme, `www.`, query, fragment or trailing slash; None if not usable."""
+    if not uri or len(uri) > MAX_URI_CHARS or any(ord(c) < 0x21 or ord(c) > 0x7E for c in uri):
+        return None
+    parts = urlsplit(uri.strip())
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+        return None
+    host = parts.hostname.lower().removeprefix("www.")
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return None
+    return f"{host}{parts.path.rstrip('/')}".lower()
+
+
+@dataclass(frozen=True)
+class RightsDecision:
+    source: str
+    external_id: str
+    revision: str | None
+    status: EvidenceStatus
+    licence_uri: str | None  # normalised, only when the evidence was known and recognised
+    licence_name: str | None
+    permissions: Mapping[Use, Permission]
+    metadata: Permission  # keep and show descriptive metadata
+    link: Permission  # keep and show the canonical link
+    attribution: str | None
+    link_back_required: bool
+    provenance: str
+    verified_at: datetime
+    evaluated_at: datetime
+    policy_version: str
+    arrangement: str | None = None
+
+    def allows(self, *uses: Use) -> bool:
+        return all(self.permissions[use].allowed for use in uses)
+
+    def require(self, *uses: Use) -> None:
+        """Raise ContentRightsError naming each refused use and why."""
+        refused = [use for use in uses if not self.permissions[use].allowed]
+        if refused:
+            reasons = "; ".join(f"{u.value}: {' '.join(self.permissions[u].reasons)}" for u in refused)
+            raise ContentRightsError(f"the rights do not allow it ({reasons})")
+
+    @property
+    def fingerprint(self) -> str:
+        """Changes when what is allowed, on what terms, or under which licence, changes."""
+        body = {
+            "status": self.status.value,
+            "licence": self.licence_uri,
+            "permissions": {
+                u.value: [p.allowed, sorted(p.conditions)] for u, p in sorted(self.permissions.items())
+            },
+            "metadata": self.metadata.allowed,
+            "link": self.link.allowed,
+            "attribution": self.attribution,
+            "policy": self.policy_version,
+        }
+        return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+class RightsPolicy:
+    def __init__(
+        self,
+        terms: Collection[SourceTerms] = (ARXIV_TERMS,),
+        licences: Collection[Grant] = LICENCES,
+        version: str = POLICY_VERSION,
+    ) -> None:
+        self.version = version
+        self._licences = tuple(licences)
+        self._terms = {t.source: t for t in terms}
+        self._grants = {uri: grant for grant in self._licences for uri in grant.uris}
+
+    def with_arrangement(self, source: str, reference: str) -> "RightsPolicy":
+        """The operator records that an arrangement with the source allows harvesting its content."""
+        if not reference.strip():
+            raise InvalidInputError("name the arrangement")
+        terms = self._terms[source]
+        changed = SourceTerms(
+            terms.source,
+            terms.metadata_licence,
+            terms.full_content,
+            reference.strip(),
+            terms.link_back_required,
+        )
+        others = [t for name, t in self._terms.items() if name != source]
+        return RightsPolicy((*others, changed), self._licences, self.version)
+
+    def evaluate(
+        self, evidence: LicenceEvidence, now: datetime | None = None, revision_asked: str | None = None
+    ) -> RightsDecision:
+        now = now or datetime.now(UTC)
+        terms = self._terms.get(evidence.source)
+        status, reasons = self._status(evidence, revision_asked)
+        grant = None
+        uri = None
+        if status is EvidenceStatus.KNOWN:
+            uri = normalise_uri(evidence.licence_uris[0])
+            grant = self._grants.get(uri or "")
+            if grant is None:
+                reasons = [f"the licence {evidence.licence_uris[0][:100]} is not recognised"]
+        content_reasons = list(reasons)
+        if terms is None:
+            content_reasons.append(f"no terms are known for the source {evidence.source}")
+        elif terms.full_content == "denied":
+            content_reasons.append("the source does not allow its content to be harvested")
+        elif terms.full_content == "arrangement-required" and not terms.arrangement:
+            content_reasons.append(
+                "the source allows harvesting its content only by special arrangement, and none is recorded"
+            )
+        permissions: dict[Use, Permission] = {}
+        for use in Use:
+            if content_reasons:
+                permissions[use] = Permission(False, tuple(content_reasons))
+            elif grant is None:
+                permissions[use] = Permission(False, ("no usable licence",))
+            elif use in grant.allowed:
+                conditions = grant.conditions.get(use, ())
+                if terms is not None and terms.arrangement:
+                    conditions = (*conditions, f"under arrangement: {terms.arrangement}")
+                permissions[use] = Permission(True, (f"allowed by {grant.name}",), conditions)
+            else:
+                why = grant.note or f"{grant.name} does not grant it"
+                permissions[use] = Permission(False, (why,))
+        metadata = self._metadata(terms, status)
+        link = Permission(True, ("a link back to the source",))
+        return RightsDecision(
+            source=evidence.source,
+            external_id=evidence.external_id,
+            # The decision is about the revision that was asked for, which may differ from the one
+            # the evidence describes. Keying it by the evidence's revision would let a denial for an
+            # old revision overwrite the decision for the newer one.
+            revision=revision_asked if revision_asked is not None else evidence.revision,
+            status=status,
+            licence_uri=uri if grant else None,
+            licence_name=grant.name if grant else None,
+            permissions=permissions,
+            metadata=metadata,
+            link=link,
+            attribution=self._attribution(grant, evidence) if grant and grant.attribution else None,
+            link_back_required=bool(terms and terms.link_back_required),
+            provenance=evidence.provenance,
+            verified_at=evidence.verified_at,
+            evaluated_at=now,
+            policy_version=self.version,
+            arrangement=terms.arrangement if terms else None,
+        )
+
+    def _status(
+        self, evidence: LicenceEvidence, revision_asked: str | None
+    ) -> tuple[EvidenceStatus, list[str]]:
+        if evidence.status is not EvidenceStatus.KNOWN:
+            return evidence.status, [f"the licence evidence is {evidence.status.value}"]
+        if revision_asked is not None and evidence.revision != revision_asked:
+            return EvidenceStatus.UNVERIFIED_REVISION, [
+                f"the licence was verified for {evidence.revision}, not {revision_asked}"
+            ]
+        uris = evidence.licence_uris
+        normalised = {normalise_uri(u) for u in uris}
+        if not uris:
+            return EvidenceStatus.MISSING, ["the source states no licence"]
+        if None in normalised:
+            return EvidenceStatus.MALFORMED, ["the licence reference is not a usable URI"]
+        if len(normalised) > 1:
+            return EvidenceStatus.CONFLICTING, ["the source states more than one licence"]
+        return EvidenceStatus.KNOWN, []
+
+    @staticmethod
+    def _metadata(terms: SourceTerms | None, status: EvidenceStatus) -> Permission:
+        if terms is None or terms.metadata_licence is None:
+            return Permission(False, ("the source grants no use of its metadata",))
+        return Permission(True, (f"metadata is under {terms.metadata_licence}",))
+
+    @staticmethod
+    def _attribution(grant: Grant, evidence: LicenceEvidence) -> str:
+        credit = evidence.credit
+        who = ", ".join(credit.authors) if credit and credit.authors else "the authors"
+        title = f"“{credit.title}”" if credit and credit.title else "the work"
+        where = f", {credit.source_url}" if credit and credit.source_url else ""
+        return (
+            f"{who}, {title}{where}. Licensed under {grant.name}; "
+            "changes, if any, are not endorsed by the authors."
+        )
+
+
+class ChangeKind(StrEnum):
+    NEW = "new"
+    UNCHANGED = "unchanged"
+    WIDENED = "widened"  # more is allowed than before
+    NARROWED = "narrowed"  # something previously allowed no longer is
+    CHANGED = "changed"  # the licence or terms differ, with no use lost
+    WITHDRAWN = "withdrawn"
+
+
+class Action(StrEnum):
+    """What must be undone downstream when a use is no longer allowed. Each is idempotent."""
+
+    DELETE_STORED_CONTENT = "delete-stored-content"
+    DELETE_EXTRACTED_TEXT = "delete-extracted-text"
+    DELETE_EMBEDDINGS = "delete-embeddings"
+    REMOVE_FROM_INDEX = "remove-from-index"
+    STOP_QUOTING = "stop-quoting"  # also invalidate cached answers that quote it
+    STOP_SERVING = "stop-serving"  # no redistribution of the content
+    DISABLE_COMMERCIAL = "disable-commercial-use"
+
+
+_UNWIND = {
+    Use.DOWNLOAD: (Action.DELETE_STORED_CONTENT,),
+    Use.STORE: (Action.DELETE_STORED_CONTENT,),
+    Use.EXTRACT: (Action.DELETE_EXTRACTED_TEXT, Action.DELETE_EMBEDDINGS, Action.REMOVE_FROM_INDEX),
+    Use.EMBED: (Action.DELETE_EMBEDDINGS, Action.REMOVE_FROM_INDEX),
+    Use.INDEX: (Action.REMOVE_FROM_INDEX,),
+    Use.QUOTE: (Action.STOP_QUOTING,),
+    Use.REDISTRIBUTE: (Action.STOP_SERVING,),
+    Use.COMMERCIAL: (Action.DISABLE_COMMERCIAL,),
+}
+
+
+@dataclass(frozen=True)
+class RightsChange:
+    kind: ChangeKind
+    revoked: frozenset[Use]
+    granted: frozenset[Use]
+    licence_before: str | None
+    licence_after: str | None
+
+    @property
+    def actions(self) -> tuple[Action, ...]:
+        """Everything to undo downstream, without repeats, most derived data first."""
+        order = list(Action)
+        wanted = {a for use in self.revoked for a in _UNWIND[use]}
+        return tuple(a for a in order if a in wanted)
+
+
+def compare(before: RightsDecision | None, after: RightsDecision) -> RightsChange:
+    allowed_after = frozenset(u for u, p in after.permissions.items() if p.allowed)
+    if before is None:
+        return RightsChange(ChangeKind.NEW, frozenset(), allowed_after, None, after.licence_uri)
+    allowed_before = frozenset(u for u, p in before.permissions.items() if p.allowed)
+    revoked, granted = allowed_before - allowed_after, allowed_after - allowed_before
+    if after.status is EvidenceStatus.WITHDRAWN and before.status is not EvidenceStatus.WITHDRAWN:
+        kind = ChangeKind.WITHDRAWN
+    elif revoked:
+        kind = ChangeKind.NARROWED
+    elif granted:
+        kind = ChangeKind.WIDENED
+    elif before.fingerprint != after.fingerprint:
+        kind = ChangeKind.CHANGED
+    else:
+        kind = ChangeKind.UNCHANGED
+    return RightsChange(kind, revoked, granted, before.licence_uri, after.licence_uri)

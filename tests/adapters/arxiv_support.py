@@ -31,6 +31,8 @@ class Paper:
     authors: tuple[str, ...] = ("Ada Lovelace",)
     categories: tuple[str, ...] = ("cs.AI",)
     pdf: bytes = PDF
+    licences: tuple[str, ...] = ("http://creativecommons.org/licenses/by/4.0/",)
+    deleted: bool = False
 
     @property
     def last_updated(self) -> datetime:
@@ -89,11 +91,42 @@ class FakeArxiv:
             return replaced
         if request.url.path == "/api/query":
             return self._query(request)
+        if request.url.path == "/oai":
+            return self._oai(request)
         if match := re.fullmatch(r"/pdf/(.+)v(\d+)", request.url.path):
             for p in self.papers:
                 if p.arxiv_id == match[1] and p.version == int(match[2]):
                     return httpx.Response(200, content=p.pdf, headers={"content-type": "application/pdf"})
         return httpx.Response(404)
+
+    def _oai(self, request: httpx.Request) -> httpx.Response:
+        q = request.url.params
+        known = q.get("identifier", "").removeprefix("oai:arXiv.org:")
+        versions = sorted((p for p in self.papers if p.arxiv_id == known), key=lambda p: p.version)
+        ns = 'xmlns="http://www.openarchives.org/OAI/2.0/" xmlns:r="http://arxiv.org/OAI/arXivRaw/"'
+        if not versions:
+            body = f'<OAI-PMH {ns}><error code="idDoesNotExist">no such record</error></OAI-PMH>'
+            return httpx.Response(200, content=body.encode(), headers={"content-type": "text/xml"})
+        latest = versions[-1]
+        status = ' status="deleted"' if latest.deleted else ""
+        licences = "".join(f"<r:license>{escape(u)}</r:license>" for u in latest.licences)
+        listed = "".join(
+            f'<r:version version="v{p.version}"><r:date>x</r:date></r:version>' for p in versions
+        )
+        metadata = (
+            ""
+            if latest.deleted
+            else (
+                f"<metadata><r:arXivRaw><r:id>{known}</r:id><r:title>{escape(latest.title)}</r:title>"
+                f"<r:authors>{escape(', '.join(latest.authors))}</r:authors>"
+                f"{listed}{licences}</r:arXivRaw></metadata>"
+            )
+        )
+        body = (
+            f"<OAI-PMH {ns}><GetRecord><record><header{status}><identifier>oai:arXiv.org:{known}</identifier>"
+            f"<datestamp>2026-12-08</datestamp></header>{metadata}</record></GetRecord></OAI-PMH>"
+        )
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/xml"})
 
     def _query(self, request: httpx.Request) -> httpx.Response:
         q = request.url.params

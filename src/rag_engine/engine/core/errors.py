@@ -46,6 +46,13 @@ class PermissionDeniedError(EngineError):
     title = "Permission denied"
 
 
+class ContentRightsError(PermissionDeniedError):
+    """The rights to the content do not allow this use. Not retried: only new facts change it."""
+
+    code = "content-rights-denied"
+    title = "Content rights do not allow this use"
+
+
 class NotFoundError(EngineError):
     code = "not-found"
     title = "Not found"
