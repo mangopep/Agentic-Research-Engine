@@ -7,7 +7,7 @@ import sys
 from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.s3_store import S3ObjectStore
 from rag_engine.apps.runtime import argument_parser, start
-from rag_engine.apps.storage import store_from
+from rag_engine.apps.storage import admin_store_from
 from rag_engine.engine.core.errors import DependencyUnavailableError
 
 log = logging.getLogger("rag_engine.migrate")
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     log.info("schema is up to date")
     try:
-        if store := store_from(settings, admin=True):
+        if store := admin_store_from(settings):
             asyncio.run(prepare_bucket(store))
             log.info("storage bucket is ready")
     except Exception:

@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import boto3
 import pytest
@@ -31,9 +31,11 @@ from local_secrets import create
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.s3_store import S3ObjectStore
+from rag_engine.apps.config import Settings
+from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion
-from rag_engine.engine.core.storage import ObjectRef
+from rag_engine.engine.core.storage import ObjectRef, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
 pytestmark = pytest.mark.stack
@@ -84,11 +86,13 @@ class Services:
         return done.stdout
 
     def store(self, **changes: Any) -> S3ObjectStore:
+        """The default store belongs to the group `red`: no store has a bucket-wide key."""
         options: dict[str, Any] = {
             "endpoint": ENDPOINT,
             "bucket": BUCKET,
-            "access_key": "rag-engine",
-            "secret_key": self.secret("rag_s3_secret_key"),
+            "access_key": "red-rw",
+            "secret_key": (self.directory / "groups" / "rw" / "red").read_text(),
+            "group": "red",
             "max_bytes": 300 * MIB,
             "timeout": 10,
             "ca_file": self.directory / "objectstore_ca",
@@ -98,6 +102,19 @@ class Services:
     def group_store(self, group: str, role: str = "rw") -> S3ObjectStore:
         secret = (self.directory / "groups" / role / group).read_text()
         return self.store(access_key=f"{group}-{role}", secret_key=secret, group=group)
+
+    def settings(self) -> Settings:
+        return Settings(
+            environment="test",
+            s3_endpoint=ENDPOINT,
+            s3_bucket=BUCKET,
+            s3_ca_file=self.directory / "objectstore_ca",
+            s3_group_keys_dir=self.directory / "groups",
+        )
+
+    def stores(self, documents: DocumentStore, **options: Any) -> GroupStores:
+        """What the application uses: a store for each collection's group, from its key files."""
+        return GroupStores(self.settings(), documents, **options)
 
     def admin(self) -> S3ObjectStore:
         return self.store(access_key="rag-admin", secret_key=self.secret("rag_s3_admin_secret_key"))
@@ -190,7 +207,7 @@ def test_damaged_content_is_detected_and_repaired_by_storing_again(services: Ser
     async def scenario() -> None:
         store, collection = services.store(), uuid4()
         stored = await store.put(collection, pieces(b"the real content"))
-        store._client.put_object(Bucket=BUCKET, Key=stored.ref.key, Body=b"something else!!")
+        store._client.put_object(Bucket=BUCKET, Key=store._key(stored.ref), Body=b"something else!!")
         with pytest.raises(errors.IntegrityError):
             await read(store, stored.ref)
         await store.put(collection, pieces(b"the real content"))
@@ -231,8 +248,8 @@ def test_a_process_killed_while_uploading_leaves_no_object_and_its_parts_are_fre
 import asyncio, os, pathlib, uuid
 from rag_engine.adapters.s3_store import S3ObjectStore
 async def main():
-    store = S3ObjectStore(endpoint={ENDPOINT!r}, bucket={BUCKET!r}, access_key="rag-engine",
-                          secret_key=os.environ["KEY"], max_bytes=2**30,
+    store = S3ObjectStore(endpoint={ENDPOINT!r}, bucket={BUCKET!r}, access_key="red-rw",
+                          secret_key=os.environ["KEY"], max_bytes=2**30, group="red",
                           ca_file=pathlib.Path(os.environ["CA"]))
     async def content():
         for _ in range(300):
@@ -243,14 +260,14 @@ asyncio.run(main())
     store = services.store()
 
     def unfinished() -> list[Any]:
-        found = store._client.list_multipart_uploads(Bucket=BUCKET, Prefix=f"{collection}/")
+        found = store._client.list_multipart_uploads(Bucket=BUCKET, Prefix=f"red/{collection}/")
         return list(found.get("Uploads", []))
 
     with subprocess.Popen(
         [sys.executable, "-c", program],
         env=os.environ
         | {
-            "KEY": services.secret("rag_s3_secret_key"),
+            "KEY": (services.directory / "groups" / "rw" / "red").read_text(),
             "CA": str(services.directory / "objectstore_ca"),
         },
     ) as child:
@@ -376,8 +393,10 @@ def test_only_the_s3_ports_listen_beyond_the_container_and_nothing_runs_as_root(
     search = "find / -xdev -type f -perm /6000 2>/dev/null; true"
     assert services.compose("exec", "-T", "objectstore", "sh", "-c", search) == ""
     logs = services.compose("logs", "--no-color", "objectstore")
-    for name in ("rag_s3_secret_key", "rag_s3_admin_secret_key", "objectstore_signing_key"):
+    for name in ("rag_s3_admin_secret_key", "objectstore_signing_key"):
         assert services.secret(name) not in logs
+    for role in ("rw", "maint", "ro"):
+        assert (services.directory / "groups" / role / "red").read_text() not in logs
 
 
 def test_an_outage_fails_in_bounded_time_and_content_survives_a_restart(services: Services) -> None:
@@ -412,9 +431,11 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
         await database.open()
         documents = DocumentStore(database)
         store = services.store()
+        stores = services.stores(documents)
         collection = await documents.ensure_collection(f"c-{uuid4()}")
-        later = DocumentVault(store, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
-        vault = DocumentVault(store, documents)
+        await documents.assign_trust_group(collection, "red", "test")
+        later = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+        vault = DocumentVault(stores, documents)
 
         def describe(ref: ObjectRef) -> NewVersion:
             return NewVersion(
@@ -470,16 +491,17 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
         # A recorded object that has vanished is reported, not hidden.
         await store.delete(ref)
         assert (await later.reconcile(collection)).missing == (ref.key,)
+        await stores.close()
         await database.close()
 
     run(scenario())
 
 
-def test_the_engine_key_cannot_mint_tokens_or_reach_the_table_catalog(services: Services) -> None:
+def test_a_group_key_cannot_mint_tokens_or_reach_the_table_catalog(services: Services) -> None:
     """GHSA-p983-2j86-34vj needs a session token to exist; GHSA-f27v-hgj3-g9xg a catalog lookup."""
     session = boto3.session.Session(
-        aws_access_key_id="rag-engine",
-        aws_secret_access_key=services.secret("rag_s3_secret_key"),
+        aws_access_key_id="red-rw",
+        aws_secret_access_key=(services.directory / "groups" / "rw" / "red").read_text(),
         region_name="us-east-1",
     )
     sts: Any = session.client("sts", endpoint_url=ENDPOINT, verify=str(services.directory / "objectstore_ca"))
@@ -515,8 +537,9 @@ def test_as_many_saves_as_there_are_connections_do_not_starve_each_other(service
         database = Database(**services.database(), timeout=3)
         await database.open()
         documents = DocumentStore(database)
-        vault = DocumentVault(services.store(), documents)
+        vault = DocumentVault(services.stores(documents), documents)
         collection = await documents.ensure_collection(f"c-{uuid4()}")
+        await documents.assign_trust_group(collection, "red", "test")
         gate = asyncio.Event()
 
         async def content(number: int) -> AsyncIterator[bytes]:
@@ -567,8 +590,9 @@ def test_errors_from_the_content_are_not_blamed_on_the_database(services: Servic
         database = Database(**services.database(), timeout=3)
         await database.open()
         documents = DocumentStore(database)
-        vault = DocumentVault(services.store(), documents)
+        vault = DocumentVault(services.stores(documents), documents)
         collection = await documents.ensure_collection(f"c-{uuid4()}")
+        await documents.assign_trust_group(collection, "red", "test")
 
         async def breaks() -> AsyncIterator[bytes]:
             yield b"partial"
@@ -584,18 +608,7 @@ def test_errors_from_the_content_are_not_blamed_on_the_database(services: Servic
 def test_the_documented_reconcile_command_runs_and_records_its_result(services: Services) -> None:
     services.compose("build", "worker")
     # Exit 2 is right here if an earlier test left a record without content on purpose.
-    output = services.compose(
-        "run",
-        "--rm",
-        "--no-deps",
-        "worker",
-        "python",
-        "-m",
-        "rag_engine.apps.reconcile",
-        "--secrets-dir",
-        "/run/secrets",
-        expect=(0, 2),
-    )
+    output = services.compose("run", "--rm", "--no-deps", "reconcile", expect=(0, 2))
 
     async def latest() -> Any:
         database = Database(**services.database(), timeout=3)
@@ -633,7 +646,7 @@ def test_content_is_encrypted_on_the_volume_even_if_the_client_does_not_ask(serv
         store = services.store()
         stored = await store.put(uuid4(), pieces(marker * 3000))
         assert await read(store, stored.ref) == marker * 3000
-        key = f"{uuid4()}/{'b' * 64}"
+        key = f"red/{uuid4()}/{'b' * 64}"
         store._client.put_object(Bucket=BUCKET, Key=key, Body=marker * 3000)  # no encryption asked
         assert store._client.head_object(Bucket=BUCKET, Key=key)["ServerSideEncryption"] == "AES256"
 
@@ -649,22 +662,23 @@ def restart_with(services: Services, name: str, value: str) -> None:
     services.compose("restart", "--timeout=10", "objectstore")
 
 
+def restart_store(services: Services) -> None:
+    services.compose("restart", "--timeout=10", "objectstore")
+
+
 def test_keys_can_be_rotated_and_the_wrong_encryption_key_reveals_nothing(services: Services) -> None:
     async def put() -> ObjectRef:
         return (await services.store().put(collection, pieces(b"rotate me"))).ref
 
     collection = uuid4()
     ref = run(put())
-    old_key = services.secret("rag_s3_secret_key")
-    try:
-        restart_with(services, "rag_s3_secret_key", "n" * 40)
-        wait_until(lambda: run(services.store().check()))
-        with pytest.raises(errors.DependencyUnavailableError):
-            run(services.store(secret_key=old_key).check())
-        assert run(read(services.store(), ref)) == b"rotate me"
-    finally:
-        restart_with(services, "rag_s3_secret_key", old_key)
-    wait_until(lambda: run(services.store().check()))
+    old_key = (services.directory / "groups" / "rw" / "red").read_text()
+    trust_groups.rotate(services.directory, "red", ("rw",))
+    restart_store(services)
+    wait_until(lambda: run(services.store().check()))  # reads the new key file
+    with pytest.raises(errors.DependencyUnavailableError):
+        run(services.store(secret_key=old_key).check())  # the old key no longer works
+    assert run(read(services.store(), ref)) == b"rotate me"  # content, and the group, are unchanged
 
     master = services.secret("objectstore_encryption_key")
     try:
@@ -722,3 +736,298 @@ def test_a_group_key_reaches_only_its_own_group(services: Services) -> None:
             await store.close()
 
     asyncio.run(scenario())
+
+
+# --- Application-level isolation: the stores the application itself uses -------------------
+
+
+class Flaky:
+    """Wraps a store and fails the named operation while armed, as an outage would."""
+
+    def __init__(self, store: Any, fail: str, after: int = 0) -> None:
+        self.store, self.fail, self.after = store, fail, after
+
+    def __getattr__(self, name: str) -> Any:
+        target = getattr(self.store, name)
+        if name != self.fail:
+            return target
+
+        async def failing(*arguments: Any, **options: Any) -> Any:
+            if self.after > 0:
+                self.after -= 1
+                return await target(*arguments, **options)
+            raise errors.DependencyUnavailableError("injected outage")
+
+        return failing
+
+
+class FlakyStores(GroupStores):
+    """The application's stores, with one group's role failing one operation on demand."""
+
+    arm: tuple[str, StoreRole, str, int] | None = None
+
+    async def for_group(self, group: str, role: StoreRole) -> Any:
+        store = await super().for_group(group, role)
+        if self.arm and self.arm[:2] == (group, role):
+            return Flaky(store, self.arm[2], self.arm[3])
+        return store
+
+
+class Deployment:
+    """A database connection and the application's stores, for one scenario."""
+
+    def __init__(self, services: Services, flaky: bool = False) -> None:
+        self.services = services
+        self.database = Database(**services.database(), timeout=5)
+        self.documents = DocumentStore(self.database)
+        cls = FlakyStores if flaky else GroupStores
+        self.stores: Any = cls(services.settings(), self.documents)
+        self.vault = DocumentVault(self.stores, self.documents)
+        self.admin = services.admin()
+
+    async def __aenter__(self) -> "Deployment":
+        await self.database.open()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.stores.close()
+        await self.database.close()
+        await self.admin.close()
+
+    async def collection(self, group: str | None) -> UUID:
+        collection = await self.documents.ensure_collection(f"c-{uuid4()}")
+        if group:
+            await self.documents.assign_trust_group(collection, group, "test")
+        return collection
+
+    async def save(self, collection: UUID, data: bytes) -> ObjectRef:
+        def describe(ref: ObjectRef) -> NewVersion:
+            return NewVersion(
+                collection, "test", ref.sha256, ref.sha256, "p", "c", datetime.now(UTC), object_key=ref.key
+            )
+
+        return (await self.vault.save(collection, pieces(data), describe))[0]
+
+    async def where(self, collection: UUID) -> dict[str, int]:
+        """How many objects each group holds for the collection, seen with the administrator's key."""
+        client = self.admin._client
+        found = {}
+        for group in ("red", "redder", "temp"):
+            page = await asyncio.to_thread(
+                client.list_objects_v2, Bucket=BUCKET, Prefix=f"{group}/{collection}/"
+            )
+            found[group] = page.get("KeyCount", 0)
+        return found
+
+    async def audit(self, collection: UUID) -> list[tuple[str, str, str | None]]:
+        async with self.database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT action, trust_group, previous_trust_group FROM storage_audit "
+                "WHERE collection_id = $1 ORDER BY id",
+                collection,
+            )
+        return [(r["action"], r["trust_group"], r["previous_trust_group"]) for r in rows]
+
+
+def test_collections_reach_only_the_group_they_are_assigned(services: Services) -> None:
+    async def scenario() -> None:
+        async with Deployment(services) as app:
+            a, b, unassigned = (
+                await app.collection("red"),
+                await app.collection("redder"),
+                await app.collection(None),
+            )
+            ref_a, ref_b = await app.save(a, b"alpha"), await app.save(b, b"bravo")
+            assert await app.where(a) == {"red": 1, "redder": 0, "temp": 0}
+            assert await app.where(b) == {"red": 0, "redder": 1, "temp": 0}
+
+            # No group: nothing is stored, with no fallback to any other key, and no retry.
+            with pytest.raises(errors.StorageNotConfiguredError):
+                await app.save(unassigned, b"nowhere")
+            with pytest.raises(errors.StorageNotConfiguredError):
+                await app.vault.require_storage(unassigned)
+            assert await app.where(unassigned) == {"red": 0, "redder": 0, "temp": 0}
+            # A group without keys cannot be assigned, so a collection cannot reach into it.
+            with pytest.raises(errors.StorageNotConfiguredError):
+                await app.vault.assign(unassigned, "ghost")
+            await app.vault.require_storage(a)
+
+            # The credential the application holds for A's group is refused outside it.
+            mine = await app.stores.for_collection(a, StoreRole.READ_WRITE)
+            client, theirs = mine._client, f"redder/{b}/{ref_b.sha256}"
+            for attempt in (
+                lambda: client.get_object(Bucket=BUCKET, Key=theirs),
+                lambda: client.head_object(Bucket=BUCKET, Key=theirs),
+                lambda: client.delete_object(Bucket=BUCKET, Key=theirs),
+                lambda: client.put_object(Bucket=BUCKET, Key=f"redder/{a}/x", Body=b"x"),
+                lambda: client.list_objects_v2(Bucket=BUCKET, Prefix=f"redder/{b}/"),
+                lambda: client.list_objects_v2(Bucket=BUCKET),
+                lambda: client.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": theirs}]}),
+                lambda: client.create_multipart_upload(Bucket=BUCKET, Key=f"redder/{a}/big"),
+                lambda: client.copy_object(
+                    Bucket=BUCKET, Key=f"red/{a}/stolen", CopySource={"Bucket": BUCKET, "Key": theirs}
+                ),
+                lambda: client.copy_object(
+                    Bucket=BUCKET,
+                    Key=f"redder/{a}/planted",
+                    CopySource={"Bucket": BUCKET, "Key": f"red/{a}/{ref_a.sha256}"},
+                ),
+            ):
+                with pytest.raises(ClientError) as refused:
+                    await asyncio.to_thread(attempt)
+                assert refused.value.response["ResponseMetadata"]["HTTPStatusCode"] == 403
+            assert await app.where(b) == {"red": 0, "redder": 1, "temp": 0}
+            assert await read(await app.stores.for_collection(b, StoreRole.READ_ONLY), ref_b) == b"bravo"
+
+            # Roles: backup can read but not write or delete; reconciliation can delete.
+            reader = await app.stores.for_collection(a, StoreRole.READ_ONLY)
+            assert await read(reader, ref_a) == b"alpha"
+            for change in (reader.put(a, _content(b"x")), reader.delete(ref_a)):
+                with pytest.raises(errors.PermissionDeniedError):
+                    await change
+
+    run(scenario())
+
+
+def test_reassignment_moves_content_between_groups_and_is_audited(services: Services) -> None:
+    async def scenario() -> None:
+        async with Deployment(services) as app:
+            c = await app.collection("red")
+            refs = [await app.save(c, os.urandom(1000) + bytes([n])) for n in range(3)]
+            refs.append(await app.save(c, os.urandom(9 * MIB)))  # a multipart object
+            assert await app.where(c) == {"red": 4, "redder": 0, "temp": 0}
+
+            with pytest.raises(errors.StorageNotConfiguredError):  # no keys: refused, nothing moved
+                await app.vault.reassign(c, "ghost", "tester")
+            assert await app.where(c) == {"red": 4, "redder": 0, "temp": 0}
+
+            await app.vault.reassign(c, "redder", "tester")
+            assert await app.where(c) == {"red": 0, "redder": 4, "temp": 0}
+            assert await app.documents.trust_group(c) == "redder"
+            assert await app.documents.pending_cleanup_group(c) is None
+            moved = await app.stores.for_collection(c, StoreRole.READ_ONLY)
+            for ref in refs:
+                assert hashlib.sha256(await read(moved, ref)).hexdigest() == ref.sha256
+            await app.save(c, b"saved after the move")
+            assert await app.where(c) == {"red": 0, "redder": 5, "temp": 0}
+            assert [(a, g, p) for a, g, p in await app.audit(c)] == [
+                ("assign", "red", None),
+                ("reassign", "redder", "red"),
+                ("cleanup", "redder", None),
+            ]
+            await app.vault.reassign(c, "redder", "tester")  # already there: nothing happens
+            assert len(await app.audit(c)) == 3
+
+    run(scenario())
+
+
+def test_reassignment_failures_leave_one_consistent_copy(services: Services) -> None:
+    async def scenario() -> None:
+        async with Deployment(services, flaky=True) as app:
+            stores: FlakyStores = app.stores
+            c = await app.collection("red")
+            refs = [await app.save(c, f"object {n}".encode()) for n in range(3)]
+
+            # Fails while copying: the copies made so far are removed and nothing changed.
+            stores.arm = ("redder", StoreRole.READ_WRITE, "put", 1)
+            with pytest.raises(errors.DependencyUnavailableError):
+                await app.vault.reassign(c, "redder", "tester")
+            stores.arm = None
+            assert await app.where(c) == {"red": 3, "redder": 0, "temp": 0}
+            assert await app.documents.trust_group(c) == "red"
+
+            # Fails removing the old copy after the switch: both exist, the new group is live,
+            # and the old group is remembered until it has been cleaned.
+            stores.arm = ("red", StoreRole.MAINTENANCE, "delete", 1)
+            with pytest.raises(errors.DependencyUnavailableError):
+                await app.vault.reassign(c, "redder", "tester")
+            stores.arm = None
+            assert await app.documents.trust_group(c) == "redder"
+            assert await app.documents.pending_cleanup_group(c) == "red"
+            both = await app.where(c)
+            assert both["redder"] == 3
+            assert both["red"] >= 1
+            with pytest.raises(errors.ConflictError):  # no second move on top of an unfinished one
+                await app.vault.reassign(c, "red", "tester")
+            for ref in refs:
+                assert await read(await app.stores.for_collection(c, StoreRole.READ_ONLY), ref)
+
+            # Reconciliation finishes the cleanup without touching the live copy.
+            await app.vault.reconcile(c)
+            assert await app.where(c) == {"red": 0, "redder": 3, "temp": 0}
+            assert await app.documents.pending_cleanup_group(c) is None
+            assert [a for a, *_ in await app.audit(c)] == ["assign", "reassign", "cleanup"]
+
+    run(scenario())
+
+
+def test_a_reassignment_cannot_overlap_a_save_or_another_reassignment(services: Services) -> None:
+    async def scenario() -> None:
+        async with Deployment(services) as app:
+            c = await app.collection("red")
+            await app.save(c, b"already here")
+            gate = asyncio.Event()
+
+            async def slow() -> AsyncIterator[bytes]:
+                yield b"in flight"
+                await gate.wait()
+
+            def describe(ref: ObjectRef) -> NewVersion:
+                return NewVersion(
+                    c, "test", ref.sha256, ref.sha256, "p", "c", datetime.now(UTC), object_key=ref.key
+                )
+
+            saving = asyncio.create_task(app.vault.save(c, slow(), describe))
+            await asyncio.sleep(0.5)
+            with pytest.raises(errors.ConflictError):
+                await app.vault.reassign(c, "redder", "tester")
+            gate.set()
+            await saving
+            assert await app.documents.trust_group(c) == "red"
+
+            # Two at once: exactly one moves it, the other is told the collection is in use.
+            outcomes = await asyncio.gather(
+                app.vault.reassign(c, "redder", "one"),
+                app.vault.reassign(c, "redder", "two"),
+                return_exceptions=True,
+            )
+            assert sum(isinstance(o, errors.ConflictError) for o in outcomes) <= 1
+            assert all(o is None or isinstance(o, errors.ConflictError) for o in outcomes)
+            assert await app.documents.trust_group(c) == "redder"
+            assert await app.where(c) == {"red": 0, "redder": 2, "temp": 0}
+            assert sum(1 for a, *_ in await app.audit(c) if a == "reassign") == 1
+
+    run(scenario())
+
+
+def test_a_revoked_group_key_stops_working_at_once_and_the_group_is_isolated(services: Services) -> None:
+    async def scenario() -> None:
+        async with Deployment(services) as app:
+            c = await app.collection(None)
+            trust_groups.add(services.directory, "temp")
+            await asyncio.to_thread(restart_store, services)
+            await asyncio.to_thread(wait_until, lambda: run(services.group_store("temp").check()))
+            await app.documents.assign_trust_group(c, "temp", "tester")
+            ref = await app.save(c, b"temporary")
+            old_secret = (services.directory / "groups" / "rw" / "temp").read_text()
+
+            trust_groups.revoke(services.directory, "temp")
+            with pytest.raises(errors.StorageNotConfiguredError):  # nothing falls back to another key
+                await app.save(c, b"after revocation")
+            with pytest.raises(errors.StorageNotConfiguredError):
+                await app.vault.require_storage(c)
+            await app.stores.close()  # a restarted process has no memory of the old key
+
+            # The object store takes the revocation on its next start.
+            await asyncio.to_thread(restart_store, services)
+            await asyncio.to_thread(wait_until, lambda: run(services.store().check()))
+            old = services.store(access_key="temp-rw", secret_key=old_secret, group="temp")
+            with pytest.raises(errors.DependencyUnavailableError):
+                await old.check()
+            with pytest.raises(errors.PermissionDeniedError):
+                await old.stat(ref)
+            await old.close()
+            await services.store().check()  # other groups are unaffected
+            assert (await app.where(c))["temp"] == 1  # the content stays for an operator to deal with
+
+    run(scenario())

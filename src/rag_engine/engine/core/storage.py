@@ -10,6 +10,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
@@ -27,6 +28,14 @@ def check_trust_group(name: str) -> str:
             "a trust group name is a lower-case letter, then up to 30 letters, digits or hyphens"
         )
     return name
+
+
+class StoreRole(StrEnum):
+    """What a store credential may do inside its group. Each role has its own key."""
+
+    READ_WRITE = "rw"  # the application: save and read
+    MAINTENANCE = "maint"  # reconciliation and reassignment: list, read, delete
+    READ_ONLY = "ro"  # backup export
 
 
 @dataclass(frozen=True)
@@ -62,6 +71,12 @@ class ObjectStore(Protocol):
 
     async def stat(self, ref: ObjectRef) -> StoredObject | None: ...
 
+    async def check(self) -> None:
+        """Raise DependencyUnavailableError unless these credentials work."""
+        ...
+
+    async def close(self) -> None: ...
+
     async def delete(self, ref: ObjectRef) -> None:
         """Remove the object. Removing a missing object succeeds."""
         ...
@@ -70,6 +85,20 @@ class ObjectStore(Protocol):
 
     async def discard_partial_uploads(self, collection_id: UUID, before: datetime) -> int:
         """Free space held by uploads started before the given time and never finished."""
+        ...
+
+
+class StoreResolver(Protocol):
+    """Hands out the store for a trust group, with the credential of one role.
+
+    There is no default group and no fallback credential: a missing group or key raises
+    StorageNotConfiguredError, which is a configuration problem and is not retried."""
+
+    async def for_group(self, group: str, role: StoreRole) -> ObjectStore: ...
+
+    async def for_collection(self, collection_id: UUID, role: StoreRole) -> ObjectStore:
+        """The store of the collection's assigned group. Raises StorageNotConfiguredError if
+        the collection has none."""
         ...
 
 
@@ -88,6 +117,20 @@ class DocumentRegistry(Protocol):
         """Keys of every version of every live document, and of documents deleted after
         `deleted_since`."""
         ...
+
+    async def trust_group(self, collection_id: UUID) -> str:
+        """The collection's group. Raises StorageNotConfiguredError if it has none."""
+        ...
+
+    async def pending_cleanup_group(self, collection_id: UUID) -> str | None:
+        """The group a reassigned collection left, while objects may remain there."""
+        ...
+
+    async def switch_trust_group(self, collection_id: UUID, group: str, actor: str) -> None:
+        """Move the collection to another group and remember the old one for cleanup."""
+        ...
+
+    async def finish_cleanup(self, collection_id: UUID, actor: str) -> None: ...
 
     def collection_lock(
         self, collection_id: UUID, *, exclusive: bool

@@ -129,6 +129,77 @@ class DocumentStore:
                 actor,
             )
 
+    async def pending_cleanup_group(self, collection_id: UUID) -> str | None:
+        async with self._database.transaction() as connection:
+            group: str | None = await connection.fetchval(
+                "SELECT previous_trust_group FROM collections WHERE id = $1", collection_id
+            )
+        return group
+
+    async def switch_trust_group(self, collection_id: UUID, group: str, actor: str) -> None:
+        """Move a collection whose objects have already been copied to `group`.
+
+        The group it leaves is kept until its copy has been removed. Safe to repeat."""
+        check_trust_group(group)
+        if not actor.strip():
+            raise InvalidInputError("say who is making the reassignment")
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "SELECT trust_group, previous_trust_group FROM collections WHERE id = $1 FOR UPDATE",
+                collection_id,
+            )
+            if row is None:
+                raise NotFoundError("collection not found")
+            if row["trust_group"] == group:
+                return
+            if row["trust_group"] is None:
+                raise StorageNotConfiguredError("assign a trust group before reassigning")
+            if row["previous_trust_group"] is not None:
+                raise ConflictError("the previous reassignment has not been cleaned up")
+            await connection.execute(
+                "UPDATE collections SET trust_group = $2, previous_trust_group = $3 WHERE id = $1",
+                collection_id,
+                group,
+                row["trust_group"],
+            )
+            await connection.execute(
+                "INSERT INTO storage_audit (action, collection_id, trust_group, previous_trust_group, actor) "
+                "VALUES ('reassign', $1, $2, $3, $4)",
+                collection_id,
+                group,
+                row["trust_group"],
+                actor,
+            )
+
+    async def finish_cleanup(self, collection_id: UUID, actor: str) -> None:
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "UPDATE collections SET previous_trust_group = NULL WHERE id = $1 "
+                "AND previous_trust_group IS NOT NULL RETURNING trust_group",
+                collection_id,
+            )
+            if row:
+                await connection.execute(
+                    "INSERT INTO storage_audit (action, collection_id, trust_group, actor) "
+                    "VALUES ('cleanup', $1, $2, $3)",
+                    collection_id,
+                    row["trust_group"],
+                    actor,
+                )
+
+    async def record_group_event(self, action: str, group: str, actor: str) -> None:
+        """Audit a change to a group's keys, which are files and so cannot be audited by the database."""
+        check_trust_group(group)
+        if action not in {"create", "rotate", "revoke"} or not actor.strip():
+            raise InvalidInputError("a group event needs a known action and an actor")
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "INSERT INTO storage_audit (action, trust_group, actor) VALUES ($1, $2, $3)",
+                f"group-{action}",
+                group,
+                actor,
+            )
+
     async def register_version(self, version: NewVersion) -> RegisteredVersion:
         """Record a version. It becomes the latest unless a later reading is already recorded.
 

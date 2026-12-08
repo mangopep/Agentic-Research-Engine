@@ -69,7 +69,6 @@ services:
       - objects:/data
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups:/run/groups:ro # keys made by scripts/trust_groups.py
     secrets:
-      - rag_s3_secret_key
       - rag_s3_admin_secret_key
       - objectstore_signing_key
       - objectstore_encryption_key
@@ -122,14 +121,67 @@ services:
       <<: *app-environment
       RAG_S3_ENDPOINT: https://objectstore:8333
       RAG_S3_CA_FILE: /run/secrets/objectstore_ca
+      RAG_S3_GROUP_KEYS_DIR: /run/groups
+    volumes: # the application's keys only: it can neither reconcile nor take backups
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
     networks: [default, storage]
-    secrets: [rag_database_password, rag_s3_secret_key, objectstore_ca]
+    secrets: [rag_database_password, objectstore_ca]
     healthcheck:
       test: [CMD, python, -m, rag_engine.apps.worker, --healthcheck]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  # One-off commands, started with `docker compose run`. Each is given only the keys of its role.
+  reconcile: # remove unused objects: list, read and delete inside each group
+    <<: *app
+    profiles: [maintenance]
+    command: [python, -m, rag_engine.apps.reconcile, --secrets-dir, /run/secrets]
+    environment: &maintenance-environment
+      <<: *app-environment
+      RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CA_FILE: /run/secrets/objectstore_ca
+      RAG_S3_GROUP_KEYS_DIR: /run/groups
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
+
+  backup: # export and verify with read-only keys
+    <<: *app
+    profiles: [maintenance]
+    command: [python, -m, rag_engine.apps.backup, --secrets-dir, /run/secrets]
+    environment: *maintenance-environment
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/ro:/run/groups/ro:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
+
+  restore: # import with read-write keys, into a database restored first
+    <<: *app
+    profiles: [maintenance]
+    command: [python, -m, rag_engine.apps.backup, --secrets-dir, /run/secrets]
+    environment: *maintenance-environment
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
+
+  groups: # assign and reassign collections; reassignment reads with maint keys and writes with rw
+    <<: *app
+    profiles: [maintenance]
+    command: [python, -m, rag_engine.apps.groups, --secrets-dir, /run/secrets]
+    environment: *maintenance-environment
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
 
   otel-collector:
     <<: *telemetry
@@ -196,8 +248,6 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_api_token
   grafana_admin_password:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/grafana_admin_password
-  rag_s3_secret_key:
-    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_secret_key
   rag_s3_admin_secret_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_s3_admin_secret_key
   objectstore_encryption_key:

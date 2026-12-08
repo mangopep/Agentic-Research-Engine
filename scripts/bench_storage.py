@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import trust_groups
 from local_secrets import create
 from rag_engine.adapters.s3_store import S3ObjectStore
 from rag_engine.engine.core.errors import EngineError
@@ -74,6 +75,7 @@ async def blocks(block: bytes, count: int, first: bytes = b"") -> AsyncIterator[
 class Server:
     def __init__(self, directory: Path) -> None:
         create(directory)
+        trust_groups.add(directory, "bench")
         self.directory = directory
         self.environment = os.environ | {
             "COMPOSE_SECRETS_DIR": str(directory),
@@ -96,8 +98,10 @@ class Server:
     def disk_bytes(self) -> int:
         return int(self.compose("exec", "-T", "objectstore", "du", "-sk", "/data").split()[0]) * 1024
 
-    def store(self, name: str = "rag-engine", key_file: str = "rag_s3_secret_key") -> S3ObjectStore:
+    def store(self, name: str = "bench-rw", key_file: str = "groups/rw/bench") -> S3ObjectStore:
+        """By default the benchmark group's read-write store, as the application would use."""
         return S3ObjectStore(
+            group=None if name == "rag-admin" else "bench",
             endpoint=f"https://127.0.0.1:{PORT}",
             ca_file=self.directory / "objectstore_ca",
             bucket="rag-documents",

@@ -47,8 +47,9 @@ class Settings(BaseSettings):
     database_password: SecretStr | None = Field(default=None, min_length=1)
     s3_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
     s3_bucket: str = Field(default="rag-documents", pattern=r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
-    s3_access_key: str = "rag-engine"
-    s3_secret_key: SecretStr | None = Field(default=None, min_length=16)
+    # Keys of the trust groups, as `<role>/<group>` files (see scripts/trust_groups.py). The
+    # application has no bucket-wide key: each collection uses its own group's key.
+    s3_group_keys_dir: Path | None = None
     s3_admin_access_key: str = "rag-admin"  # used only to create the bucket
     s3_admin_secret_key: SecretStr | None = Field(default=None, min_length=16)
     s3_ca_file: Path | None = None  # trust only this authority for the store's certificate
@@ -72,8 +73,13 @@ class Settings(BaseSettings):
 
     def secret_values(self) -> tuple[str, ...]:
         """Values the log redactor must never let through."""
-        secrets = (self.api_token, self.database_password, self.s3_secret_key, self.s3_admin_secret_key)
-        return tuple(s.get_secret_value() for s in secrets if s)
+        secrets = (self.api_token, self.database_password, self.s3_admin_secret_key)
+        values = [s.get_secret_value() for s in secrets if s]
+        if self.s3_group_keys_dir and self.s3_group_keys_dir.is_dir():
+            values += [
+                path.read_text().strip() for path in self.s3_group_keys_dir.glob("*/*") if path.is_file()
+            ]
+        return tuple(v for v in values if v)
 
 
 def is_loopback(host: str) -> bool:

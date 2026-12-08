@@ -6,13 +6,21 @@ unused objects later and reports any record whose content has gone.
 """
 
 from collections.abc import AsyncIterable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
-from rag_engine.engine.core.errors import InvalidInputError
-from rag_engine.engine.core.storage import DocumentRegistry, ObjectRef, ObjectStore
+from rag_engine.engine.core.errors import ConflictError, InvalidInputError
+from rag_engine.engine.core.storage import (
+    DocumentRegistry,
+    ObjectRef,
+    ObjectStore,
+    StillHeld,
+    StoreResolver,
+    StoreRole,
+)
 
 # Unused objects are kept this long after upload, and deleted documents this long after deletion.
 DEFAULT_GRACE = timedelta(hours=24)
@@ -28,11 +36,11 @@ class Reconciliation:
 class DocumentVault:
     def __init__(
         self,
-        store: ObjectStore,
+        stores: StoreResolver,
         registry: DocumentRegistry,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self._store = store
+        self._stores = stores
         self._registry = registry
         self._now = now
 
@@ -44,13 +52,27 @@ class DocumentVault:
     ) -> tuple[ObjectRef, RegisteredVersion]:
         """Store the content, then record the version `describe` builds for it. Safe to repeat."""
         async with self._registry.collection_lock(collection_id, exclusive=False):
-            stored = await self._store.put(collection_id, content)
+            # Resolved under the lock, so that a reassignment cannot change the group mid-save.
+            store = await self._stores.for_collection(collection_id, StoreRole.READ_WRITE)
+            stored = await store.put(collection_id, content)
             version = describe(stored.ref)
             # Without this reference the object would later be removed as unused.
             if version.object_key != stored.ref.key or version.collection_id != collection_id:
                 raise InvalidInputError("the version does not refer to the stored object")
             registered = await self._registry.register_version(version)
         return stored.ref, registered
+
+    async def require_storage(self, collection_id: UUID) -> None:
+        """Raise unless the collection has a group whose key works. Call it before accepting work
+        that will store content, so that a configuration problem is refused up front instead of
+        failing, and being retried, later."""
+        store = await self._stores.for_collection(collection_id, StoreRole.READ_WRITE)
+        await store.check()
+
+    async def assign(self, collection_id: UUID, group: str) -> None:
+        """Check that `group` can be used, before a collection is given to it."""
+        store = await self._stores.for_group(group, StoreRole.READ_WRITE)
+        await store.check()
 
     async def reconcile(self, collection_id: UUID, grace: timedelta = DEFAULT_GRACE) -> Reconciliation:
         """Remove what nothing needs and report what is gone. Safe to repeat or interrupt.
@@ -61,22 +83,87 @@ class DocumentVault:
         # Exclusive, so that no save is between its two steps while objects are judged unused.
         async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
             cutoff = self._now() - grace
+            store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
             live = await self._registry.referenced_object_keys(collection_id)
             # A deleted document keeps its content for the grace period, counted from deletion.
             retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
             await still_held()
-            discarded = await self._store.discard_partial_uploads(collection_id, cutoff)
+            discarded = await store.discard_partial_uploads(collection_id, cutoff)
             present: set[str] = set()
-            async for stored in self._store.list(collection_id):
+            async for stored in store.list(collection_id):
                 key = stored.ref.key
                 present.add(key)
                 if key in retained or stored.modified_at > cutoff:
                     continue
                 # If the lock was lost, a save may have run since the references were read.
                 await still_held()
-                current = await self._store.stat(stored.ref)
+                current = await store.stat(stored.ref)
                 if current is None or current.modified_at > cutoff:
                     continue
-                await self._store.delete(stored.ref)
+                await store.delete(stored.ref)
                 removed.append(key)
+            await self._finish_cleanup(collection_id, "reconcile", still_held)
         return Reconciliation(tuple(sorted(removed)), tuple(sorted(live - present)), discarded)
+
+    async def reassign(self, collection_id: UUID, group: str, actor: str) -> None:
+        """Move the collection's objects to another trust group. Safe to repeat after a failure.
+
+        Copy and verify first, then switch the record, then remove the old copy. Everything runs
+        under the exclusive lock, so no save sees a half-moved collection. A failure before the
+        switch removes the copies already made, and if that fails too the next attempt copies
+        again. A failure after the switch leaves the old group recorded as pending cleanup, which
+        the next reconciliation finishes. Raises ConflictError if the collection is in use.
+        """
+        async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
+            source = await self._registry.trust_group(collection_id)
+            if source == group:
+                return
+            if await self._registry.pending_cleanup_group(collection_id):
+                raise ConflictError("the previous reassignment has not been cleaned up")
+            old = await self._stores.for_group(source, StoreRole.MAINTENANCE)
+            new = await self._stores.for_group(group, StoreRole.READ_WRITE)
+            await new.check()
+            try:
+                async for stored in old.list(collection_id):
+                    await still_held()
+                    copied = await new.put(collection_id, old.get(stored.ref))  # verifies the digest
+                    if copied.ref != stored.ref:
+                        raise ConflictError("an object changed while it was being copied")
+                for key in await self._registry.referenced_object_keys(collection_id):
+                    ref = ObjectRef(collection_id, key.rsplit("/", 1)[1])
+                    # Recorded content that was already missing stays missing and is reported.
+                    if await new.stat(ref) is None and await old.stat(ref) is not None:
+                        raise ConflictError("a copied object is not present in the new group")
+                await still_held()
+                await self._registry.switch_trust_group(collection_id, group, actor)
+            except BaseException:
+                await self._discard_copies(collection_id, source, new)
+                raise
+            await self._finish_cleanup(collection_id, actor, still_held)
+
+    async def _discard_copies(self, collection_id: UUID, source: str, new: ObjectStore) -> None:
+        """Remove the copies a failed reassignment made. Only while the record still names the
+        source: if it cannot be read, or names the new group, the copies are the live ones."""
+        with suppress(Exception):
+            if await self._registry.trust_group(collection_id) != source:
+                return
+            async for stored in new.list(collection_id):
+                await new.delete(stored.ref)
+            await new.discard_partial_uploads(collection_id, self._now() + timedelta(minutes=1))
+
+    async def _finish_cleanup(self, collection_id: UUID, actor: str, still_held: StillHeld) -> None:
+        """Remove what is left in the group a collection left. Needs the exclusive lock."""
+        previous = await self._registry.pending_cleanup_group(collection_id)
+        if previous is None:
+            return
+        old = await self._stores.for_group(previous, StoreRole.MAINTENANCE)
+        new = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
+        async for stored in old.list(collection_id):
+            await still_held()
+            # Never delete the only copy, even if the new group lost it meanwhile.
+            if await new.stat(stored.ref) is not None:
+                await old.delete(stored.ref)
+        await old.discard_partial_uploads(collection_id, self._now() + timedelta(minutes=1))
+        remaining = [item async for item in old.list(collection_id)]
+        if not remaining:
+            await self._registry.finish_cleanup(collection_id, actor)

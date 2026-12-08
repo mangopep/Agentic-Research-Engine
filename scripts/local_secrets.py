@@ -18,7 +18,6 @@ NAMES = (
     "rag_database_password",
     "rag_api_token",
     "grafana_admin_password",
-    "rag_s3_secret_key",
     "rag_s3_admin_secret_key",
     "objectstore_signing_key",
 )

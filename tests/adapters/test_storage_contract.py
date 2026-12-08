@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from rag_engine.adapters.s3_store import _translated
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
-from rag_engine.engine.core.storage import ObjectRef, StillHeld, StoredObject
+from rag_engine.engine.core.storage import ObjectRef, StillHeld, StoredObject, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
 COLLECTION = uuid4()
@@ -56,7 +56,9 @@ def test_library_errors_become_engine_errors(raised: Exception, expected: type[e
 
 
 class Records:
-    """A registry and store in memory, enough to observe ordering and locking."""
+    """A registry and store in memory, enough to observe ordering and locking.
+
+    It is also the resolver: every collection is in one group."""
 
     def __init__(self) -> None:
         self.objects: dict[str, datetime] = {}
@@ -65,6 +67,27 @@ class Records:
         self.fail_registration = False
         self.deleted: dict[str, datetime] = {}
         self.lock_lost = False
+
+    async def for_collection(self, collection_id: UUID, role: StoreRole) -> "Records":
+        self.events.append(f"resolve {role.value}")
+        return self
+
+    async def for_group(self, group: str, role: StoreRole) -> "Records":
+        return self
+
+    async def trust_group(self, collection_id: UUID) -> str:
+        return "red"
+
+    async def pending_cleanup_group(self, collection_id: UUID) -> str | None:
+        return None
+
+    async def switch_trust_group(self, collection_id: UUID, group: str, actor: str) -> None: ...
+
+    async def finish_cleanup(self, collection_id: UUID, actor: str) -> None: ...
+
+    async def check(self) -> None: ...
+
+    async def close(self) -> None: ...
 
     async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
         data = b"".join([piece async for piece in content])
@@ -128,7 +151,7 @@ def describe(ref: ObjectRef) -> NewVersion:
 def test_content_is_stored_before_it_is_recorded_under_a_shared_lock() -> None:
     records = Records()
     asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"x"), describe))
-    assert records.events == ["lock shared", "put", "register", "unlock"]
+    assert records.events == ["lock shared", "resolve rw", "put", "register", "unlock"]
 
 
 def test_reconciling_removes_only_old_unused_objects_and_reports_missing_ones() -> None:
@@ -141,7 +164,7 @@ def test_reconciling_removes_only_old_unused_objects_and_reports_missing_ones() 
     result = asyncio.run(vault.reconcile(COLLECTION))
     assert (result.removed, result.missing) == ((old,), (lost,))
     assert set(records.objects) == {recent, used}
-    assert records.events[:2] == ["lock exclusive", "discard before 2026-01-09"]
+    assert records.events[:3] == ["lock exclusive", "resolve maint", "discard before 2026-01-09"]
 
 
 def test_a_failed_record_leaves_an_unused_object_that_is_later_removed() -> None:
