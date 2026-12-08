@@ -121,3 +121,4 @@ def test_profiling_is_off_unless_asked_for(tmp_path: Path) -> None:
     asked = subprocess.run(["/bin/sh", str(SCRIPT)], env=environment, capture_output=True, text=True)
     assert asked.returncode == 0, asked.stderr
     assert "-debug -debug.port=6060" in asked.stdout
+    assert asked.stdout.index("server") < asked.stdout.index("-debug")  # a flag of the server command
