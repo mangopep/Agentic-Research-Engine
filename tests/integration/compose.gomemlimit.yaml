@@ -1,0 +1,6 @@
+# Test override for the memory investigation: a soft limit on the Go heap, so the collector works
+# harder before the container's hard limit is near. Used only when asked for.
+services:
+  objectstore:
+    environment:
+      GOMEMLIMIT: ${RAG_GOMEMLIMIT:?set RAG_GOMEMLIMIT, for example 640MiB}
