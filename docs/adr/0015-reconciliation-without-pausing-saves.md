@@ -1,6 +1,10 @@
-# ADR 0015: Reconciliation deletes under per-object locks, not the collection lock
+# 0015. Reconciliation deletes under per-object locks, not the collection lock
 
-Status: accepted for implementation; the acceptance trial is recorded in `docs/design/storage.md`.
+**Status:** Accepted
+
+The owner asked for the options to be evaluated before implementation; this record is that evaluation.
+
+**Implementation:** Implemented with contract tests. The real-service race test and the unchanged starvation and latency trial have not been run yet; results go in [Reconciliation](../design/storage.md#reconciliation).
 
 ## Problem
 
