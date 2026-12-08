@@ -69,7 +69,7 @@ done
 # Runtime profiling (pprof) is off. It is switched on only for memory investigations by setting
 # WEED_PROFILE, and its port is not published.
 # shellcheck disable=SC2086
-exec "${WEED:-/usr/local/bin/weed}" -logtostderr=true ${WEED_PROFILE:+-debug -debug.port=6060} server \
+exec "${WEED:-/usr/local/bin/weed}" -logtostderr=true server ${WEED_PROFILE:+-debug -debug.port=6060} \
   -dir=/data \
   -ip=127.0.0.1 -ip.bind=127.0.0.1 \
   -master.telemetry=false -master.volumeSizeLimitMB="${VOLUME_SIZE_MB:-1024}" -volume.max="${VOLUME_MAX:-20}" \
