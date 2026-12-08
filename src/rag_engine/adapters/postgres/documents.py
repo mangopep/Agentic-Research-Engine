@@ -393,13 +393,18 @@ class DocumentStore:
         Raises ConflictError if another reconciliation of the collection has already asked."""
         async with self._database.lock_transaction(maintenance=True) as connection:
             try:
-                got = await connection.fetchval(
-                    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", f"reconcile:{collection_id}"
+                # Wait briefly: saves hold this key in shared mode for the moment of their probe, and a
+                # plain try would fail whenever one is in flight. A holder that stays is another
+                # reconciliation, and gets a clear refusal after the timeout.
+                await connection.execute("SET LOCAL lock_timeout = '1500ms'")
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"reconcile:{collection_id}"
                 )
+                await connection.execute("SET LOCAL lock_timeout = 0")
+            except asyncpg.LockNotAvailableError as error:
+                raise ConflictError("the collection is already being reconciled") from error
             except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
                 raise DependencyUnavailableError("the reconciliation request could not be made") from error
-            if not got:
-                raise ConflictError("the collection is already being reconciled")
             yield
 
     async def record_reconciliation(self, run: ReconciliationRun) -> None:
