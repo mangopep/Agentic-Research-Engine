@@ -341,7 +341,7 @@ class DocumentStore:
         """
         if not exclusive:
             await self._wait_for_priority(collection_id)
-        async with self._database.lock_transaction() as connection:
+        async with self._database.lock_transaction(maintenance=exclusive) as connection:
             # This runs in the body of lock_transaction, which passes the work's errors through
             # unchanged, so a failure of the database here must be translated here.
             try:
@@ -391,7 +391,7 @@ class DocumentStore:
         """Ask for the collection: new saves wait (a bounded time) until this block ends.
 
         Raises ConflictError if another reconciliation of the collection has already asked."""
-        async with self._database.lock_transaction() as connection:
+        async with self._database.lock_transaction(maintenance=True) as connection:
             try:
                 got = await connection.fetchval(
                     "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", f"reconcile:{collection_id}"

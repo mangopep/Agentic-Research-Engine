@@ -102,20 +102,28 @@ class DocumentVault:
         # it is done once however many times the exclusive lock has to be tried.
         store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
         present = {stored.ref.key: stored async for stored in store.list(collection_id)}
+        # Unfinished uploads older than the grace period belong to no running save: free them here,
+        # outside the lock.
+        discarded = await store.discard_partial_uploads(collection_id, self._now() - grace)
         if wait <= timedelta(0):
-            return await self._judge(collection_id, grace, store, present)
+            return await self._judge(collection_id, grace, store, present, discarded)
         async with self._registry.reconcile_priority(collection_id):
             deadline = self._monotonic() + wait.total_seconds()
             while True:
                 try:
-                    return await self._judge(collection_id, grace, store, present)
+                    return await self._judge(collection_id, grace, store, present, discarded)
                 except ConflictError:
                     if self._monotonic() >= deadline:
                         raise
                     await self._sleep(RETRY_SECONDS)
 
     async def _judge(
-        self, collection_id: UUID, grace: timedelta, store: ObjectStore, present: dict[str, StoredObject]
+        self,
+        collection_id: UUID,
+        grace: timedelta,
+        store: ObjectStore,
+        present: dict[str, StoredObject],
+        discarded: int,
     ) -> Reconciliation:
         """The short part, under the exclusive lock: judge the listed objects against the records."""
         removed: list[str] = []
@@ -126,7 +134,6 @@ class DocumentVault:
             # A deleted document keeps its content for the grace period, counted from deletion.
             retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
             await still_held()
-            discarded = await store.discard_partial_uploads(collection_id, cutoff)
             for key, stored in present.items():
                 if key in retained or stored.modified_at > cutoff:
                     continue
