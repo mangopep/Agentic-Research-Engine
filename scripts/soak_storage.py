@@ -11,6 +11,7 @@ Own Compose project and ports; its volumes are removed afterwards.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import random
@@ -127,7 +128,7 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
         await documents.assign_trust_group(collection, group, "soak")
         collections.append(collection)
 
-    acknowledged: dict[tuple[UUID, str], bytes] = {}
+    acknowledged: list[tuple[UUID, str]] = []  # names only: the name is the digest of the content
     counts = {"saves": 0, "save_refused": 0, "reads": 0, "read_refused": 0, "reads_damaged": 0,
               "reconciles": 0, "reconcile_busy": 0, "reconcile_failed": 0, "bytes": 0,
               "faults": 0}  # fmt: skip
@@ -174,16 +175,14 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
                 counts["saves"] += 1
                 counts["bytes"] += size
                 await asyncio.sleep(0.2)  # a steady rate, not a flood
-                acknowledged[(collection, ref.sha256)] = (
-                    data if size < 1_000_001 else b""
-                )  # large: digest only
+                acknowledged.append((collection, ref.sha256))
 
     async def reader() -> None:
         while not stop.is_set():
             if not acknowledged:
                 await asyncio.sleep(0.5)
                 continue
-            (collection, sha), data = rng.choice(list(acknowledged.items()))
+            collection, sha = rng.choice(acknowledged)
             try:
                 store = await stores.for_collection(collection, StoreRole.READ_ONLY)
                 body = b"".join([p async for p in store.get(ObjectRef(collection, sha))])
@@ -193,7 +192,7 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
                 await asyncio.sleep(0.5)
                 continue
             counts["reads"] += 1
-            if data and body != data:
+            if hashlib.sha256(body).hexdigest() != sha:
                 counts["reads_damaged"] += 1
 
     async def maintenance() -> None:
@@ -240,14 +239,14 @@ async def soak(rig: Rig, minutes: float) -> dict[str, object]:
         except EngineError:
             await asyncio.sleep(2)
     lost = damaged = 0
-    for (collection, sha), data in acknowledged.items():
+    for collection, sha in acknowledged:
         store = await stores.for_collection(collection, StoreRole.READ_ONLY)
         try:
             body = b"".join([p async for p in store.get(ObjectRef(collection, sha))])  # verifies its digest
         except EngineError:
             lost += 1
             continue
-        damaged += int(bool(data) and body != data)
+        damaged += int(hashlib.sha256(body).hexdigest() != sha)
     later = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
     missing = 0
     for c in collections:
