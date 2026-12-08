@@ -61,6 +61,8 @@ class GroupStores:
         self._on_retry = on_retry
         self._wrap = wrap
         self._made: dict[tuple[str, StoreRole], tuple[str, ObjectStore]] = {}
+        self._retired: list[ObjectStore] = []
+        self._making = asyncio.Lock()  # concurrent callers must not each make a client
 
     @classmethod
     def from_settings(cls, settings: Settings, groups: TrustGroups, **options: Any) -> "GroupStores | None":
@@ -88,27 +90,30 @@ class GroupStores:
 
     async def for_group(self, group: str, role: StoreRole) -> ObjectStore:
         secret = await asyncio.to_thread(self._secret, group, role)
-        current = self._made.get((group, role))
-        if current and current[0] == secret:
-            return current[1]
-        settings = self._settings
-        if not settings.s3_endpoint:
-            raise ConfigurationError("object storage needs RAG_S3_ENDPOINT")
-        store = self._wrap(
-            S3ObjectStore(
-                endpoint=settings.s3_endpoint,
-                bucket=settings.s3_bucket,
-                access_key=f"{group}-{role.value}",
-                secret_key=secret,
-                timeout=settings.limits.connect_timeout_seconds,
-                on_retry=self._on_retry,
-                ca_file=settings.s3_ca_file,
-                group=group,
+        async with self._making:
+            current = self._made.get((group, role))
+            if current and current[0] == secret:
+                return current[1]
+            settings = self._settings
+            if not settings.s3_endpoint:
+                raise ConfigurationError("object storage needs RAG_S3_ENDPOINT")
+            store = self._wrap(
+                S3ObjectStore(
+                    endpoint=settings.s3_endpoint,
+                    bucket=settings.s3_bucket,
+                    access_key=f"{group}-{role.value}",
+                    secret_key=secret,
+                    timeout=settings.limits.connect_timeout_seconds,
+                    on_retry=self._on_retry,
+                    ca_file=settings.s3_ca_file,
+                    group=group,
+                )
             )
-        )
-        self._made[(group, role)] = (secret, store)
-        if current:  # the key was rotated
-            await current[1].close()
+            self._made[(group, role)] = (secret, store)
+        # A rotated key replaces the old client, which is left to finish what it is doing and
+        # is closed with the rest.
+        if current:
+            self._retired.append(current[1])
         return store
 
     async def for_collection(self, collection_id: UUID, role: StoreRole) -> ObjectStore:
@@ -128,7 +133,8 @@ class GroupStores:
 
     async def close(self) -> None:
         made, self._made = self._made, {}
-        for _, store in made.values():
+        retired, self._retired = self._retired, []
+        for store in [*retired, *(store for _, store in made.values())]:
             await store.close()
 
 

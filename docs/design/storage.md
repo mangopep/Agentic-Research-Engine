@@ -1,7 +1,7 @@
 # Object Storage
 
 !!! info "Status: partly implemented"
-    Storage, the consistency service and reconciliation are implemented and tested against one SeaweedFS node. Nothing ingests documents yet, so no application process stores a document. See [known gaps](#known-gaps).
+    Storage, the consistency service, reconciliation, backup and per-trust-group credentials are implemented and tested against one SeaweedFS node and PostgreSQL. Nothing ingests documents yet, so no application process stores a document. See [known gaps](#known-gaps).
 
 ## Components
 
@@ -21,7 +21,8 @@ flowchart LR
 | Consistency | `engine/services/vault.py` | Order of writes, locking, reconciliation |
 | Adapter | `adapters/s3_store.py` | S3 calls, streaming, error mapping |
 | Locks and references | `adapters/postgres/documents.py` | Advisory lock per collection |
-| Wiring and telemetry | `apps/storage.py` | Settings, spans, metrics |
+| Wiring and telemetry | `apps/storage.py` | `GroupStores` (a store per group and role, from key files), spans, metrics |
+| Trust groups | `apps/groups.py`, `scripts/trust_groups.py` | Assign and reassign collections; create, rotate and revoke keys |
 | Backup | `apps/backup.py`, `scripts/backup.py` | Export, restore and verify |
 
 ## Contract
@@ -35,7 +36,7 @@ flowchart LR
 | `list(collection)` | Objects of one collection |
 | `discard_partial_uploads(collection, before)` | Frees parts left by uploads that never finished |
 
-An object's key is `<collection id>/<SHA-256 of content>`. No caller chooses a name. A name never changes meaning, repeats are harmless, and a new document version is a new object.
+An object's reference is `<collection id>/<SHA-256 of content>`. In the store its key starts with the collection's trust group: `<group>/<collection id>/<SHA-256>`. No caller chooses a name. A name never changes meaning, repeats are harmless, and a new document version is a new object.
 
 Errors are engine errors: not found, permission denied, payload too large, integrity, dependency unavailable (retry) and dependency failed (do not retry). Their messages carry no address or credential.
 
@@ -105,8 +106,10 @@ The exclusive lock never waits: a collection in use is skipped and checked next 
 Nothing schedules it yet. A scheduler runs one bounded pass, which is safe to repeat and to run concurrently:
 
 ```bash
-docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile --secrets-dir /run/secrets
+docker compose --profile app run --rm reconcile
 ```
+
+The `reconcile` service is given the `maint` keys only. A collection with no trust group and no recorded content is skipped; one with recorded content but no group counts as failed.
 
 | Exit status | Meaning | Action |
 |---|---|---|
@@ -122,7 +125,7 @@ Three attempts per call with the standard backoff of the AWS library; connect an
 
 ## Deployment
 
-The Compose `app` profile runs one SeaweedFS node: master, volume, filer and S3 gateway in one container, on an internal network, with no published port. `scripts/local_secrets.py` creates the keys. At each start the store builds its credential file from them in memory. The migration command creates the bucket with the administrator key. The worker uses a key limited to reading, writing and listing that bucket.
+The Compose `app` profile runs one SeaweedFS node: master, volume, filer and S3 gateway in one container, on an internal network, with no published port. `scripts/local_secrets.py` creates the keys. At each start the store builds its credential file from them in memory. The migration command creates the bucket with the administrator key. Each application process is given the key files of its own role for the trust groups (see [Trust groups](#trust-groups)); none has a bucket-wide key.
 
 A distributed deployment would run those parts separately with replication and TLS. It is **not built or tested**. AWS S3 and other S3 services are **untested**; Azure Blob Storage would need a new adapter.
 
@@ -133,9 +136,59 @@ A distributed deployment would run those parts separately with replication and T
 - Only ports 8333 (S3) and 18333 (S3 gRPC, guarded by a signing key) listen beyond the container.
 - Tests confirm refusal of anonymous requests, wrong keys, other buckets, bucket administration, token issuing and creating table buckets.
 
-The engine's key may read the bucket policy (none exists), list its own bucket, and list table buckets (none exist, none can be created).
+A trust group's key cannot read the bucket policy, list the bucket, list table buckets or create anything outside its prefix (tested).
 
-**Collections are separated by the application, not by the store.** One key reads every collection. Anyone holding it can read all documents. Options are in [decision record 0011](../adr/0011-collection-isolation-in-storage.md), not yet decided.
+**Collections are separated by trust group, not by tenant.** See [Trust groups](#trust-groups) and [decision record 0011](../adr/0011-collection-isolation-in-storage.md).
+
+## Trust groups
+
+A trust group is a set of collections that may see each other's documents. The store, not only the application, keeps groups apart.
+
+```mermaid
+flowchart LR
+    row[(collections.trust_group)] --> resolve[GroupStores]
+    keys[".secrets/groups/ROLE/GROUP"] --> resolve
+    resolve -->|"GROUP-ROLE key, prefix GROUP/"| store[(SeaweedFS)]
+```
+
+| Role | Held by | May |
+|---|---|---|
+| `rw` | worker (the application) | read, list, write, delete inside its group |
+| `maint` | `reconcile`, `groups` | the same, in a process that cannot ingest |
+| `ro` | `backup` (export, verify) | read and list one group |
+
+Rules, all tested against a real store:
+
+- No group means no access. There is no default, no shared key and no fallback. A missing key raises `storage-not-configured`, not retried.
+- The group comes from the collection's row, inside the collection lock, so a reassignment cannot change it mid-save.
+- A group's keys cannot read, list, write, delete, batch-delete, start a multipart upload or copy into or out of another group.
+- `require_storage` checks the assignment and key before work that will store content is accepted.
+
+### Operator commands
+
+```bash
+python3 scripts/trust_groups.py add research --actor alice        # creates the three keys
+docker compose --profile app restart objectstore                  # the store reads keys at start
+docker compose --profile app run --rm groups assign COLLECTION research --actor alice
+docker compose --profile app run --rm groups reassign COLLECTION other --actor alice
+docker compose --profile app run --rm groups show COLLECTION
+python3 scripts/trust_groups.py rotate research --actor alice [--role rw]
+python3 scripts/trust_groups.py revoke research --actor alice
+```
+
+`assign` refuses a group whose key does not work. `reassign` and key changes are recorded in `storage_audit` (action, group, previous group, who, when). Key commands are refused if the database cannot record them. Exit status of `groups`: 0 done, 1 refused or failed, 3 collection in use.
+
+### Reassignment
+
+Under the collection's exclusive lock: copy every object to the new group (each verified by its digest), confirm every recorded object is present there, switch the record, then delete the old copy. A failure before the switch removes the copies and changes nothing. A failure after it leaves the old group in `collections.previous_trust_group`; the next reconciliation, or the same command, finishes the removal and clears it. The old copy is never deleted unless the new group holds the object.
+
+### Limits
+
+- Inside a group there is no isolation, and the object store's operator and anyone with the administrator's key can read everything.
+- Compromise of the application process or the database defeats the barrier: they decide which key is used.
+- The store reads identities at start. After `add`, `rotate` or `revoke`, restart it; until then old keys still work and new ones do not.
+- A copy abandoned by a failed reassignment whose clean-up also failed stays in the target group until the reassignment is repeated.
+- Not tested: more than a few groups, thousands of keys, distributed SeaweedFS.
 
 ## Encryption
 
@@ -162,7 +215,8 @@ The local master key protects a copied volume, not a stolen machine. Production 
 
 | Secret | Rotate by | Effect |
 |---|---|---|
-| `rag_s3_secret_key`, `rag_s3_admin_secret_key` | Replace the file, restart the store, restart its clients | Clients fail between the two restarts. Tested |
+| Group keys (`groups/<role>/<group>`) | `scripts/trust_groups.py rotate`, then restart the store | Applications read the file on each request; between the file change and the store restart they fail. Tested |
+| `rag_s3_admin_secret_key` | Replace the file, restart the store | Only bucket creation is affected |
 | Certificate | Remove the three `objectstore_ca`, `objectstore_tls_*` files, run `make local-secrets`, restart the store and clients | Same |
 | `objectstore_encryption_key` | **Not supported.** Objects are readable only with the key that wrote them | Rotation means storing every object again |
 | `objectstore_signing_key` | Replace and restart the store | Not tested |

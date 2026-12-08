@@ -74,7 +74,7 @@ The concurrency limit is reached. Check for slow requests first; they hold slots
 1. On the dashboard, note which operations and outcomes rose.
 2. A certificate error in the log: the certificate expired (365 days locally) or `RAG_S3_CA_FILE` names another authority. See [keys and rotation](../design/storage.md#keys-and-rotation).
 2. `dependency-unavailable`: run `docker compose ps objectstore` and `docker compose logs objectstore`. Check disk space with `df -h`. Start it with `docker compose start objectstore`. Do not delete volumes.
-3. `permission-denied`: the store was started before a key in `.secrets/` changed (restart it), or the clocks of the client and the store differ by more than a few minutes. Compare `date -u` on the host with `docker compose exec objectstore date -u`. After a laptop sleeps, restart Docker if its clock lags.
+3. `permission-denied`: the store was started before a key in `.secrets/groups/` changed (restart it), or the collection's group has no key (see [no trust group](#collection-has-no-trust-group)), or the clocks of the client and the store differ by more than a few minutes. Compare `date -u` on the host with `docker compose exec objectstore date -u`. After a laptop sleeps, restart Docker if its clock lags.
 4. `integrity-error`: the stored content no longer matches its name. Do not use it. Store the original file again, which replaces the damaged copy.
 
 ## Stored object missing
@@ -86,8 +86,32 @@ A document is recorded but its content is gone. Reconciliation reports the colle
 3. Run reconciliation again. It exits with status 0 when nothing is missing.
 
 ```bash
-docker compose --profile app run --rm worker python -m rag_engine.apps.reconcile --secrets-dir /run/secrets
+docker compose --profile app run --rm reconcile
 ```
+
+## Collection has no trust group
+
+`storage-not-configured`: the collection has no group, or its group's key is missing. Nothing is stored and nothing is retried.
+
+1. `docker compose --profile app run --rm groups show COLLECTION`
+2. No group: create the group's keys if needed (`scripts/trust_groups.py add`), restart the store, then `groups assign COLLECTION GROUP --actor NAME`.
+3. A group with no key file: it was revoked or never created. Restore its files from the saved `.secrets/`, or `add` it, restart the store, and check with `groups assign` (it checks the key).
+
+## Rotate or revoke a group's keys
+
+1. `python3 scripts/trust_groups.py rotate GROUP --actor NAME` (or `revoke`). It is recorded first.
+2. `docker compose --profile app restart objectstore`. Until then the old keys still work.
+3. Applications pick up the new files on their next request. If `permission-denied` persists, the store was not restarted.
+4. A revoked group's objects remain. Reassign collections away, or delete the group's prefix deliberately.
+
+## Reassignment did not finish
+
+`groups reassign` exited 1 or 3, or the process died.
+
+1. Exit 3: the collection is in use; try again later.
+2. `groups show COLLECTION` and `SELECT trust_group, previous_trust_group FROM collections WHERE id = ...`.
+3. `previous_trust_group` set: the move happened and the old copy is being removed. Run `docker compose --profile app run --rm reconcile`; it finishes the removal.
+4. Not set and the group is unchanged: nothing moved. Repeat the command.
 
 ## Back up and restore
 
@@ -104,7 +128,7 @@ The stack keeps running. The database is dumped first and objects are copied aft
 To restore into a new deployment:
 
 ```bash
-make local-secrets            # or put the saved .secrets/ back first
+make local-secrets            # put the saved .secrets/ back first, including groups/: restored collections need their groups' keys
 docker compose --profile app up -d --wait postgres objectstore
 docker compose --profile app run --rm migrate
 python3 scripts/backup.py restore /safe/place/2026-12-04
