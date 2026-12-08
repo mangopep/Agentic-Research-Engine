@@ -28,6 +28,7 @@ from rag_engine.engine.core.storage import (
 # Unused objects are kept this long after upload, and deleted documents this long after deletion.
 DEFAULT_GRACE = timedelta(hours=24)
 RETRY_SECONDS = 0.05  # between attempts to take the exclusive lock while saves drain
+DELETE_BATCH = 500  # objects judged and removed under one set of object locks
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class Reconciliation:
     removed: tuple[str, ...]  # unused objects that were deleted
     missing: tuple[str, ...]  # recorded keys with no object: data to restore or fetch again
     discarded: int = 0  # unfinished uploads whose parts were freed
+    busy: int = 0  # unused objects left for the next pass because a save of the same content was running
 
 
 class DocumentVault:
@@ -59,10 +61,16 @@ class DocumentVault:
         describe: Callable[[ObjectRef], NewVersion],
     ) -> tuple[ObjectRef, RegisteredVersion]:
         """Store the content, then record the version `describe` builds for it. Safe to repeat."""
-        async with self._registry.collection_lock(collection_id, exclusive=False):
+        async with self._registry.collection_lock(collection_id, exclusive=False) as held:
             # Resolved under the lock, so that a reassignment cannot change the group mid-save.
             store = await self._stores.for_collection(collection_id, StoreRole.READ_WRITE)
-            stored = await store.put(collection_id, content)
+
+            async def fence(ref: ObjectRef) -> None:
+                # Held until the version is recorded: a deletion of this content cannot fall between
+                # the object being written and the record that needs it.
+                await held.lock_object(ref.key)
+
+            stored = await store.put(collection_id, content, fence)
             version = describe(stored.ref)
             # Without this reference the object would later be removed as unused.
             if version.object_key != stored.ref.key or version.collection_id != collection_id:
@@ -116,53 +124,59 @@ class DocumentVault:
         # Old and unreferenced in this snapshot. A referenced object can only become unreferenced
         # later, which is the safe direction: it is kept until the next pass.
         candidates = [s for s in present.values() if s.modified_at <= cutoff and s.ref.key not in retained]
-        cleanup = await self._registry.pending_cleanup_group(collection_id) is not None
         removed: tuple[str, ...] = ()
-        if candidates or cleanup:  # only deleting needs the collection to itself
-            removed = await self._remove(collection_id, store, candidates, cutoff, wait)
-        return Reconciliation(removed, tuple(missing), discarded)
+        busy = 0
+        if candidates:
+            removed, busy = await self._delete_unused(collection_id, candidates, cutoff)
+        if await self._registry.pending_cleanup_group(collection_id) is not None:
+            await self._cleanup(collection_id, wait)  # leaving a trust group needs the collection to itself
+        return Reconciliation(removed, tuple(missing), discarded, busy)
 
-    async def _remove(
-        self,
-        collection_id: UUID,
-        store: ObjectStore,
-        candidates: list[StoredObject],
-        cutoff: datetime,
-        wait: timedelta,
-    ) -> tuple[str, ...]:
+    async def _delete_unused(
+        self, collection_id: UUID, candidates: list[StoredObject], cutoff: datetime
+    ) -> tuple[tuple[str, ...], int]:
+        """Delete the old objects no record needs, without holding up saves of other content.
+
+        Each batch runs under the collection lock held shared, which is what keeps the group from
+        changing, and under the lock of every object in it that is free. An object whose lock is
+        taken is being saved right now: it is about to be recorded, so it is left. For the rest the
+        records are read again with the locks held, which is the read a save's record cannot slip
+        past, and only objects still unused are deleted."""
+        removed: list[str] = []
+        busy = 0
+        for start in range(0, len(candidates), DELETE_BATCH):
+            batch = candidates[start : start + DELETE_BATCH]
+            async with self._registry.collection_lock(collection_id, exclusive=False) as held:
+                store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
+                taken = await held.try_lock_objects([c.ref.key for c in batch])
+                busy += len(batch) - len(taken)
+                retained = await self._registry.referenced_among(collection_id, sorted(taken), cutoff)
+                await held()
+                unused = [c.ref for c in batch if c.ref.key in taken and c.ref.key not in retained]
+                if unused:
+                    await store.delete_many(unused)
+                    removed.extend(ref.key for ref in unused)
+        return tuple(sorted(removed)), busy
+
+    async def _cleanup(self, collection_id: UUID, wait: timedelta) -> None:
+        """Finish what a reassignment left behind. Needs the collection to itself."""
         if wait <= timedelta(0):
-            return await self._judge(collection_id, store, candidates, cutoff)
+            await self._exclusive_cleanup(collection_id)
+            return
         async with self._registry.reconcile_priority(collection_id):
             deadline = self._monotonic() + wait.total_seconds()
             while True:
                 try:
-                    return await self._judge(collection_id, store, candidates, cutoff)
+                    await self._exclusive_cleanup(collection_id)
+                    return
                 except ConflictError:
                     if self._monotonic() >= deadline:
                         raise
                     await self._sleep(RETRY_SECONDS)
 
-    async def _judge(
-        self, collection_id: UUID, store: ObjectStore, candidates: list[StoredObject], cutoff: datetime
-    ) -> tuple[str, ...]:
-        """The short part, under the exclusive lock: of the old objects found, delete those no
-        record needs. Only the candidates are checked, so it takes the same time however large the
-        collection is."""
-        removed: list[str] = []
-        # Exclusive, so that no save is between its two steps while objects are judged unused.
+    async def _exclusive_cleanup(self, collection_id: UUID) -> None:
         async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
-            retained = await self._registry.referenced_among(
-                collection_id, [c.ref.key for c in candidates], cutoff
-            )
-            await still_held()
-            unused = [c.ref for c in candidates if c.ref.key not in retained]
-            # Nothing is between its two steps while the lock is held, so the listing's ages and the
-            # records just read are all that is needed, and the deletion can be one call.
-            if unused:
-                await store.delete_many(unused)
-                removed = [ref.key for ref in unused]
             await self._finish_cleanup(collection_id, "reconcile", still_held)
-        return tuple(sorted(removed))
 
     async def reassign(self, collection_id: UUID, group: str, actor: str) -> None:
         """Move the collection's objects to another trust group. Safe to repeat after a failure.

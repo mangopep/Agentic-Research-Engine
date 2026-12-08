@@ -182,9 +182,14 @@ class ObservedStore:
         with self._observed("check"):
             await self._store.check()
 
-    async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
+    async def put(
+        self,
+        collection_id: UUID,
+        content: AsyncIterable[bytes],
+        on_digest: Callable[[ObjectRef], Awaitable[None]] | None = None,
+    ) -> StoredObject:
         with self._observed("put"):
-            stored = await self._store.put(collection_id, content)
+            stored = await self._store.put(collection_id, content, on_digest)
         self._telemetry.stored_bytes("in", stored.size)
         return stored
 

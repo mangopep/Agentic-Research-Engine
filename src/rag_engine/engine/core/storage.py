@@ -81,8 +81,17 @@ class Capacity:
 
 
 class ObjectStore(Protocol):
-    async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
-        """Store the content whole or not at all. Safe to repeat."""
+    async def put(
+        self,
+        collection_id: UUID,
+        content: AsyncIterable[bytes],
+        on_digest: Callable[[ObjectRef], Awaitable[None]] | None = None,
+    ) -> StoredObject:
+        """Store the content whole or not at all. Safe to repeat.
+
+        `on_digest` is awaited once the content has been read and its name is known, before
+        anything is written. A caller uses it to take a lock on that name that it keeps until the
+        object is recorded; if it raises, nothing is written."""
         ...
 
     def get(self, ref: ObjectRef) -> AsyncIterator[bytes]:
@@ -131,6 +140,23 @@ class StoreResolver(Protocol):
 StillHeld = Callable[[], Awaitable[None]]
 
 
+class CollectionLock(Protocol):
+    """A held collection lock. Called, it checks that the lock is still held. It also holds locks
+    on single objects for as long as it is held, which is what lets saves and deletions of
+    different content proceed together."""
+
+    async def __call__(self) -> None: ...
+
+    async def lock_object(self, key: str) -> None:
+        """Wait, for a bounded time, for the lock on one object. Raises ConflictError if it is not
+        free in time: another save of the same content, or a deletion of it, holds it."""
+        ...
+
+    async def try_lock_objects(self, keys: Sequence[str]) -> set[str]:
+        """Take the lock of each object that is free, without waiting, and return those taken."""
+        ...
+
+
 class DocumentRegistry(Protocol):
     """What storage consistency needs from the record of documents."""
 
@@ -170,8 +196,9 @@ class DocumentRegistry(Protocol):
 
     def collection_lock(
         self, collection_id: UUID, *, exclusive: bool
-    ) -> AbstractAsyncContextManager[StillHeld]:
-        """Held shared while storing and registering, exclusively while removing objects.
+    ) -> AbstractAsyncContextManager[CollectionLock]:
+        """Held shared while storing and registering or removing unused objects (each under the lock
+        of that object), exclusively while moving a collection.
 
         A shared holder waits. An exclusive request never waits, so that it cannot queue ahead
         of new saves: it raises ConflictError if the collection is in use."""

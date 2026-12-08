@@ -30,7 +30,7 @@ from rag_engine.engine.core.errors import (
     NotFoundError,
     StorageNotConfiguredError,
 )
-from rag_engine.engine.core.storage import StillHeld, check_trust_group
+from rag_engine.engine.core.storage import CollectionLock, check_trust_group
 
 # The no-op update locks the row, which serialises concurrent registrations of one document.
 _UPSERT_DOCUMENT = """
@@ -76,6 +76,52 @@ WHERE d.deleted_at IS NULL AND d.collection_id = ANY($2::uuid[])
 
 
 PRIORITY_POLL_SECONDS = 0.02
+OBJECT_LOCK_WAIT = (
+    "30s"  # a save of the same content, or a delete of it, is brief; this only bounds a stuck one
+)
+
+
+def _object_lock_name(collection_id: UUID, key: str) -> str:
+    return f"object:{collection_id}:{key}"  # includes the collection: another collection never conflicts
+
+
+class _Held:
+    """The lock a transaction's connection holds, and the object locks taken on that connection."""
+
+    def __init__(self, connection: Any, collection_id: UUID) -> None:
+        self._connection = connection
+        self._collection_id = collection_id
+
+    async def __call__(self) -> None:
+        # The lock lives exactly as long as this transaction's connection.
+        try:
+            await self._connection.fetchval("SELECT 1")
+        except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+            raise DependencyUnavailableError("the storage lock was lost") from error
+
+    async def lock_object(self, key: str) -> None:
+        name = _object_lock_name(self._collection_id, key)
+        try:
+            await self._connection.execute(f"SET LOCAL lock_timeout = '{OBJECT_LOCK_WAIT}'")
+            await self._connection.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", name)
+            await self._connection.execute("SET LOCAL lock_timeout = 0")
+        except asyncpg.LockNotAvailableError as error:
+            raise ConflictError("the object is being saved or removed by another operation") from error
+        except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+            raise DependencyUnavailableError("the object lock could not be taken") from error
+
+    async def try_lock_objects(self, keys: Sequence[str]) -> set[str]:
+        taken: set[str] = set()
+        try:
+            for key in keys:
+                name = _object_lock_name(self._collection_id, key)
+                if await self._connection.fetchval(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", name
+                ):
+                    taken.add(key)
+        except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+            raise DependencyUnavailableError("the object locks could not be taken") from error
+        return taken
 
 
 @dataclass(frozen=True)
@@ -351,10 +397,11 @@ class DocumentStore:
         return {row["object_key"] for row in rows}
 
     @asynccontextmanager
-    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[StillHeld]:
+    async def collection_lock(self, collection_id: UUID, *, exclusive: bool) -> AsyncIterator[CollectionLock]:
         """An advisory lock held by an open transaction, so it is released if the process dies.
 
-        It occupies one of the connections reserved for locks while held.
+        It occupies one of the connections reserved for locks while held. Locks on single objects
+        are taken on the same connection and end with it.
         """
         if not exclusive:
             await self._wait_for_priority(collection_id)
@@ -373,15 +420,7 @@ class DocumentStore:
                     )
             except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
                 raise DependencyUnavailableError("the storage lock could not be taken") from error
-
-            async def still_held() -> None:
-                # The lock lives exactly as long as this transaction's connection.
-                try:
-                    await connection.fetchval("SELECT 1")
-                except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
-                    raise DependencyUnavailableError("the storage lock was lost") from error
-
-            yield still_held
+            yield _Held(connection, collection_id)
 
     async def _wait_for_priority(self, collection_id: UUID) -> None:
         """Pause, for at most `max_pause_seconds`, while a reconciliation has asked for the collection.
