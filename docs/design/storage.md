@@ -284,7 +284,9 @@ Recommendation, not applied: set `GOMEMLIMIT` to about 640 MiB for the object st
 | Restart until readable | at most 60 s | 19 s |
 | Disk bytes per stored byte | at most 1.2 | 1.00 |
 
-Downloads were 242 per second and peak server CPU 158% (1.6 cores). Client memory counts Python allocations, not the whole process. Server memory is close to its 1 GiB limit under this load. Not measured: long soak, many small files, deletion and space reclaim, or disk exhaustion.
+Downloads were 242 per second and peak server CPU 158% (1.6 cores).
+
+Repeated at 1a8d2d9 (8 December, application credentials of a trust group): small upload p95 186 ms, small download p95 43 ms, 50 uploads and 241 downloads per second, 200 MiB upload 141 MiB/s and download 225 MiB/s, client Python memory 27 MiB, server peak 694 MiB, restart until readable 22 s, disk 1.001 bytes per stored byte. Every target was met. Client memory counts Python allocations, not the whole process. Server memory is close to its 1 GiB limit under this load. Not measured: long soak, many small files, deletion and space reclaim, or disk exhaustion.
 
 ## Versions and upgrades
 
@@ -292,19 +294,44 @@ The upstream image is pinned by digest in `deploy/objectstore/Dockerfile`. To up
 
 ## Tests
 
-`make test-stack` runs the real-service tests in `tests/integration/test_storage.py`: round trips, concurrency, damage and repair, interrupted, cancelled and killed uploads, bounded memory, access refusal, hardening, store outage and restart, database outage and reconciliation.
+`make test-stack` runs the real-service tests against SeaweedFS and PostgreSQL. Results at commit 1a8d2d9, 8 December 2026 (logs kept privately):
 
-Not tested: network loss in the middle of a download, a full disk, store data loss with restore, and more than one node.
+| Suite | Covers | Result |
+|---|---|---|
+| `test_storage.py` | Round trips, concurrency, damage and repair, interrupted, cancelled and killed uploads, bounded memory, access refusal, hardening, outage and restart, consistency through failures, TLS and encryption, key rotation, and trust groups: cross-group refusal of get, put, delete, batch delete, multipart and copy, per-role limits, assignment checks, audited reassignment with failures before and after the switch, concurrent saves and reassignments, revoked keys | 25 passed, 331 s |
+| `test_backup.py` | Lose a deployment and rebuild it from a backup; damaged backups refused | 2 passed, 76 s |
+| `test_stack.py` | Container startup, access control, database outage and recovery, shutdown, storage metrics, traces, panels and alerts with real data | 16 passed, 490 s |
+| `test_resilience.py` | A cut network, repeated unclean restarts during writes (no acknowledged save lost), a full disk reported and recovered from, a skewed clock refused clearly | 4 passed, 154 s |
+| `test_persistence.py` | Migrations, documents and the job queue | part of the stack run |
+
+### Soak
+
+`make soak-storage` (`scripts/soak_storage.py`) saves and reads continuously in two trust groups with a reconciliation pass every few minutes and a fault every four (an unclean store restart, then a database pause), then reads every acknowledged object back.
+
+| Run | Duration | Saves | Verified reads | Faults | Lost / damaged / missing | Save latency p50, p95 | Refusals |
+|---|---|---|---|---|---|---|---|
+| 7c629a4 | 20 min | 16,140 (8.3 GB) | 208,303 | 4 | 0 / 0 / 0 | 59, 148 ms | 62, all while a fault was active |
+| 1a8d2d9 (final) | 10 min | 8,443 | 125,858 | 2 | 0 / 0 / 0 | 50, 98 ms | 31, all while a fault was active |
+
+An earlier 20-minute run ended with a bare `TimeoutError`: a database statement timing out while PostgreSQL was paused escaped from the lock code instead of being a retryable error. That was a defect in the engine, fixed in 7c629a4 with a regression test that fails without the fix. Before the soak harness held only object names, it kept every object in memory and reported a misleading 2 GB; the 10-minute run's client peak is 288 MiB. An 8-minute run with larger objects first showed store errors that were the node's 20-volume capacity limit.
+
+Reconciliation skipped a collection as busy in 3 of 8 attempts in the final soak and in 9 of 14 in the 20-minute one: the starvation described under [reconciliation](#reconciliation), which is an open M05 target.
+
+Not tested: more than one node, restoring a store volume after data loss other than through a backup, and clients other than this adapter.
 
 ## Known gaps
 
-- Key rotation for encryption at rest; encryption of metadata, gRPC, PostgreSQL and backups.
-- Per-collection access control in the store.
-- Scheduled backup, backup encryption and retention. Manual [backup and restore](../production/runbooks.md#back-up-and-restore) is implemented and tested.
-- Scheduled reconciliation.
-- Uploads by an application process. Put, get and byte metrics are verified with a test script in the worker image, not by ingestion.
+Each is tracked in the [requirements](../reference/requirements.md) (REQ-03 and REQ-63 to REQ-69).
+
+- **Memory growth.** Under sustained load the store's own memory peaked at 742 MiB of its 1 GiB limit and, with a heap limit, rose phase after phase while idle. See [memory under sustained load](#memory-under-sustained-load): open.
+- **Reconciliation under continuous writes.** Starvation is solved; the latency target is not met (M05).
+- **Encryption:** rotation of the master key is not supported; names, sizes and times, the gRPC port, PostgreSQL, backups and temporary spool files are not encrypted by the engine.
+- **Access isolation:** keys limit a trust group to its prefix; inside a group, to the store's operator, and for the administrator's key there is no isolation. Not tenant isolation.
+- **Backup:** manual backup and restore are implemented and tested; scheduling, backup encryption and retention are not. A restore must replay pending rights remediation before data is served.
+- **Scheduled reconciliation** and scheduled rights revalidation (M05).
+- **Distributed and cloud deployment:** one node only; AWS S3 and other services untested.
+- **Observability:** alert delivery is not configured, dashboard rendering is not verified, and nothing alerts on the object store's own memory.
 - Temporary space and memory sizing of the worker for large uploads.
-- Distributed and cloud deployment.
 
 ## Observability
 
