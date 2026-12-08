@@ -101,9 +101,11 @@ async def reconcile(settings: Settings) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    settings = runtime.start(runtime.argument_parser(__doc__ or "").parse_args(argv))
+    arguments = runtime.argument_parser(__doc__ or "").parse_args(argv)
+    settings = runtime.start(arguments)
     try:
-        with request_context(f"reconcile-{uuid4().hex}"):  # ties its logs and spans together
+        # The identifier ties its logs and spans together.
+        with request_context(f"reconcile-{uuid4().hex}", arguments.correlation_id):
             return asyncio.run(reconcile(settings))
     except Exception:
         log.exception("reconciliation failed")

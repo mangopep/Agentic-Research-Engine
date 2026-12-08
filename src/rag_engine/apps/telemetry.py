@@ -17,6 +17,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+from rag_engine.adapters.postgres.operations import OperationsSnapshot
 from rag_engine.apps import runtime
 from rag_engine.engine.core.context import current_context
 from rag_engine.engine.core.documents import ReconciliationRun
@@ -74,6 +75,12 @@ class Telemetry:
         self._chunk_chunks = meter.create_counter("rag.chunking.chunks")
         self._chunk_flagged = meter.create_counter("rag.chunking.flagged")
         self._chunk_skipped_blocks = meter.create_counter("rag.chunking.skipped_blocks")
+        # Scheduled work, read from the database by the worker so they hold between runs.
+        self._open_failures = meter.create_gauge("rag.operations.task_failures.open")
+        self._oldest_failure = meter.create_gauge("rag.operations.task_failures.oldest_age", unit="s")
+        self._jobs = meter.create_gauge("rag.operations.jobs")
+        self._oldest_queued = meter.create_gauge("rag.operations.jobs.oldest_queued_age", unit="s")
+        self._rights_backlog = meter.create_gauge("rag.operations.rights.pending_actions")
 
     def start_span(self, name: str) -> trace.Span:
         """A span the caller ends. It is not made current."""
@@ -122,6 +129,17 @@ class Telemetry:
         ):
             self._reconciled.set(value, {"result": name})
         self._reconcile_age.set(age_seconds)
+
+    def operations(self, snapshot: OperationsSnapshot) -> None:
+        """Failed tasks, job states, backlogs and how stale each source's checkpoint is."""
+        self._open_failures.set(snapshot.open_failures)
+        self._oldest_failure.set(snapshot.oldest_open_failure_seconds)
+        for state in ("queued", "running", "succeeded", "dead"):  # every state, so a drained one reads 0
+            self._jobs.set(snapshot.jobs.get(state, 0), {"state": state})
+        self._oldest_queued.set(snapshot.oldest_queued_seconds)
+        self._rights_backlog.set(snapshot.pending_rights_actions)
+        for source, age in snapshot.checkpoint_ages.items():
+            self._source_checkpoint_age.set(age, {"source": source})
 
     # Sources. Labels are the source name and a few fixed words, never identifiers or URLs.
     def source_request(self, source: str, kind: str, status_class: str, seconds: float) -> None:

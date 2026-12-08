@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from rag_engine.adapters.postgres import DocumentStore
+from rag_engine.adapters.postgres.operations import OperationsStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.storage import GroupStores, ObservedStore
 from rag_engine.engine.core.errors import DependencyUnavailableError
@@ -100,6 +101,25 @@ def reconciliation_report(
     return report
 
 
+def operations_report(
+    operations: OperationsStore, instruments: telemetry.Telemetry
+) -> Callable[[], Awaitable[None]]:
+    async def report() -> None:
+        instruments.operations(await operations.snapshot())
+
+    return report
+
+
+def together(*reports: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
+    """Run each report even if an earlier one fails."""
+
+    async def report() -> None:
+        for one in reports:
+            await _try(one)
+
+    return report
+
+
 async def _serve(
     dependencies: Sequence[runtime.Dependency],
     instruments: telemetry.Telemetry,
@@ -122,8 +142,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     instruments = telemetry.configure(settings.otlp_endpoint, "rag-worker")
     database = runtime.database_from(settings)
     dependencies: list[runtime.Dependency] = [database]
-    report = None
     documents = DocumentStore(database)
+    reports = [operations_report(OperationsStore(database), instruments)]
     if stores := GroupStores.from_settings(
         settings,
         documents,
@@ -132,8 +152,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         on_capacity=instruments.storage_capacity,
     ):
         dependencies.append(stores)
-        report = reconciliation_report(documents, instruments)
-    asyncio.run(_serve(dependencies, instruments, report))
+        reports.append(reconciliation_report(documents, instruments))
+    asyncio.run(_serve(dependencies, instruments, together(*reports)))
 
 
 if __name__ == "__main__":

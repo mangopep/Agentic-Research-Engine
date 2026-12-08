@@ -7,11 +7,7 @@ from datetime import datetime, timedelta
 
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
-
-# The application runs from its own virtual environment, never from Airflow's.
-APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
-INGEST = f"{APP}.ingest --secrets-dir /run/secrets"
-RECONCILE = f"{APP}.reconcile --secrets-dir /run/secrets"
+from ops_common import CORRELATION, INGEST, RECONCILE, record_failure, record_success
 
 with DAG(
     dag_id="rights_and_reconcile",
@@ -25,12 +21,16 @@ with DAG(
         "retry_exponential_backoff": True,
         "max_retry_delay": timedelta(hours=1),
         "execution_timeout": timedelta(hours=2),
+        "on_failure_callback": record_failure,
+        "on_success_callback": record_success,
     },
     tags=["ingestion"],
 ) as dag:
-    revalidate_pmc = BashOperator(task_id="revalidate_pmc", bash_command=f"{INGEST} revalidate --source pmc")
-    revalidate_arxiv = BashOperator(
-        task_id="revalidate_arxiv", bash_command=f"{INGEST} revalidate --source arxiv"
+    revalidate_pmc = BashOperator(
+        task_id="revalidate_pmc", bash_command=f"{INGEST} revalidate {CORRELATION} --source pmc"
     )
-    reconcile = BashOperator(task_id="reconcile", bash_command=f"{RECONCILE}")
+    revalidate_arxiv = BashOperator(
+        task_id="revalidate_arxiv", bash_command=f"{INGEST} revalidate {CORRELATION} --source arxiv"
+    )
+    reconcile = BashOperator(task_id="reconcile", bash_command=f"{RECONCILE} {CORRELATION}")
     [revalidate_pmc, revalidate_arxiv] >> reconcile

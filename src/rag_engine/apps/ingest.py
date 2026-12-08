@@ -205,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         parser().error("discovering from arxiv needs at least one --arxiv-category")
     settings = runtime.start(arguments)
     try:
-        with request_context(f"ingest-{uuid4().hex}"):
+        with request_context(f"ingest-{uuid4().hex}", arguments.correlation_id):
             return asyncio.run(run(settings, arguments))
     except Exception:
         log.exception("ingest command failed")

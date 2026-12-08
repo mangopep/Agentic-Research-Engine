@@ -44,6 +44,9 @@ def argument_parser(description: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--env-file", type=Path, help="read settings from this env file")
     parser.add_argument("--secrets-dir", type=Path, help="read secrets from files in this directory")
+    parser.add_argument(
+        "--correlation-id", help="the caller's identifier (letters, digits . _ -), shared by logs and spans"
+    )
     return parser
 
 
