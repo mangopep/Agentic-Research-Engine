@@ -97,6 +97,16 @@ erDiagram
 
 Schema changes use versioned migrations (Alembic), run as a separate step. The application never creates or alters tables at startup.
 
+## Trust groups and audit
+
+| Column or table | Meaning |
+|---|---|
+| `collections.trust_group` | Storage group of the collection; null means no storage access. Migration 0003 grants nothing to existing rows |
+| `collections.previous_trust_group` | Set between a reassignment's switch and the removal of the old copy (migration 0004) |
+| `storage_audit` | One row per group event (`group-create`, `group-rotate`, `group-revoke`), `assign`, `reassign` and `cleanup`, with group, previous group, actor and time. Not pruned |
+
+See [Trust groups](storage.md#trust-groups).
+
 ## Job queue
 
 Workers claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED` and hold a lease they must renew. A job whose lease expires is claimed again. Each claim gets a new token, and a worker with an old token cannot commit, so a paused worker cannot overwrite newer work. After the attempt limit a job is marked `dead` and reported.
