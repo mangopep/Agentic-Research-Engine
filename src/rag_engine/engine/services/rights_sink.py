@@ -50,6 +50,8 @@ class Documents(Protocol):
 
     async def object_in_use(self, collection_id: UUID, object_key: str) -> bool: ...
 
+    async def release_object(self, version_id: UUID) -> None: ...
+
     def collection_lock(
         self, collection_id: UUID, *, exclusive: bool
     ) -> AbstractAsyncContextManager[object]: ...
@@ -77,14 +79,15 @@ class DocumentDeletionSink:
                 await self._documents.drop_extracted(version.version_id)
 
     async def _withdraw(self, version: StoredVersionLike) -> None:
-        # The record lets go of the object first. If the process stops before the object is deleted,
-        # the object is unreferenced and reconciliation removes it; the reverse order could leave a
-        # record that points at nothing.
+        # Hide the version first, so nothing can serve it. It keeps its object key until the object
+        # is really gone: a deletion that fails or is interrupted is then found and retried, instead
+        # of looking finished while the content stays in storage.
         key = await self._documents.withdraw_version(version.version_id)
         if key is None:
             return
         async with self._documents.collection_lock(version.collection_id, exclusive=True):
-            if await self._documents.object_in_use(version.collection_id, key):
-                return  # another revision has the same bytes and still needs them
-            store = await self._stores.for_collection(version.collection_id, StoreRole.MAINTENANCE)
-            await store.delete(ObjectRef(version.collection_id, key.rsplit("/", 1)[1]))
+            if not await self._documents.object_in_use(version.collection_id, key):
+                store = await self._stores.for_collection(version.collection_id, StoreRole.MAINTENANCE)
+                await store.delete(ObjectRef(version.collection_id, key.rsplit("/", 1)[1]))
+            # Another revision with the same bytes still needs the object, or it was deleted.
+            await self._documents.release_object(version.version_id)

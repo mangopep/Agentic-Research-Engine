@@ -426,8 +426,9 @@ class DocumentStore:
             )
 
     async def withdraw_version(self, version_id: UUID) -> str | None:
-        """Hide the version, remove its chunks and let go of its stored object. Returns the object
-        key it held, for the caller to delete if nothing else refers to it. Safe to repeat."""
+        """Hide the version and remove its chunks. The version keeps its object key until the object
+        has been deleted and `release_object` is called, so a failed or interrupted deletion is
+        retried and never forgotten. Returns the key still held, or None once it was released."""
         async with self._database.transaction() as connection:
             await self._lock_version(connection, version_id)
             key: str | None = await connection.fetchval(
@@ -440,18 +441,25 @@ class DocumentStore:
                 version_id,
             )
             await connection.execute(
-                "UPDATE document_versions SET status = 'withdrawn', object_key = NULL, failure = NULL "
-                "WHERE id = $1",
+                "UPDATE document_versions SET status = 'withdrawn', failure = NULL WHERE id = $1",
                 version_id,
             )
         return key
 
+    async def release_object(self, version_id: UUID) -> None:
+        """Let a withdrawn version go of its object, after the object was deleted. Safe to repeat."""
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "UPDATE document_versions SET object_key = NULL WHERE id = $1 AND status = 'withdrawn'",
+                version_id,
+            )
+
     async def object_in_use(self, collection_id: UUID, object_key: str) -> bool:
-        """Whether any version in the collection still refers to the object."""
+        """Whether any version that is not withdrawn in the collection still refers to the object."""
         async with self._database.transaction() as connection:
             found = await connection.fetchval(
                 "SELECT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id "
-                "WHERE d.collection_id = $1 AND v.object_key = $2)",
+                "WHERE d.collection_id = $1 AND v.object_key = $2 AND v.status <> 'withdrawn')",
                 collection_id,
                 object_key,
             )
