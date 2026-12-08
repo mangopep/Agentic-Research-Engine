@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from rag_engine.engine.core.errors import ContentRightsError, InvalidInputError
 
-POLICY_VERSION = "2026-12-08.2"
+POLICY_VERSION = "2026-12-08.3"
 MAX_URI_CHARS = 300
 
 
@@ -35,6 +35,11 @@ class Use(StrEnum):
     QUOTE = "quote"
     REDISTRIBUTE = "redistribute"
     COMMERCIAL = "commercial"
+    # Sending the text to a model provider is a transfer to a third party with its own terms, and
+    # training changes a model that outlives the document. Neither is assumed from a licence that
+    # does not mention it: only a public-domain dedication grants them.
+    EXTERNAL_PROCESSING = "external-processing"
+    TRAIN = "train"
 
 
 # Reading a document into the engine needs all of these. Answering with excerpts also needs QUOTE.
@@ -69,6 +74,9 @@ class LicenceEvidence:
     provenance: str  # where it came from, for example "arXiv OAI-PMH GetRecord arXivRaw"
     verified_at: datetime
     credit: Credit | None = None
+    # The work was retracted by its publisher or authors. That is a scientific judgement and not a
+    # change of rights: the licence is unaffected, but the work is not evidence to rely on.
+    retracted: bool = False
 
     def __post_init__(self) -> None:
         if self.verified_at.tzinfo is None:
@@ -107,6 +115,7 @@ class Grant:
 
 
 ALL = frozenset(Use)
+BASE = ALL - {Use.EXTERNAL_PROCESSING, Use.TRAIN}  # what a licence that is silent on them can grant
 _SA = "if derived data is shared, it carries the same licence (ShareAlike)"
 _NC = "non-commercial purposes only"
 
@@ -127,33 +136,33 @@ LICENCES: tuple[Grant, ...] = (
         ALL,
         False,
     ),
-    _grant("CC BY 4.0", ("creativecommons.org/licenses/by/4.0",), ALL, True),
-    _grant("CC BY 3.0", ("creativecommons.org/licenses/by/3.0",), ALL, True),
+    _grant("CC BY 4.0", ("creativecommons.org/licenses/by/4.0",), BASE, True),
+    _grant("CC BY 3.0", ("creativecommons.org/licenses/by/3.0",), BASE, True),
     _grant(
         "CC BY-SA 4.0",
         ("creativecommons.org/licenses/by-sa/4.0",),
-        ALL,
+        BASE,
         True,
         conditions={Use.REDISTRIBUTE: (_SA,), Use.EMBED: (_SA,), Use.INDEX: (_SA,), Use.EXTRACT: (_SA,)},
     ),
     _grant(
         "CC BY-SA 3.0",
         ("creativecommons.org/licenses/by-sa/3.0",),
-        ALL,
+        BASE,
         True,
         conditions={Use.REDISTRIBUTE: (_SA,), Use.EMBED: (_SA,), Use.INDEX: (_SA,), Use.EXTRACT: (_SA,)},
     ),
     _grant(
         "CC BY-NC-SA 4.0",
         ("creativecommons.org/licenses/by-nc-sa/4.0",),
-        ALL - {Use.COMMERCIAL},
+        BASE - {Use.COMMERCIAL},
         True,
         conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL} | {Use.REDISTRIBUTE: (_NC, _SA)},
     ),
     _grant(
         "CC BY-NC-SA 3.0",
         ("creativecommons.org/licenses/by-nc-sa/3.0",),
-        ALL - {Use.COMMERCIAL},
+        BASE - {Use.COMMERCIAL},
         True,
         conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL} | {Use.REDISTRIBUTE: (_NC, _SA)},
     ),
@@ -177,25 +186,25 @@ LICENCES: tuple[Grant, ...] = (
     ),
     # PMC states a Creative Commons licence by code and not by version. The terms that matter here
     # do not differ between versions, so these grants are written without one.
-    _grant("CC BY", ("creativecommons.org/licenses/by",), ALL, True),
+    _grant("CC BY", ("creativecommons.org/licenses/by",), BASE, True),
     _grant(
         "CC BY-SA",
         ("creativecommons.org/licenses/by-sa",),
-        ALL,
+        BASE,
         True,
         conditions={Use.REDISTRIBUTE: (_SA,), Use.EMBED: (_SA,), Use.INDEX: (_SA,), Use.EXTRACT: (_SA,)},
     ),
     _grant(
         "CC BY-NC",
         ("creativecommons.org/licenses/by-nc",),
-        ALL - {Use.COMMERCIAL},
+        BASE - {Use.COMMERCIAL},
         True,
         conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL},
     ),
     _grant(
         "CC BY-NC-SA",
         ("creativecommons.org/licenses/by-nc-sa",),
-        ALL - {Use.COMMERCIAL},
+        BASE - {Use.COMMERCIAL},
         True,
         conditions={u: (_NC,) for u in Use if u is not Use.COMMERCIAL} | {Use.REDISTRIBUTE: (_NC, _SA)},
     ),
@@ -295,6 +304,8 @@ class RightsDecision:
     policy_version: str
     arrangement: str | None = None
     notice: str | None = None  # what the source requires to be shown with its data
+    retracted: bool = False
+    warnings: tuple[str, ...] = ()  # to show wherever the work is shown
 
     def allows(self, *uses: Use) -> bool:
         return all(self.permissions[use].allowed for use in uses)
@@ -319,6 +330,7 @@ class RightsDecision:
             "link": self.link.allowed,
             "attribution": self.attribution,
             "notice": self.notice,
+            "retracted": self.retracted,
             "policy": self.policy_version,
         }
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
@@ -388,6 +400,22 @@ class RightsPolicy:
             else:
                 why = grant.note or f"{grant.name} does not grant it"
                 permissions[use] = Permission(False, (why,))
+        warnings: tuple[str, ...] = ()
+        if evidence.retracted:
+            # Retraction is not a rights change: the content may be kept for controlled historical
+            # access. It is kept out of retrieval, answers and any other use that presents it as
+            # reliable, and the warning goes wherever the work is shown.
+            for use in (
+                Use.EMBED,
+                Use.INDEX,
+                Use.QUOTE,
+                Use.REDISTRIBUTE,
+                Use.EXTERNAL_PROCESSING,
+                Use.TRAIN,
+            ):
+                if permissions[use].allowed:
+                    permissions[use] = Permission(False, ("the work was retracted",))
+            warnings = ("This work has been retracted. Do not present it as established evidence.",)
         metadata = self._metadata(terms, status)
         link = Permission(True, ("a link back to the source",))
         return RightsDecision(
@@ -411,6 +439,8 @@ class RightsPolicy:
             policy_version=self.version,
             arrangement=terms.arrangement if terms else None,
             notice=terms.notice if terms else None,
+            retracted=evidence.retracted,
+            warnings=warnings,
         )
 
     def _status(
@@ -465,7 +495,8 @@ class ChangeKind(StrEnum):
     WIDENED = "widened"  # more is allowed than before
     NARROWED = "narrowed"  # something previously allowed no longer is
     CHANGED = "changed"  # the licence or terms differ, with no use lost
-    WITHDRAWN = "withdrawn"
+    WITHDRAWN = "withdrawn"  # the source removed it: the content must go
+    RETRACTED = "retracted"  # the work was retracted: keep it out of retrieval, with a warning
 
 
 class Action(StrEnum):
@@ -480,6 +511,9 @@ class Action(StrEnum):
     STOP_QUOTING = "stop-quoting"  # also invalidate cached answers that quote it
     STOP_SERVING = "stop-serving"  # no redistribution of the content
     DISABLE_COMMERCIAL = "disable-commercial-use"
+    STOP_EXTERNAL_PROCESSING = "stop-external-processing"
+    EXCLUDE_FROM_TRAINING = "exclude-from-training"
+    MARK_RETRACTED = "mark-retracted"  # annotate, and exclude from default retrieval; deletes nothing
 
 
 _UNWIND = {
@@ -491,6 +525,8 @@ _UNWIND = {
     Use.QUOTE: (Action.STOP_QUOTING,),
     Use.REDISTRIBUTE: (Action.STOP_SERVING,),
     Use.COMMERCIAL: (Action.DISABLE_COMMERCIAL,),
+    Use.EXTERNAL_PROCESSING: (Action.STOP_EXTERNAL_PROCESSING,),
+    Use.TRAIN: (Action.EXCLUDE_FROM_TRAINING,),
 }
 
 
@@ -513,6 +549,8 @@ class RightsChange:
             wanted.add(Action.DELETE_DESCRIPTIVE_METADATA)
         if self.link_revoked:
             wanted.add(Action.REMOVE_SOURCE_LINK)
+        if self.kind is ChangeKind.RETRACTED:
+            wanted.add(Action.MARK_RETRACTED)
         return tuple(a for a in order if a in wanted)
 
 
@@ -536,6 +574,8 @@ def compare(before: RightsDecision | None, after: RightsDecision) -> RightsChang
     link_revoked = before.link.allowed and not after.link.allowed
     if after.status is EvidenceStatus.WITHDRAWN and before.status is not EvidenceStatus.WITHDRAWN:
         kind = ChangeKind.WITHDRAWN
+    elif after.retracted and not before.retracted:
+        kind = ChangeKind.RETRACTED
     elif revoked:
         kind = ChangeKind.NARROWED
     elif granted:
@@ -579,6 +619,8 @@ def decision_to_dict(decision: RightsDecision) -> dict[str, object]:
         "policy_version": decision.policy_version,
         "arrangement": decision.arrangement,
         "notice": decision.notice,
+        "retracted": decision.retracted,
+        "warnings": list(decision.warnings),
     }
 
 
@@ -603,6 +645,7 @@ def decision_from_dict(data: Mapping[str, object]) -> RightsDecision:
         if set(permissions) != set(Use):
             raise InvalidInputError("a stored decision does not cover every use")
         revision = data["revision"]
+        raw_warnings = data.get("warnings", [])
         return RightsDecision(
             source=str(data["source"]),
             external_id=str(data["external_id"]),
@@ -621,6 +664,8 @@ def decision_from_dict(data: Mapping[str, object]) -> RightsDecision:
             policy_version=str(data["policy_version"]),
             arrangement=None if data.get("arrangement") is None else str(data["arrangement"]),
             notice=None if data.get("notice") is None else str(data["notice"]),
+            retracted=bool(data.get("retracted", False)),
+            warnings=tuple(str(w) for w in raw_warnings) if isinstance(raw_warnings, list) else (),
         )
     except (KeyError, ValueError, TypeError) as error:
         raise InvalidInputError("a stored decision is damaged") from error

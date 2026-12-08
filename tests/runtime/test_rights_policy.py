@@ -45,16 +45,24 @@ def allowed(decision: object) -> set[Use]:
 
 
 EVERYTHING = set(Use)
+# What a licence that does not mention external model providers or training grants.
+BASE = EVERYTHING - {Use.EXTERNAL_PROCESSING, Use.TRAIN}
+# A withdrawal undoes these: everything that could have been allowed under such a licence.
+UNDONE_BY_WITHDRAWAL = set(Action) - {
+    Action.STOP_EXTERNAL_PROCESSING,
+    Action.EXCLUDE_FROM_TRAINING,
+    Action.MARK_RETRACTED,
+}
 
 
 @pytest.mark.parametrize(
     ("uri", "expected"),
     [
         ("http://creativecommons.org/publicdomain/zero/1.0/", EVERYTHING),
-        (f"{CC}by/4.0/", EVERYTHING),
-        (f"{CC}by/3.0/", EVERYTHING),
-        (f"{CC}by-sa/4.0/", EVERYTHING),
-        (f"{CC}by-nc-sa/4.0/", EVERYTHING - {Use.COMMERCIAL}),
+        (f"{CC}by/4.0/", BASE),
+        (f"{CC}by/3.0/", BASE),
+        (f"{CC}by-sa/4.0/", BASE),
+        (f"{CC}by-nc-sa/4.0/", BASE - {Use.COMMERCIAL}),
         (f"{CC}by-nc-nd/4.0/", {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE}),
         ("http://arxiv.org/licenses/nonexclusive-distrib/1.0/", set()),
         ("https://arxiv.org/licenses/assumed-1991-2003/", set()),
@@ -122,7 +130,7 @@ def test_missing_malformed_conflicting_or_withdrawn_evidence_denies_everything(
 
 def test_the_same_licence_written_two_ways_is_not_a_conflict() -> None:
     both = (f"{CC}by/4.0/", "https://www.creativecommons.org/licenses/by/4.0")
-    assert allowed(ARRANGED.evaluate(evidence(*both), NOW)) == EVERYTHING
+    assert allowed(ARRANGED.evaluate(evidence(*both), NOW)) == BASE
 
 
 def test_evidence_for_another_revision_does_not_carry_over() -> None:
@@ -273,10 +281,7 @@ def test_a_licence_that_grants_less_narrows_and_names_what_to_undo() -> None:
 def test_a_withdrawal_undoes_everything_derived_from_the_content() -> None:
     change = compare(decide(f"{CC}by/4.0/"), decide(f"{CC}by/4.0/", EvidenceStatus.WITHDRAWN))
     assert change.kind is ChangeKind.WITHDRAWN
-    assert set(change.actions) == set(Action) - {
-        Action.DELETE_DESCRIPTIVE_METADATA,
-        Action.REMOVE_SOURCE_LINK,
-    }
+    assert set(change.actions) == UNDONE_BY_WITHDRAWAL
 
 
 def test_a_licence_that_grants_more_widens_and_undoes_nothing() -> None:
@@ -361,10 +366,10 @@ def test_a_damaged_stored_decision_is_an_error_never_a_more_permissive_one(damag
 
 PMC_ALLOWED = {
     "CC0": ("https://creativecommons.org/publicdomain/zero/1.0/", EVERYTHING),
-    "CC BY": ("https://creativecommons.org/licenses/by/", EVERYTHING),
-    "CC BY-SA": ("https://creativecommons.org/licenses/by-sa/", EVERYTHING),
-    "CC BY-NC": ("https://creativecommons.org/licenses/by-nc/", EVERYTHING - {Use.COMMERCIAL}),
-    "CC BY-NC-SA": ("https://creativecommons.org/licenses/by-nc-sa/", EVERYTHING - {Use.COMMERCIAL}),
+    "CC BY": ("https://creativecommons.org/licenses/by/", BASE),
+    "CC BY-SA": ("https://creativecommons.org/licenses/by-sa/", BASE),
+    "CC BY-NC": ("https://creativecommons.org/licenses/by-nc/", BASE - {Use.COMMERCIAL}),
+    "CC BY-NC-SA": ("https://creativecommons.org/licenses/by-nc-sa/", BASE - {Use.COMMERCIAL}),
     "CC BY-ND": (
         "https://creativecommons.org/licenses/by-nd/",
         {Use.DOWNLOAD, Use.STORE, Use.REDISTRIBUTE, Use.COMMERCIAL},
@@ -406,3 +411,88 @@ def test_the_notice_is_kept_when_an_arrangement_is_recorded_and_changes_the_fing
         evidence(f"{CC}by/4.0/", source="pmc"), NOW
     )
     assert one.fingerprint != other.fingerprint
+
+
+# --- external model providers, training and retraction ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("uri", "granted"),
+    [
+        ("http://creativecommons.org/publicdomain/zero/1.0/", True),
+        (f"{CC}by/4.0/", False),
+        (f"{CC}by-sa/4.0/", False),
+        (f"{CC}by-nc-sa/4.0/", False),
+        (f"{CC}by-nc-nd/4.0/", False),
+        ("https://arxiv.org/licenses/nonexclusive-distrib/1.0/", False),
+    ],
+)
+def test_external_processing_and_training_are_granted_only_by_a_public_domain_dedication(
+    uri: str, granted: bool
+) -> None:
+    decision = ARRANGED.evaluate(evidence(uri), NOW)
+    assert decision.allows(Use.EXTERNAL_PROCESSING) is granted
+    assert decision.allows(Use.TRAIN) is granted
+
+
+def test_nothing_that_is_not_recognised_may_go_to_a_provider_or_into_a_model() -> None:
+    for status in (EvidenceStatus.MISSING, EvidenceStatus.CONFLICTING, EvidenceStatus.WITHDRAWN):
+        decision = ARRANGED.evaluate(evidence(f"{CC}by/4.0/", status=status), NOW)
+        assert not decision.allows(Use.EXTERNAL_PROCESSING)
+        assert not decision.allows(Use.TRAIN)
+
+
+def retracted(uri: str = f"{CC}by/4.0/") -> LicenceEvidence:
+    return LicenceEvidence(
+        "arxiv", "2412.00001", "v1", EvidenceStatus.KNOWN, (uri,), "t", NOW, CREDIT, retracted=True
+    )
+
+
+def test_a_retracted_work_keeps_its_rights_but_is_kept_out_of_retrieval_and_carries_a_warning() -> None:
+    decision = ARRANGED.evaluate(retracted(), NOW)
+    assert decision.retracted
+    assert decision.status is EvidenceStatus.KNOWN  # its rights are intact
+    assert decision.warnings
+    assert decision.allows(Use.DOWNLOAD, Use.STORE, Use.EXTRACT)  # preserved for controlled historical access
+    for use in (Use.EMBED, Use.INDEX, Use.QUOTE, Use.REDISTRIBUTE, Use.EXTERNAL_PROCESSING, Use.TRAIN):
+        assert not decision.allows(use)
+    for use in (Use.EMBED, Use.INDEX, Use.QUOTE, Use.REDISTRIBUTE):  # the licence allowed these
+        assert "retracted" in decision.permissions[use].reasons[0]
+    with pytest.raises(ContentRightsError):
+        decision.require(*FULL_INGESTION)  # it is not ingested for retrieval
+
+
+def test_a_retraction_is_not_a_withdrawal_and_deletes_nothing_that_is_stored() -> None:
+    change = compare(decide(f"{CC}by/4.0/"), ARRANGED.evaluate(retracted(), NOW))
+    assert change.kind is ChangeKind.RETRACTED
+    assert Action.MARK_RETRACTED in change.actions
+    assert Action.DELETE_STORED_CONTENT not in change.actions
+    assert Action.DELETE_EXTRACTED_TEXT not in change.actions
+    assert {Action.DELETE_EMBEDDINGS, Action.REMOVE_FROM_INDEX, Action.STOP_QUOTING} <= set(change.actions)
+
+
+def test_withdrawal_still_wins_over_retraction() -> None:
+    both = LicenceEvidence(
+        "arxiv",
+        "2412.00001",
+        "v1",
+        EvidenceStatus.WITHDRAWN,
+        (f"{CC}by/4.0/",),
+        "t",
+        NOW,
+        CREDIT,
+        retracted=True,
+    )
+    change = compare(decide(f"{CC}by/4.0/"), ARRANGED.evaluate(both, NOW))
+    assert change.kind is ChangeKind.WITHDRAWN
+    assert Action.DELETE_STORED_CONTENT in change.actions
+
+
+def test_retraction_is_part_of_the_fingerprint_and_survives_storage() -> None:
+    import json
+
+    from rag_engine.engine.core.rights import decision_from_dict, decision_to_dict
+
+    plain, flagged = decide(f"{CC}by/4.0/"), ARRANGED.evaluate(retracted(), NOW)
+    assert plain.fingerprint != flagged.fingerprint
+    assert decision_from_dict(json.loads(json.dumps(decision_to_dict(flagged)))) == flagged

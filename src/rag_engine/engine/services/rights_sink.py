@@ -24,6 +24,9 @@ NOTHING_YET = {
     Action.STOP_QUOTING: "nothing quotes documents yet",
     Action.STOP_SERVING: "documents are not served",
     Action.DISABLE_COMMERCIAL: "no commercial use is configured",
+    Action.STOP_EXTERNAL_PROCESSING: "no external model provider is used",
+    Action.EXCLUDE_FROM_TRAINING: "no model is trained on documents",
+    Action.MARK_RETRACTED: "no retrieval yet: the stored decision records it and retrieval must read it",
 }
 HANDLED = {
     Action.DELETE_STORED_CONTENT,
