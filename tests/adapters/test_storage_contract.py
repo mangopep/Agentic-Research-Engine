@@ -260,7 +260,7 @@ def test_with_a_wait_the_collection_is_asked_for_and_taken_once_the_saves_in_fli
     records.busy_attempts = 3
     result = asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
     assert result.removed == ()
-    assert records.events[0] == "priority"
+    assert records.events[:2] == ["resolve maint", "priority"]  # listed first, then asked, once
     assert records.events.count("busy") == 3
     assert records.events[-1] == "priority released"  # the request is always released
     assert len(clock.slept) == 3  # it retried, with a pause between attempts
@@ -281,4 +281,4 @@ def test_a_second_reconciliation_of_the_same_collection_gives_way() -> None:
     records.priority_busy = True
     with pytest.raises(errors.ConflictError, match="already being reconciled"):
         asyncio.run(priority_vault(records, clock).reconcile(COLLECTION, wait=timedelta(seconds=5)))
-    assert records.events == []  # nothing was taken or deleted
+    assert records.events == ["resolve maint"]  # it only looked: nothing was taken or deleted
