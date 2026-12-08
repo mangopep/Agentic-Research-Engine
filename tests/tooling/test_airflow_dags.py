@@ -2,19 +2,24 @@
 
 import ast
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from rag_engine.apps import ingest
+from rag_engine.apps import ingest, runtime
 
 ROOT = Path(__file__).resolve().parents[2]
-DAGS = sorted((ROOT / "airflow" / "dags").glob("*.py"))
-APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
+sys.path.insert(0, str(ROOT / "airflow" / "dags"))
+import ops_common  # noqa: E402  the helper the DAGs share; it imports nothing of Airflow or the application
+
+DAGS = sorted(p for p in (ROOT / "airflow" / "dags").glob("*.py") if p.stem != "ops_common")
 PLACEHOLDERS = {
-    "INGEST": f"{APP}.ingest --secrets-dir /run/secrets",
-    "RECONCILE": f"{APP}.reconcile --secrets-dir /run/secrets",
+    "INGEST": ops_common.INGEST,
+    "RECONCILE": ops_common.RECONCILE,
+    "CORRELATION": ops_common.CORRELATION,
 }
 
 
@@ -67,7 +72,9 @@ def test_a_dag_imports_nothing_of_the_application(path: Path) -> None:
             modules |= {alias.name.split(".")[0] for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module.split(".")[0])
-    assert modules <= {"datetime", "airflow"}, modules  # scheduling only: no source logic, no engine
+    assert modules <= {"datetime", "airflow", "ops_common"}, (
+        modules
+    )  # scheduling only: no source logic, no engine
 
 
 @pytest.mark.parametrize("path", DAGS, ids=lambda p: p.stem)
@@ -89,16 +96,52 @@ def test_a_dag_does_not_catch_up_runs_one_at_a_time_and_retries_a_bounded_number
 def test_every_task_runs_one_real_command_of_the_application(path: Path) -> None:
     found = commands(path)
     assert found
-    for task_id, text in found:
+    for task_id, rendered in found:
+        assert ops_common.CORRELATION in rendered, task_id  # every command carries the run's correlation id
+        text = rendered.replace(ops_common.CORRELATION, "--correlation-id airflow.dag.run.task.try1")
         assert not any(word in text for word in ("docker", "sudo")), (task_id, text)  # no container control
-        if text.startswith(PLACEHOLDERS["INGEST"] + " "):
-            ingest.parser().parse_args(
-                text.removeprefix(PLACEHOLDERS["INGEST"] + " ").split()
-            )  # the real parser
+        if text.startswith(ops_common.INGEST + " "):
+            ingest.parser().parse_args(text.removeprefix(ops_common.INGEST + " ").split())  # the real parser
         else:
-            assert text == PLACEHOLDERS["RECONCILE"], (task_id, text)
+            prefix = ops_common.RECONCILE + " "
+            assert text.startswith(prefix), (task_id, text)
+            runtime.argument_parser("").parse_args(text.removeprefix(prefix).split())
         assert "&&" not in text
         assert ";" not in text  # one command per task: sequencing is the DAG's job
+
+
+@pytest.mark.parametrize("path", DAGS, ids=lambda p: p.stem)
+def test_every_dag_reports_each_task_outcome_to_the_application(path: Path) -> None:
+    (dag,) = calls(ast.parse(path.read_text()), "DAG")
+    defaults = {k.arg: k.value for k in dag.keywords}["default_args"]
+    assert isinstance(defaults, ast.Dict)
+    names = {
+        literal(k): getattr(v, "id", None) for k, v in zip(defaults.keys, defaults.values, strict=True) if k
+    }
+    assert names["on_failure_callback"] == "record_failure"
+    assert names["on_success_callback"] == "record_success"
+
+
+def test_the_callbacks_only_call_the_application_and_never_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Task:
+        dag_id, task_id, run_id, try_number = "d", "t", "scheduled__2026-12-08T00:00:00+00:00", 2
+
+    made: list[list[str]] = []
+
+    def fake_run(arguments: list[str], **options: object) -> None:
+        made.append(arguments)
+        raise OSError("the application could not be started")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)  # the module calls subprocess.run
+    ops_common.record_failure({"task_instance": Task()})  # raising here would hide the real failure
+    ops_common.record_success({"task_instance": Task()})
+    failure = made[0]
+    assert (
+        failure[failure.index("--correlation-id") + 1]
+        == "airflow.d.scheduled__2026-12-08T00-00-00p00-00.t.try2"
+    )
+    assert failure[-4:] == ["--run-id", Task.run_id, "--try-number", "2"]
+    assert "record-success" in made[1]
 
 
 def test_arxiv_is_scheduled_at_most_daily() -> None:

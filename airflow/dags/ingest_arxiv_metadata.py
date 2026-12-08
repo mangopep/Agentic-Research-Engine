@@ -9,11 +9,7 @@ from datetime import datetime, timedelta
 
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
-
-# The application runs from its own virtual environment, never from Airflow's.
-APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
-INGEST = f"{APP}.ingest --secrets-dir /run/secrets"
-RECONCILE = f"{APP}.reconcile --secrets-dir /run/secrets"
+from ops_common import CORRELATION, INGEST, record_failure, record_success
 
 with DAG(
     dag_id="ingest_arxiv_metadata",
@@ -27,17 +23,20 @@ with DAG(
         "retry_exponential_backoff": True,
         "max_retry_delay": timedelta(hours=1),
         "execution_timeout": timedelta(hours=2),
+        "on_failure_callback": record_failure,
+        "on_success_callback": record_success,
     },
     tags=["ingestion"],
 ) as dag:
     discover = BashOperator(
         task_id="discover",
         bash_command=(
-            f"{INGEST} discover --source arxiv --collection arxiv "
+            f"{INGEST} discover {CORRELATION} --source arxiv --collection arxiv "
             "--arxiv-category cs.AI --arxiv-category cs.LG"
         ),
     )
     work = BashOperator(
-        task_id="work", bash_command=f"{INGEST} work --source arxiv --collection arxiv --seconds 3000"
+        task_id="work",
+        bash_command=f"{INGEST} work {CORRELATION} --source arxiv --collection arxiv --seconds 3000",
     )
     discover >> work

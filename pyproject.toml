@@ -113,7 +113,7 @@ strict = true
 plugins = ["pydantic.mypy"]
 python_version = "3.12"
 files = ["src", "scripts", "tests"]
-mypy_path = ["scripts"]
+mypy_path = ["scripts", "airflow/dags"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 
