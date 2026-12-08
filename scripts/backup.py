@@ -47,7 +47,7 @@ class Stack:
         self.run(
             "run", "--rm", "--no-deps", f"--user={os.getuid()}:{os.getgid()}",
             f"--volume={directory}:/backup", "restore" if command == "import" else "backup",
-            command, "/backup",
+            "python", "-m", "rag_engine.apps.backup", "--secrets-dir", "/run/secrets", command, "/backup",
             stdout=subprocess.PIPE,
         )  # fmt: skip
 

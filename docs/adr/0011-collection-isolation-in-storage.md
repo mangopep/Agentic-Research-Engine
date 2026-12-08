@@ -1,6 +1,8 @@
 # 0011. Collection isolation inside object storage
 
-**Status:** Accepted (option B, approved by the owner on 4 December 2026)
+**Status:** Accepted
+
+Option B was approved by the owner on 4 December 2026.
 
 **Implementation:** Done and tested against a real SeaweedFS and PostgreSQL; see [Trust groups](../design/storage.md#trust-groups). It separates trust groups, **not tenants**.
 

@@ -35,7 +35,7 @@ from rag_engine.apps.config import Settings
 from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion
-from rag_engine.engine.core.storage import ObjectRef, StoreRole
+from rag_engine.engine.core.storage import ObjectRef, ObjectStore, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
 pytestmark = pytest.mark.stack
@@ -161,7 +161,7 @@ async def pieces(data: bytes, size: int = 64 * 1024) -> AsyncIterator[bytes]:
         yield data[start : start + size]
 
 
-async def read(store: S3ObjectStore, ref: ObjectRef) -> bytes:
+async def read(store: ObjectStore, ref: ObjectRef) -> bytes:
     return b"".join([piece async for piece in store.get(ref)])
 
 

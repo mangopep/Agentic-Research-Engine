@@ -1,0 +1,22 @@
+# Test override: the object store's data directory is a small memory-backed disk that can fill.
+services:
+  postgres:
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql
+    restart: "no"
+  objectstore:
+    ports: ["127.0.0.1:${RAG_S3_PUBLISHED_PORT:-18333}:8333"]
+    environment:
+      VOLUME_SIZE_MB: "8"
+      VOLUME_MAX: "8"
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 48000000
+          mode: 0o1777
+    restart: "no"
+networks:
+  storage:
+    internal: false
