@@ -6,6 +6,7 @@ readers see the old version or the new one, never a mixture.
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -40,11 +41,15 @@ RETURNING id, deleted_at
 
 _UPSERT_VERSION = """
 INSERT INTO document_versions
-    (document_id, content_hash, parser_version, chunker_version, title, object_key)
-VALUES ($1, $2, $3, $4, $5, $6)
+    (document_id, content_hash, parser_version, chunker_version, title, object_key, source_revision)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (document_id, content_hash, parser_version, chunker_version)
     DO UPDATE SET title = EXCLUDED.title,
-        object_key = COALESCE(document_versions.object_key, EXCLUDED.object_key)
+        object_key = COALESCE(document_versions.object_key, EXCLUDED.object_key),
+        source_revision = COALESCE(EXCLUDED.source_revision, document_versions.source_revision),
+        -- Stored again after its rights were withdrawn: it is a new, unprocessed version.
+        status = CASE WHEN document_versions.status = 'withdrawn'
+                      THEN 'pending' ELSE document_versions.status END
 RETURNING id, status
 """
 
@@ -67,6 +72,15 @@ JOIN document_versions v ON v.id = w.version_id
 JOIN documents d ON d.id = v.document_id AND d.active_version_id = v.id
 WHERE d.deleted_at IS NULL AND d.collection_id = ANY($2::uuid[])
 """
+
+
+@dataclass(frozen=True)
+class StoredVersion:
+    collection_id: UUID
+    document_id: UUID
+    version_id: UUID
+    object_key: str | None
+    status: str
 
 
 class DocumentStore:
@@ -221,6 +235,7 @@ class DocumentStore:
                 version.chunker_version,
                 version.title,
                 version.object_key,
+                version.source_revision,
             )
             await connection.execute(_SET_LATEST, document["id"], row["id"], version.observed_at)
         return RegisteredVersion(document["id"], row["id"], row["status"] == "ready")
@@ -234,6 +249,8 @@ class DocumentStore:
             raise InvalidInputError("a version must have at least one chunk")
         async with self._database.transaction() as connection:
             status = await self._lock_version(connection, version_id)
+            if status == "withdrawn":
+                raise ConflictError("the version was withdrawn and must be stored again first")
             if status == "ready":
                 return
             await connection.execute("DELETE FROM chunks WHERE version_id = $1", version_id)
@@ -377,6 +394,68 @@ class DocumentStore:
             for row in rows
         }
         return [found[i] for i in ids if i in found]
+
+    # --- enforcing rights -------------------------------------------------------------------
+
+    async def versions_of(self, source: str, external_id: str, revision: str | None) -> list[StoredVersion]:
+        """Every stored version of one source revision, in every collection that holds it."""
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT d.collection_id, d.id AS document_id, v.id AS version_id, v.object_key, v.status "
+                "FROM document_versions v JOIN documents d ON d.id = v.document_id "
+                "WHERE d.source = $1 AND d.external_id = $2 AND v.source_revision IS NOT DISTINCT FROM $3",
+                source,
+                external_id,
+                revision,
+            )
+        return [StoredVersion(**dict(r)) for r in rows]
+
+    async def drop_extracted(self, version_id: UUID) -> None:
+        """Remove the chunks of a version and hide it. The stored content stays. Safe to repeat."""
+        async with self._database.transaction() as connection:
+            await self._lock_version(connection, version_id)
+            await connection.execute("DELETE FROM chunks WHERE version_id = $1", version_id)
+            await connection.execute(
+                "UPDATE documents SET active_version_id = NULL, updated_at = now() "
+                "WHERE active_version_id = $1",
+                version_id,
+            )
+            await connection.execute(
+                "UPDATE document_versions SET status = 'pending' WHERE id = $1 AND status = 'ready'",
+                version_id,
+            )
+
+    async def withdraw_version(self, version_id: UUID) -> str | None:
+        """Hide the version, remove its chunks and let go of its stored object. Returns the object
+        key it held, for the caller to delete if nothing else refers to it. Safe to repeat."""
+        async with self._database.transaction() as connection:
+            await self._lock_version(connection, version_id)
+            key: str | None = await connection.fetchval(
+                "SELECT object_key FROM document_versions WHERE id = $1", version_id
+            )
+            await connection.execute("DELETE FROM chunks WHERE version_id = $1", version_id)
+            await connection.execute(
+                "UPDATE documents SET active_version_id = NULL, updated_at = now() "
+                "WHERE active_version_id = $1",
+                version_id,
+            )
+            await connection.execute(
+                "UPDATE document_versions SET status = 'withdrawn', object_key = NULL, failure = NULL "
+                "WHERE id = $1",
+                version_id,
+            )
+        return key
+
+    async def object_in_use(self, collection_id: UUID, object_key: str) -> bool:
+        """Whether any version in the collection still refers to the object."""
+        async with self._database.transaction() as connection:
+            found = await connection.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id "
+                "WHERE d.collection_id = $1 AND v.object_key = $2)",
+                collection_id,
+                object_key,
+            )
+        return bool(found)
 
     @staticmethod
     async def _lock_version(connection: Any, version_id: UUID) -> str:
