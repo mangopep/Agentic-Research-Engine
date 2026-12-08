@@ -382,6 +382,15 @@ class RightsPolicy:
         )
 
 
+@dataclass(frozen=True)
+class Key:
+    """Which document revision a decision is about."""
+
+    source: str
+    external_id: str
+    revision: str | None
+
+
 class ChangeKind(StrEnum):
     NEW = "new"
     UNCHANGED = "unchanged"
@@ -431,6 +440,16 @@ class RightsChange:
         return tuple(a for a in order if a in wanted)
 
 
+@dataclass(frozen=True)
+class Pending:
+    """Downstream actions recorded with a decision and not yet applied."""
+
+    source: str
+    external_id: str
+    revision: str | None
+    actions: tuple[Action, ...]
+
+
 def compare(before: RightsDecision | None, after: RightsDecision) -> RightsChange:
     allowed_after = frozenset(u for u, p in after.permissions.items() if p.allowed)
     if before is None:
@@ -448,3 +467,72 @@ def compare(before: RightsDecision | None, after: RightsDecision) -> RightsChang
     else:
         kind = ChangeKind.UNCHANGED
     return RightsChange(kind, revoked, granted, before.licence_uri, after.licence_uri)
+
+
+def decision_to_dict(decision: RightsDecision) -> dict[str, object]:
+    """JSON-compatible, for storing a decision exactly as it was made."""
+
+    def permission(p: Permission) -> dict[str, object]:
+        return {"allowed": p.allowed, "reasons": list(p.reasons), "conditions": list(p.conditions)}
+
+    return {
+        "source": decision.source,
+        "external_id": decision.external_id,
+        "revision": decision.revision,
+        "status": decision.status.value,
+        "licence_uri": decision.licence_uri,
+        "licence_name": decision.licence_name,
+        "permissions": {use.value: permission(p) for use, p in decision.permissions.items()},
+        "metadata": permission(decision.metadata),
+        "link": permission(decision.link),
+        "attribution": decision.attribution,
+        "link_back_required": decision.link_back_required,
+        "provenance": decision.provenance,
+        "verified_at": decision.verified_at.isoformat(),
+        "evaluated_at": decision.evaluated_at.isoformat(),
+        "policy_version": decision.policy_version,
+        "arrangement": decision.arrangement,
+    }
+
+
+def decision_from_dict(data: Mapping[str, object]) -> RightsDecision:
+    """The inverse of `decision_to_dict`. Raises InvalidInputError for anything it cannot read, so a
+    damaged record is an error and never a more permissive decision."""
+
+    def permission(raw: object) -> Permission:
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("allowed"), bool):
+            raise InvalidInputError("a stored permission is damaged")
+        return Permission(
+            raw["allowed"],
+            tuple(map(str, raw.get("reasons", ()))),
+            tuple(map(str, raw.get("conditions", ()))),
+        )
+
+    try:
+        raw_permissions = data["permissions"]
+        if not isinstance(raw_permissions, Mapping):
+            raise InvalidInputError("a stored decision is damaged")
+        permissions = {Use(name): permission(raw) for name, raw in raw_permissions.items()}
+        if set(permissions) != set(Use):
+            raise InvalidInputError("a stored decision does not cover every use")
+        revision = data["revision"]
+        return RightsDecision(
+            source=str(data["source"]),
+            external_id=str(data["external_id"]),
+            revision=None if revision is None else str(revision),
+            status=EvidenceStatus(str(data["status"])),
+            licence_uri=None if data["licence_uri"] is None else str(data["licence_uri"]),
+            licence_name=None if data["licence_name"] is None else str(data["licence_name"]),
+            permissions=permissions,
+            metadata=permission(data["metadata"]),
+            link=permission(data["link"]),
+            attribution=None if data["attribution"] is None else str(data["attribution"]),
+            link_back_required=bool(data["link_back_required"]),
+            provenance=str(data["provenance"]),
+            verified_at=datetime.fromisoformat(str(data["verified_at"])),
+            evaluated_at=datetime.fromisoformat(str(data["evaluated_at"])),
+            policy_version=str(data["policy_version"]),
+            arrangement=None if data.get("arrangement") is None else str(data["arrangement"]),
+        )
+    except (KeyError, ValueError, TypeError) as error:
+        raise InvalidInputError("a stored decision is damaged") from error

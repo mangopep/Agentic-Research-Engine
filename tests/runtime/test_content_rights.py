@@ -12,14 +12,16 @@ from rag_engine.engine.core.rights import (
     Action,
     Credit,
     EvidenceStatus,
+    Key,
     LicenceEvidence,
+    Pending,
     RightsChange,
     RightsDecision,
     RightsPolicy,
     Use,
 )
 from rag_engine.engine.core.sources import DocumentRef
-from rag_engine.engine.services.rights import ContentRights, Key, Pending
+from rag_engine.engine.services.rights import ContentRights
 
 CC = "http://creativecommons.org/licenses/"
 BY, ND = f"{CC}by/4.0/", f"{CC}by-nc-nd/4.0/"

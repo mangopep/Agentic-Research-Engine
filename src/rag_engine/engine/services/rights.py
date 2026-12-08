@@ -23,7 +23,9 @@ from rag_engine.engine.core.rights import (
     Action,
     ChangeKind,
     EvidenceStatus,
+    Key,
     LicenceEvidence,
+    Pending,
     RightsChange,
     RightsDecision,
     RightsPolicy,
@@ -43,21 +45,6 @@ class LicensedSource(Protocol):
     async def licence_evidence(self, external_id: str, revision: str | None = None) -> LicenceEvidence:
         """What the source states about this document's licence now."""
         ...
-
-
-@dataclass(frozen=True)
-class Pending:
-    source: str
-    external_id: str
-    revision: str | None
-    actions: tuple[Action, ...]
-
-
-@dataclass(frozen=True)
-class Key:
-    source: str
-    external_id: str
-    revision: str | None
 
 
 class RightsRegistry(Protocol):
