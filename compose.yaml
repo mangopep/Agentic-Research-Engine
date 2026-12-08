@@ -158,6 +158,20 @@ services:
     restart: "no"
     secrets: [rag_database_password, objectstore_ca]
 
+  ingest: # discover, work and revalidate: what the scheduler runs. Reads and writes, and removes content
+    <<: *app
+    profiles: [maintenance]
+    command: [python, -m, rag_engine.apps.ingest, --secrets-dir, /run/secrets]
+    environment:
+      <<: *maintenance-environment
+      RAG_ARXIV_ARRANGEMENT: ${RAG_ARXIV_ARRANGEMENT:-} # empty until an arrangement with arXiv is recorded
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
+
   backup: # export and verify with read-only keys
     <<: *app
     profiles: [maintenance]
