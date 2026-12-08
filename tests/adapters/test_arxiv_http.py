@@ -6,6 +6,7 @@ TLS handshake, certificate verification, HTTP parsing, streaming and failure beh
 """
 
 import asyncio
+import contextlib
 import hashlib
 import ssl
 import subprocess
@@ -76,6 +77,7 @@ class Server:
     def __init__(self, certificate: Path, key: Path) -> None:
         self.behaviours: dict[str, Behaviour] = {}
         self.connections = 0
+        self._writers: set[asyncio.StreamWriter] = set()
         self.requests: list[str] = []
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(certificate, key)
@@ -90,10 +92,14 @@ class Server:
     async def stop(self) -> None:
         assert self._server is not None
         self._server.close()
-        await self._server.wait_closed()
+        for writer in list(self._writers):  # a client's idle keep-alive connection must not hold us
+            writer.transport.abort()  # no TLS shutdown handshake: the peer may never answer it
+        with contextlib.suppress(TimeoutError, ConnectionError, ssl.SSLError):
+            await self._server.wait_closed()
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1
+        self._writers.add(writer)
         try:
             while True:
                 head = await reader.readuntil(b"\r\n\r\n")
@@ -105,6 +111,7 @@ class Server:
         except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
             pass
         finally:
+            self._writers.discard(writer)
             writer.close()
 
 
@@ -134,6 +141,7 @@ class Rig:
 
         backend = PublicOnlyBackend(resolve, allowed=lambda ip: ip == "127.0.0.1")
         self.transport = safe_transport(backend, context)
+        self.clients: list[ArxivClient] = []
         self.policy = UrlPolicy(ports=frozenset({server.port}))
 
     def client(self, **config: object) -> ArxivClient:
@@ -143,9 +151,11 @@ class Rig:
             "backoff_cap_seconds": 0.02,
             "read_timeout_seconds": 1.0,
         } | config
-        return ArxivClient(
+        client = ArxivClient(
             ClientConfig(**settings), policy=self.policy, transport=self.transport, limiter=RateLimiter(0)
         )
+        self.clients.append(client)
+        return client
 
     @property
     def endpoints(self) -> Endpoints:
@@ -161,9 +171,12 @@ async def with_rig(
     ca, certificate, key = authority
     server = Server(certificate, key)
     await server.start()
+    rig = Rig(server, trust or ca)
     try:
-        await work(Rig(server, trust or ca))
+        await work(rig)
     finally:
+        for client in rig.clients:
+            await client.close()
         await server.stop()
 
 
