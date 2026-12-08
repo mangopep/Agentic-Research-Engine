@@ -88,6 +88,17 @@ class DependencyUnavailableError(EngineError):
     retryable = True
 
 
+class RateLimitedError(DependencyUnavailableError):
+    """An outside service asked us to slow down. Retry after the stated time, not before."""
+
+    code = "rate-limited"
+    title = "Rate limited by an upstream service"
+
+    def __init__(self, detail: str | None = None, retry_after_seconds: int | None = None) -> None:
+        super().__init__(detail)
+        self.retry_after_seconds = retry_after_seconds
+
+
 class DependencyFailedError(EngineError):
     """A dependency failed in a way that retrying will not fix."""
 
