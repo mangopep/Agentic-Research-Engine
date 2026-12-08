@@ -20,6 +20,7 @@ from rag_engine.engine.core.storage import (
     ObjectRef,
     ObjectStore,
     StillHeld,
+    StoredObject,
     StoreResolver,
     StoreRole,
 )
@@ -97,25 +98,28 @@ class DocumentVault:
         finish, and takes the exclusive lock within `wait`. It still raises ConflictError if that
         does not happen in time, and releases its request either way.
         """
+        # Listing is the slow part and needs no lock and no request: it only finds candidates, and
+        # it is done once however many times the exclusive lock has to be tried.
+        store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
+        present = {stored.ref.key: stored async for stored in store.list(collection_id)}
         if wait <= timedelta(0):
-            return await self._reconcile_locked(collection_id, grace)
+            return await self._judge(collection_id, grace, store, present)
         async with self._registry.reconcile_priority(collection_id):
             deadline = self._monotonic() + wait.total_seconds()
             while True:
                 try:
-                    return await self._reconcile_locked(collection_id, grace)
+                    return await self._judge(collection_id, grace, store, present)
                 except ConflictError:
                     if self._monotonic() >= deadline:
                         raise
                     await self._sleep(RETRY_SECONDS)
 
-    async def _reconcile_locked(self, collection_id: UUID, grace: timedelta) -> Reconciliation:
+    async def _judge(
+        self, collection_id: UUID, grace: timedelta, store: ObjectStore, present: dict[str, StoredObject]
+    ) -> Reconciliation:
+        """The short part, under the exclusive lock: judge the listed objects against the records."""
         removed: list[str] = []
         cutoff = self._now() - grace
-        store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
-        # Listing is the slow part and needs no lock: it only finds candidates. Saves are held up
-        # only for the judging below, which is short however large the collection is.
-        present = {stored.ref.key: stored async for stored in store.list(collection_id)}
         # Exclusive, so that no save is between its two steps while objects are judged unused.
         async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
             live = await self._registry.referenced_object_keys(collection_id)
