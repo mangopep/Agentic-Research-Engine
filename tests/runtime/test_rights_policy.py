@@ -313,3 +313,42 @@ def test_a_decision_is_about_the_revision_asked_for_not_the_one_the_evidence_des
     decision = ARRANGED.evaluate(evidence(f"{CC}by/4.0/", revision="v2"), NOW, revision_asked="v1")
     assert decision.revision == "v1"  # it must not be stored over the decision for v2
     assert ARRANGED.evaluate(evidence(f"{CC}by/4.0/", revision="v2"), NOW).revision == "v2"
+
+
+# --- storing a decision ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [f"{CC}by/4.0/", f"{CC}by-nc-nd/4.0/", "https://arxiv.org/licenses/nonexclusive-distrib/1.0/", "junk"],
+)
+def test_a_decision_survives_storage_unchanged(uri: str) -> None:
+    import json
+
+    from rag_engine.engine.core.rights import decision_from_dict, decision_to_dict
+
+    decision = ARRANGED.evaluate(evidence(uri), NOW)
+    restored = decision_from_dict(json.loads(json.dumps(decision_to_dict(decision))))
+    assert restored == decision
+    assert restored.fingerprint == decision.fingerprint
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda d: d.pop("permissions"),
+        lambda d: d["permissions"].pop("embed"),
+        lambda d: d["permissions"]["store"].update(allowed="yes"),
+        lambda d: d.update(status="mostly-fine"),
+        lambda d: d.update(verified_at="yesterday"),
+        lambda d: d.update(permissions=[]),
+        lambda d: d["permissions"].update(teleport={"allowed": True}),
+    ],
+)
+def test_a_damaged_stored_decision_is_an_error_never_a_more_permissive_one(damage: object) -> None:
+    from rag_engine.engine.core.rights import decision_from_dict, decision_to_dict
+
+    data = decision_to_dict(ARRANGED.evaluate(evidence(f"{CC}by/4.0/"), NOW))
+    damage(data)  # type: ignore[operator]
+    with pytest.raises(InvalidInputError):
+        decision_from_dict(data)
