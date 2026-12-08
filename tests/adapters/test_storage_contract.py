@@ -149,6 +149,10 @@ class Records:
     async def delete(self, ref: ObjectRef) -> None:
         del self.objects[ref.key]
 
+    async def delete_many(self, refs: Sequence[ObjectRef]) -> None:
+        for ref in refs:
+            self.objects.pop(ref.key, None)
+
     async def discard_partial_uploads(self, collection_id: UUID, before: datetime) -> int:
         self.events.append(f"discard before {before.date()}")
         return 0

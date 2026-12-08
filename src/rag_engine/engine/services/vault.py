@@ -155,16 +155,12 @@ class DocumentVault:
                 collection_id, [c.ref.key for c in candidates], cutoff
             )
             await still_held()
-            for stored in candidates:
-                if stored.ref.key in retained:
-                    continue
-                # The listing is older than the lock: look again before deleting anything.
-                await still_held()
-                current = await store.stat(stored.ref)
-                if current is None or current.modified_at > cutoff:
-                    continue
-                await store.delete(stored.ref)
-                removed.append(stored.ref.key)
+            unused = [c.ref for c in candidates if c.ref.key not in retained]
+            # Nothing is between its two steps while the lock is held, so the listing's ages and the
+            # records just read are all that is needed, and the deletion can be one call.
+            if unused:
+                await store.delete_many(unused)
+                removed = [ref.key for ref in unused]
             await self._finish_cleanup(collection_id, "reconcile", still_held)
         return tuple(sorted(removed))
 
