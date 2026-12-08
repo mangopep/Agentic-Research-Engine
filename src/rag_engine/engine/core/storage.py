@@ -153,6 +153,11 @@ class DocumentRegistry(Protocol):
 
     async def finish_cleanup(self, collection_id: UUID, actor: str) -> None: ...
 
+    def reconcile_priority(self, collection_id: UUID) -> AbstractAsyncContextManager[None]:
+        """While held, new saves of the collection wait (a bounded time) so that in-flight ones can
+        finish and an exclusive lock can be taken. Raises ConflictError if another holder exists."""
+        ...
+
     def collection_lock(
         self, collection_id: UUID, *, exclusive: bool
     ) -> AbstractAsyncContextManager[StillHeld]:

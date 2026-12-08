@@ -5,7 +5,9 @@ between the two leaves an unused object, never a record without content. `reconc
 unused objects later and reports any record whose content has gone.
 """
 
-from collections.abc import AsyncIterable, Callable
+import asyncio
+import time
+from collections.abc import AsyncIterable, Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +26,7 @@ from rag_engine.engine.core.storage import (
 
 # Unused objects are kept this long after upload, and deleted documents this long after deletion.
 DEFAULT_GRACE = timedelta(hours=24)
+RETRY_SECONDS = 0.05  # between attempts to take the exclusive lock while saves drain
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,11 @@ class DocumentVault:
         stores: StoreResolver,
         registry: DocumentRegistry,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
+        self._monotonic = monotonic
+        self._sleep = sleep
         self._stores = stores
         self._registry = registry
         self._now = now
@@ -74,11 +81,35 @@ class DocumentVault:
         store = await self._stores.for_group(group, StoreRole.READ_WRITE)
         await store.check()
 
-    async def reconcile(self, collection_id: UUID, grace: timedelta = DEFAULT_GRACE) -> Reconciliation:
+    async def reconcile(
+        self,
+        collection_id: UUID,
+        grace: timedelta = DEFAULT_GRACE,
+        *,
+        wait: timedelta = timedelta(0),
+    ) -> Reconciliation:
         """Remove what nothing needs and report what is gone. Safe to repeat or interrupt.
 
         Raises ConflictError if the collection is being written or reconciled: try again later.
+
+        With `wait`, a collection that is written continuously is not skipped: the reconciliation
+        first asks for it, which makes new saves pause for a bounded time while the ones in flight
+        finish, and takes the exclusive lock within `wait`. It still raises ConflictError if that
+        does not happen in time, and releases its request either way.
         """
+        if wait <= timedelta(0):
+            return await self._reconcile_locked(collection_id, grace)
+        async with self._registry.reconcile_priority(collection_id):
+            deadline = self._monotonic() + wait.total_seconds()
+            while True:
+                try:
+                    return await self._reconcile_locked(collection_id, grace)
+                except ConflictError:
+                    if self._monotonic() >= deadline:
+                        raise
+                    await self._sleep(RETRY_SECONDS)
+
+    async def _reconcile_locked(self, collection_id: UUID, grace: timedelta) -> Reconciliation:
         removed: list[str] = []
         # Exclusive, so that no save is between its two steps while objects are judged unused.
         async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:

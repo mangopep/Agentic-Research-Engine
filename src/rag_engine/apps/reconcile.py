@@ -12,6 +12,7 @@ import asyncio
 import logging
 import sys
 from dataclasses import replace
+from datetime import timedelta
 from uuid import uuid4
 
 from rag_engine.adapters.postgres import DocumentStore
@@ -25,14 +26,20 @@ from rag_engine.engine.services.vault import DocumentVault
 
 log = logging.getLogger("rag_engine.reconcile")
 
+# A busy collection is asked for rather than skipped: new saves pause for at most this long while
+# the ones in flight finish. A collection still in use after it is skipped and counted as before.
+PRIORITY_WAIT = timedelta(seconds=30)
 
-async def reconcile_all(vault: DocumentVault, documents: DocumentStore) -> ReconciliationRun:
+
+async def reconcile_all(
+    vault: DocumentVault, documents: DocumentStore, wait: timedelta = PRIORITY_WAIT
+) -> ReconciliationRun:
     """Check every collection. A busy or failing one does not stop the others."""
     total = ReconciliationRun()
     for collection_id in await documents.collection_ids():
         extra = {"collection_id": str(collection_id)}
         try:
-            result = await vault.reconcile(collection_id)
+            result = await vault.reconcile(collection_id, wait=wait)
         except ConflictError:
             log.info("collection is in use; skipped", extra=extra)
             total = replace(total, skipped=total.skipped + 1)
