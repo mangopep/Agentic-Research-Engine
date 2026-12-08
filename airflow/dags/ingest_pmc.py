@@ -1,0 +1,34 @@
+"""Discover and ingest PubMed Central open access articles.
+
+Thin on purpose: each task runs one command of the application image and holds no logic.
+"""
+
+from datetime import datetime, timedelta
+
+from airflow import DAG
+from airflow.operators.bash import BashOperator
+
+COMPOSE = "docker compose --profile maintenance run --rm --no-deps"
+
+with DAG(
+    dag_id="ingest_pmc",
+    schedule="@daily",
+    start_date=datetime(2026, 12, 1),
+    catchup=False,
+    max_active_runs=1,
+    default_args={
+        "retries": 3,
+        "retry_delay": timedelta(minutes=5),
+        "retry_exponential_backoff": True,
+        "max_retry_delay": timedelta(hours=1),
+        "execution_timeout": timedelta(hours=2),
+    },
+    tags=["ingestion"],
+) as dag:
+    discover = BashOperator(
+        task_id="discover", bash_command=f"{COMPOSE} ingest discover --source pmc --collection pmc"
+    )
+    work = BashOperator(
+        task_id="work", bash_command=f"{COMPOSE} ingest work --source pmc --collection pmc --seconds 3000"
+    )
+    discover >> work
