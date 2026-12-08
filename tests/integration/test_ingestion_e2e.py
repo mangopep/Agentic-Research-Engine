@@ -1,0 +1,338 @@
+"""Ingestion end to end on real services, with rights enforced.
+
+Real PostgreSQL (documents, durable jobs, checkpoints, rights) and real SeaweedFS (content stored
+under the collection's trust group, with scoped credentials). The only stand-in is the PMC bucket,
+a controlled in-memory copy shaped like the real one, so the documents and their licences are known.
+`scripts/live_ingest.py` runs the same pipeline against the real PMC dataset.
+
+Run with `make test-stack`. It shares the storage tests' services and fixtures.
+"""
+
+import asyncio
+import hashlib
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from pmc_support import JATS, Article, FakeS3, later
+from test_storage import BUCKET, FlakyStores, Services, run
+from test_storage import services as services
+
+from rag_engine.adapters.pmc.source import PmcConfig, PmcSource
+from rag_engine.adapters.postgres import Database, DocumentStore, JobQueue
+from rag_engine.adapters.postgres.ingestion import IngestionStore
+from rag_engine.adapters.postgres.metadata import MetadataStore
+from rag_engine.adapters.postgres.rights import RightsStore
+from rag_engine.apps.storage import GroupStores
+from rag_engine.engine.core.documents import Chunk
+from rag_engine.engine.core.errors import DependencyUnavailableError
+from rag_engine.engine.core.ingestion import INGEST_KIND
+from rag_engine.engine.core.rights import Action, RightsPolicy
+from rag_engine.engine.core.storage import ObjectRef, StoreRole
+from rag_engine.engine.services.ingestion import DiscoveryRunner, IngestionHandler, process_one
+from rag_engine.engine.services.rights import ContentRights
+from rag_engine.engine.services.rights_sink import DocumentDeletionSink
+from rag_engine.engine.services.vault import DocumentVault
+
+pytestmark = pytest.mark.stack
+
+
+class Pipeline:
+    """Everything a worker needs, wired as the application wires it."""
+
+    def __init__(
+        self, services_: Services, s3: FakeS3, *, flaky: bool = False, max_age: timedelta | None = None
+    ) -> None:
+        self.services = services_
+        self.s3 = s3
+        self.database = Database(**services_.database(), timeout=10)
+        self.documents = DocumentStore(self.database)
+        self.stores: Any = (FlakyStores if flaky else GroupStores)(services_.settings(), self.documents)
+        self.source = PmcSource(PmcConfig(page_size=4, overlap=timedelta(0)), client=s3)
+        self.registry = RightsStore(self.database)
+        self.sink = DocumentDeletionSink(self.documents, self.stores)
+        self.rights = ContentRights(
+            RightsPolicy(), self.registry, self.sink, max_age=max_age or timedelta(days=1)
+        )
+        self.handler = IngestionHandler(
+            self.source, self.rights, DocumentVault(self.stores, self.documents), MetadataStore(self.database)
+        )
+        self.queue = JobQueue(self.database)
+        self.ingestion = IngestionStore(self.database)
+        self.admin = services_.admin()
+        self.collection: UUID = uuid4()
+
+    async def start(self) -> None:
+        await self.database.open()
+        self.collection = await self.documents.ensure_collection(f"e2e-{uuid4()}")
+        await self.documents.assign_trust_group(self.collection, "red", "e2e")
+
+    async def stop(self) -> None:
+        await self.stores.close()
+        await self.source.close()
+        await self.admin.close()
+        await self.database.close()
+
+    async def discover(self) -> Any:
+        return await DiscoveryRunner(self.source, self.ingestion, self.collection).run()
+
+    async def drain(self) -> list[str]:
+        """Process every due job of this collection."""
+        outcomes: list[str] = []
+        while (outcome := await process_one(self.queue, self.handler, [INGEST_KIND], 60)) is not None:
+            outcomes.append(outcome)
+        return outcomes
+
+    async def rows(self, sql: str, *args: Any) -> list[Any]:
+        async with self.database.transaction() as connection:
+            return list(await connection.fetch(sql, *args))
+
+    async def versions(self) -> dict[str, Any]:
+        found = await self.rows(
+            "SELECT d.external_id, v.source_revision, v.object_key, v.status, v.content_hash "
+            "FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE d.collection_id = $1",
+            self.collection,
+        )
+        return {f"{r['external_id']}.{r['source_revision']}": r for r in found}
+
+    async def stored(self, key: str) -> bytes | None:
+        store = await self.stores.for_collection(self.collection, StoreRole.READ_ONLY)
+        ref = ObjectRef(self.collection, key.rsplit("/", 1)[1])
+        try:
+            return b"".join([piece async for piece in store.get(ref)])
+        except Exception:
+            return None
+
+
+@asynccontextmanager
+async def pipeline(services_: Services, s3: FakeS3, **options: Any) -> AsyncIterator[Pipeline]:
+    p = Pipeline(services_, s3, **options)
+    await p.start()
+    try:
+        yield p
+    finally:
+        await p.stop()
+
+
+def corpus() -> FakeS3:
+    return FakeS3(
+        [
+            Article(1001, license_code="CC BY", modified=later(1), xml=JATS + b"<!-- one -->"),
+            Article(1002, license_code="CC0", modified=later(2), xml=JATS + b"<!-- two -->"),
+            Article(1003, license_code="CC BY-ND", modified=later(3)),  # may be kept, not mined
+            Article(1004, license_code=None, modified=later(4)),  # no licence stated
+            Article(1005, retracted=True, modified=later(5)),  # retracted
+            Article(1006, license_code="TDM", manuscript=True, modified=later(6)),  # mining only
+            Article(1007, 1, license_code="CC BY-NC", modified=later(7), xml=JATS + b"<!-- nc -->"),
+        ]
+    )
+
+
+def go(services_: Services, s3: FakeS3, scenario: Callable[[Pipeline], Any], **options: Any) -> None:
+    async def main() -> None:
+        async with pipeline(services_, s3, **options) as p:
+            await scenario(p)
+
+    run(main())
+
+
+def test_authorised_documents_are_stored_and_the_rest_keep_only_what_is_permitted(services: Services) -> None:
+    async def scenario(p: Pipeline) -> None:
+        outcome = await p.discover()
+        assert outcome.created == 7
+        assert sorted(await p.drain()) == ["metadata-only"] * 4 + ["stored"] * 3
+
+        versions = await p.versions()
+        assert sorted(versions) == ["PMC1001.v1", "PMC1002.v1", "PMC1007.v1"]  # only what the rights allow
+        for number, suffix in ((1001, b"<!-- one -->"), (1002, b"<!-- two -->"), (1007, b"<!-- nc -->")):
+            row = versions[f"PMC{number}.v1"]
+            body = await p.stored(row["object_key"])
+            assert body == JATS + suffix  # the bytes are in SeaweedFS, under the group's prefix
+            assert row["content_hash"] == hashlib.sha256(body).hexdigest()
+            assert row["status"] == "pending"  # stored, not yet parsed: not "ready"
+
+        listing = await asyncio.to_thread(
+            p.admin._client.list_objects_v2,
+            Bucket=BUCKET,
+            Prefix=f"red/{p.collection}/",
+        )
+        assert listing["KeyCount"] == 3  # nothing else was written, in any group
+
+        metadata = {r["external_id"]: r for r in await p.rows(
+            "SELECT * FROM document_metadata WHERE collection_id = $1", p.collection
+        )}  # fmt: skip
+        assert sorted(metadata) == ["PMC1003", "PMC1004", "PMC1005", "PMC1006"]
+        assert all(r["notice"] and "PubMed Central" in r["notice"] for r in metadata.values())
+        assert all(
+            r["source_url"].startswith("https://pmc.ncbi.nlm.nih.gov/articles/") for r in metadata.values()
+        )
+
+        decisions = {
+            r["external_id"]: r["status"]
+            for r in await p.rows("SELECT external_id, status FROM document_rights WHERE source = 'pmc'")
+            if r["external_id"] in {f"PMC{n}" for n in range(1001, 1008)}
+        }
+        assert decisions["PMC1004"] == "missing"
+        assert decisions["PMC1005"] == "withdrawn"
+        jobs = await p.rows(
+            "SELECT state, count(*) AS n FROM jobs WHERE payload->>'collection_id' = $1 GROUP BY state",
+            str(p.collection),
+        )
+        assert {r["state"]: r["n"] for r in jobs} == {"succeeded": 7}
+
+    go(services, corpus(), scenario)
+
+
+def test_running_it_again_changes_nothing(services: Services) -> None:
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+        await p.drain()
+        before = await p.versions()
+        again = await p.discover()
+        assert again.created == 0  # the overlap re-reads some, and every one already has its job
+        assert await p.drain() == []
+        assert await p.versions() == before
+
+    go(services, corpus(), scenario)
+
+
+def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdrawal_removes_everything(
+    services: Services,
+) -> None:
+    s3 = corpus()
+
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+        await p.drain()
+        versions = await p.versions()
+        version_id = (
+            await p.rows(
+                "SELECT v.id FROM document_versions v JOIN documents d ON d.id = v.document_id "
+                "WHERE d.collection_id = $1 AND d.external_id = 'PMC1001'",
+                p.collection,
+            )
+        )[0]["id"]
+        document_id = (
+            await p.rows(
+                "SELECT id FROM documents WHERE collection_id = $1 AND external_id = 'PMC1001'", p.collection
+            )
+        )[0]["id"]
+        await p.documents.save_chunks(version_id, [Chunk(0, "chunk text")])  # as if parsed
+        assert await p.documents.activate(document_id, version_id)
+
+        # PMC1001 becomes CC BY-NC-ND (keep, do not mine); PMC1002 is retracted.
+        s3.articles[0].license_code = "CC BY-NC-ND"
+        s3.articles[1].retracted = True
+        result = await p.rights.revalidate(p.source, older_than=timedelta(0))
+        assert (result.checked, result.failed) >= (2, 0)
+        assert result.narrowed >= 1
+        assert result.withdrawn >= 1
+
+        assert (
+            await p.rows("SELECT 1 FROM chunks WHERE version_id = $1", version_id) == []
+        )  # mined text is gone
+        assert (await p.rows("SELECT active_version_id FROM documents WHERE id = $1", document_id))[0][
+            0
+        ] is None
+        after = await p.versions()
+        assert after["PMC1001.v1"]["status"] == "pending"
+        assert await p.stored(after["PMC1001.v1"]["object_key"]) is not None  # ND still allows keeping it
+        assert after["PMC1002.v1"]["status"] == "withdrawn"
+        assert after["PMC1002.v1"]["object_key"] is None
+        assert (
+            await p.stored(versions["PMC1002.v1"]["object_key"]) is None
+        )  # the object is gone from SeaweedFS
+        assert await p.registry.pending() == []  # applied and cleared
+        later_vault = DocumentVault(p.stores, p.documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+        assert (await later_vault.reconcile(p.collection)).missing == ()  # nothing recorded is missing
+
+        # The same bytes stored again after the rights return are a new, unprocessed version.
+        s3.articles[1].retracted = False
+        refreshed = await p.rights.revalidate(p.source, older_than=timedelta(0))
+        assert refreshed.failed == 0
+        await p.discover()
+        await p.drain()
+        assert (await p.versions())["PMC1002.v1"]["status"] in {"pending", "withdrawn"}
+
+    go(services, s3, scenario)
+
+
+def test_a_failure_removing_content_leaves_the_work_pending_and_it_finishes_after_a_restart(
+    services: Services,
+) -> None:
+    s3 = corpus()
+
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+        await p.drain()
+        s3.articles[1].retracted = True
+        p.stores.arm = ("red", StoreRole.MAINTENANCE, "delete", 0)  # the object store fails the deletion
+        with pytest.raises(DependencyUnavailableError):
+            await p.rights.revalidate(p.source, older_than=timedelta(0))
+        waiting = [x for x in await p.registry.pending() if x.external_id == "PMC1002"]
+        assert waiting
+        assert Action.DELETE_STORED_CONTENT in waiting[0].actions
+        record = (await p.versions())["PMC1002.v1"]
+        assert record["object_key"] is None  # the record let go first, so nothing points at a missing object
+
+        p.stores.arm = None
+        assert await p.rights.finish_pending() >= 1  # a new process finishes what was recorded
+        assert [x for x in await p.registry.pending() if x.external_id == "PMC1002"] == []
+        # Either the sink deleted the object or reconciliation will: it is unreferenced and not "missing".
+        later_vault = DocumentVault(p.stores, p.documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+        result = await later_vault.reconcile(p.collection)
+        assert result.missing == ()
+
+    go(services, s3, scenario, flaky=True)
+
+
+def test_a_worker_that_dies_holding_a_job_loses_nothing_and_stores_nothing_twice(services: Services) -> None:
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+        claimed = await p.queue.claim([INGEST_KIND], 1)  # a worker takes a job and dies
+        assert claimed is not None
+        await asyncio.sleep(2)  # its lease expires
+        outcomes = await p.drain()
+        assert len(outcomes) == 7  # including the one the dead worker held
+        assert len(await p.versions()) == 3
+        assert len(await p.rows("SELECT 1 FROM documents WHERE collection_id = $1", p.collection)) == 3
+
+    go(services, corpus(), scenario)
+
+
+def test_several_workers_at_once_process_every_job_exactly_once(services: Services) -> None:
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+
+        async def worker() -> list[str]:
+            return await p.drain()
+
+        results = await asyncio.gather(*(worker() for _ in range(4)))
+        assert sum(len(r) for r in results) == 7
+        assert sorted(o for r in results for o in r) == ["metadata-only"] * 4 + ["stored"] * 3
+        assert len(await p.versions()) == 3
+
+    go(services, corpus(), scenario)
+
+
+def test_storage_is_unavailable_means_the_job_is_retried_not_lost_and_not_recorded(
+    services: Services,
+) -> None:
+    async def scenario(p: Pipeline) -> None:
+        await p.discover()
+        p.stores.arm = ("red", StoreRole.READ_WRITE, "put", 0)
+        first = await p.drain()
+        assert any(o.startswith("failed:dependency-unavailable") for o in first)
+        assert len(await p.versions()) == 0  # nothing was recorded without its content
+        p.stores.arm = None
+        deadline = time.monotonic() + 120
+        while len(await p.versions()) < 3 and time.monotonic() < deadline:
+            await p.rows("UPDATE jobs SET run_after = now() WHERE state = 'queued'")  # skip the backoff
+            await p.drain()
+        assert len(await p.versions()) == 3
+
+    go(services, corpus(), scenario, flaky=True)
