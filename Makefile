@@ -109,6 +109,9 @@ test-stack: ## Build the containers and test startup, failure and recovery (need
 bench-storage: ## Load object storage and compare with targets (needs Docker)
 	$(UV_RUN) python scripts/bench_storage.py
 
+soak-storage: ## Run mixed storage load with injected faults for MINUTES (default 30; needs Docker)
+	$(UV_RUN) python scripts/soak_storage.py $(MINUTES)
+
 image: ## Build the project images for this machine
 	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
 	docker build --pull --tag rag-engine-postgres:local deploy/postgres
