@@ -195,26 +195,32 @@ Every "yes" additionally requires an arrangement with arXiv, because arXiv does 
 
 Orchestration, storing and registering versions, jobs, scheduling, shared rate limiting across processes, calling the rights gate and the deletion sink from ingestion, PDF parsing, OCR and cleaning. Interfaces for them are the contracts above.
 
+### Ingestion orchestration, as built so far
+
+Implemented and tested with fakes for the database, queue and storage; not yet run against the real services together.
+
+| Part | Code | What it guarantees |
+|---|---|---|
+| Job | `engine/core/ingestion.py` `IngestJob` | One job per exact revision (`ingest:<source>:<collection>:<id>:<revision>`). The payload holds nothing that changes between runs (the discovery time is left out), so finding a revision again can never disagree with its job |
+| Discovery | `services/ingestion.py` `DiscoveryRunner` | Reads the source to its end, then commits every job and the new checkpoint in one transaction. An outage midway commits nothing |
+| Checkpoint | `adapters/postgres/ingestion.py`, migration 0006 | Moved by compare-and-set under a row lock, in the transaction that creates the jobs. Two discoveries cannot both advance it; the loser gets `ConflictError` and runs again |
+| Job handler | `services/ingestion.py` `IngestionHandler` | Rights first, content second: `ContentRights.authorize`, then `StreamingSource.open`, then `DocumentVault.save`. A refusal never requests the bytes. Version registration is the vault's, with the trust group of the collection |
+| Outcomes | `Outcome`, `failure_for` | `stored` or `metadata-only` are successes. Rate limits retry after the stated wait; outages retry; refusals, bad content and integrity failures do not |
+
+The handler keeps descriptive metadata and the link for documents whose content is refused, through a `MetadataSink`. Its PostgreSQL implementation, the worker loop and the parse, chunk, embed and index stages are not built. A stored document is not "ready": nothing has parsed it.
+
 ### Contracts the next milestones build on
 
-These are designed, not built. They say what M03 provides and what it expects.
+These say what is built and what the remaining milestones must do.
 
-**Ingestion (M04) must:**
-
-1. Read a `Discovery` to its end, register each `DocumentRef` as a job whose idempotency key is `source:external_id:revision`, and only then store the checkpoint, in the same transaction as the jobs (jobs and checkpoint are both PostgreSQL).
-2. Keep one checkpoint row per (source, configuration fingerprint), updated under a lock so that two concurrent discoveries cannot both advance it; the loser reads the winner's checkpoint.
-3. In each job, call `StreamingSource.open`, pass the stream to `DocumentVault.save` (which already verifies the digest while storing), and register the version with `observed_at` from the download and the revision and metadata from the reference. The collection needs a trust group (`require_storage` before accepting the job).
-4. Treat `RateLimitedError.retry_after_seconds` as the job's `run_after`, `DependencyFailedError` and `IntegrityError` as dead-letter reasons, and a `DiscoveryReport.rejected` entry as a quarantine record with its reason.
-5. Mark a version ready only after parsing and indexing succeed. A download is not success.
-6. Call `ContentRights.authorize` before downloading, and apply `finish_pending` through a sink that deletes stored content, chunks, embeddings, index entries and cached answers; schedule `revalidate` at least daily.
+**Ingestion (M04) still has to:** run the discovery and the job loop in the worker, with the real database, storage and rights store together under failure injection; implement the `MetadataSink` and the deletion sink (stored content, chunks, embeddings, index entries, cached answers); call `finish_pending` on start and on a schedule; and schedule `revalidate` at least daily.
 
 **Scheduling (M05) must:**
 
-1. Run at most one discovery per source at a time, and share one request line across every process that talks to arXiv (a lease or a single worker pool), because the limit is per operator, not per process.
+1. Run at most one discovery per source and collection at a time, and share one request line across every process that talks to arXiv (a lease or a single worker pool), because the limit is per operator, not per process.
 2. Schedule arXiv discovery at most daily. Backfills are windows of `submitted_from` to `submitted_to`, run one after another, each resumable by its checkpoint.
 3. Be thin: a DAG task calls the same function the worker calls, and holds no source logic.
-
-**Provided by M03 for both:** the contracts in `engine/core/sources.py`, `ArxivSource`, `ArxivClient` with its observer, and the metrics `rag.source.*`. `rag.source.checkpoint.age` is set by the orchestrator, which knows when it last stored a checkpoint.
+4. **Mandatory acceptance: reconciliation must not starve.** A collection that is written continuously is skipped by design, because reconciliation takes an exclusive lock that never waits. In a 20-minute soak with four continuous writers, reconciliation of the two collections completed 5 times and found them busy 9 times: 64 percent of attempts skipped, with nothing guaranteeing that any attempt succeeds. M05 must add a mechanism (for example a bounded pause of new saves while a reconciliation is requested) and prove it: with writers saving continuously into a collection at the lock-connection limit, a reconciliation of that collection completes within 3 consecutive scheduled attempts in every one of 20 trials, and the 95th percentile of save latency during the pause stays within twice its steady value. These limits are fixed now and are not to be changed to fit a result.
 
 ### Requirements traceability (arXiv source)
 

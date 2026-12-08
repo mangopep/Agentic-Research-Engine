@@ -13,8 +13,8 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | REQ-02 | Job management | Durable queue with leases, fencing, retries, idempotency, cancellation, recovery | No job lost or run twice under concurrent workers and killed processes | Partial |
 | REQ-03 | Object storage | Provider-independent streaming storage with checksums, encryption, versioning, access control, orphan recovery | Real-service tests for transfer, integrity, outage, access and reconciliation; scanned image; encryption at rest and in transit; per-trust-group keys, rotation, revocation and reassignment | Partial |
 | REQ-04 | Source adapters | arXiv, local documents, extensible interface, provenance and licence | Each adapter passes one contract test; provenance and licence recorded | Partial: contracts, local and arXiv adapters done; licence not available from the API |
-| REQ-05 | Data ingestion | Discovery, download, deduplication, incremental updates, checkpoints | Re-running creates no duplicates; resumes from checkpoint | Open |
-| REQ-06 | Airflow | Scheduled ingestion, backfills, DAG versioning, retries, monitoring | DAG runs, backfills and retries safely | Open |
+| REQ-05 | Data ingestion | Discovery, download, deduplication, incremental updates, checkpoints | Re-running creates no duplicates; resumes from checkpoint | Partial: discovery, atomic checkpoint, rights-gated job handler built; real-service run and the later stages open |
+| REQ-06 | Airflow | Scheduled ingestion, backfills, DAG versioning, retries, monitoring; reconciliation that cannot starve under continuous writes | DAG runs, backfills and retries safely; the reconciliation trial in `docs/design/ingestion.md` passes | Open |
 | REQ-07 | Document extraction | Docling, OCR fallback, tables, sections, page numbers, isolation | Fixture PDFs yield text with pages; hostile files bounded | Open |
 | REQ-08 | Data cleaning | Normalisation, noise removal, quality checks | Malformed content rejected with reason | Open |
 | REQ-09 | Chunking | Token-aware, section-aware, overlap, metadata, stable IDs | Token limits hold; same input gives same IDs | Open |
