@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterator, Sequence
 from contextlib import aclosing, contextmanager
 from datetime import datetime
 from functools import partial
@@ -212,6 +212,10 @@ class ObservedStore:
     async def delete(self, ref: ObjectRef) -> None:
         with self._observed("delete"):
             await self._store.delete(ref)
+
+    async def delete_many(self, refs: Sequence[ObjectRef]) -> None:
+        with self._observed("delete"):
+            await self._store.delete_many(refs)
 
     async def list(self, collection_id: UUID) -> AsyncGenerator[StoredObject, None]:
         async with aclosing(self._streamed("list", self._store.list(collection_id))) as items:

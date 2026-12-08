@@ -102,6 +102,10 @@ class ObjectStore(Protocol):
         """Remove the object. Removing a missing object succeeds."""
         ...
 
+    async def delete_many(self, refs: Sequence[ObjectRef]) -> None:
+        """Remove the objects in as few calls as the store allows. Missing ones are not an error."""
+        ...
+
     def list(self, collection_id: UUID) -> AsyncIterator[StoredObject]: ...
 
     async def discard_partial_uploads(self, collection_id: UUID, before: datetime) -> int:

@@ -8,7 +8,7 @@ whole object in memory.
 import asyncio
 import hashlib
 import tempfile
-from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -216,6 +216,19 @@ class S3ObjectStore:
 
     async def delete(self, ref: ObjectRef) -> None:
         await self._call(self._client.delete_object, Bucket=self._bucket, Key=self._key(ref))
+
+    async def delete_many(self, refs: Sequence[ObjectRef]) -> None:
+        for start in range(0, len(refs), 1000):  # the most a batch may hold
+            batch = [{"Key": self._key(ref)} for ref in refs[start : start + 1000]]
+            answer = await self._call(
+                self._client.delete_objects, Bucket=self._bucket, Delete={"Objects": batch, "Quiet": True}
+            )
+            # A batch answers 200 and reports each refused key inside the answer.
+            if errors := answer.get("Errors"):
+                codes = {str(error.get("Code")) for error in errors}
+                if codes & _REFUSED:
+                    raise PermissionDeniedError("object storage refused the request")
+                raise DependencyFailedError("object storage could not delete every object")
 
     async def list(self, collection_id: UUID) -> AsyncGenerator[StoredObject, None]:
         arguments: dict[str, Any] = {"Bucket": self._bucket, "Prefix": f"{self._prefix}{collection_id}/"}
