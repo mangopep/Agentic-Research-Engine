@@ -160,12 +160,20 @@ async def run(rig: Rig, limit: int) -> dict[str, Any]:
         "SELECT count(*) AS n FROM document_metadata WHERE collection_id = $1", collection
     )
 
-    again = await DiscoveryRunner(source, ingestion, collection).run()
-    later = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
-    reconciled = await later.reconcile(collection)
     jobs = Counter(r["state"] for r in await rows(
         "SELECT state FROM jobs WHERE payload->>'collection_id' = $1", str(collection)
     ))  # fmt: skip
+    # A second discovery continues the key-ordered scan from the checkpoint: it finds the next
+    # documents, and none of the first ones again.
+    again = await DiscoveryRunner(source, ingestion, collection).run()
+    later = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+    reconciled = await later.reconcile(collection)
+    distinct = (
+        await rows(
+            "SELECT count(DISTINCT idempotency_key) AS n FROM jobs WHERE payload->>'collection_id' = $1",
+            str(collection),
+        )
+    )[0]["n"]
 
     result = {
         "documents_discovered": discovered.created,
@@ -179,13 +187,15 @@ async def run(rig: Rig, limit: int) -> dict[str, Any]:
         "licences": dict(licences),
         "jobs": dict(jobs),
         "second_discovery_new_jobs": again.created,
+        "distinct_jobs_after_second_discovery": distinct,
         "reconcile_missing": len(reconciled.missing),
         "checkpoint": (await ingestion.checkpoint("pmc", collection)).value[:120],  # type: ignore[union-attr]
     }
     checks = {
-        "jobs_all_succeeded": set(jobs) == {"succeeded"},
+        "first_batch_all_succeeded": set(jobs) == {"succeeded"},
         "every_stored_object_intact": intact == len(versions),
-        "nothing_new_on_repeat": again.created == 0,
+        "second_discovery_continues_without_repeats": again.created > 0
+        and distinct == discovered.created + again.created,
         "nothing_missing": not reconciled.missing,
         "something_was_stored": len(versions) > 0,
     }
