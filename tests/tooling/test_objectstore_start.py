@@ -13,13 +13,19 @@ from local_secrets import create
 SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "objectstore" / "start.sh"
 
 
-def start(secrets: Path, identities: Path, groups: Path | None = None) -> subprocess.CompletedProcess[str]:
-    environment = os.environ | {
-        "GROUPS_DIR": str(groups or secrets / "groups"),
-        "SECRETS_DIR": str(secrets),
-        "IDENTITIES_FILE": str(identities),
-        "WEED": "/bin/echo",
-    }
+def start(
+    secrets: Path, identities: Path, groups: Path | None = None, locale: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    environment = (
+        os.environ
+        | ({"LC_ALL": locale} if locale else {})
+        | {
+            "GROUPS_DIR": str(groups or secrets / "groups"),
+            "SECRETS_DIR": str(secrets),
+            "IDENTITIES_FILE": str(identities),
+            "WEED": "/bin/echo",
+        }
+    )
     return subprocess.run(["/bin/sh", str(SCRIPT)], env=environment, capture_output=True, text=True)
 
 
@@ -94,14 +100,15 @@ def test_each_group_identity_is_limited_to_its_prefix(tmp_path: Path) -> None:
     assert secret not in done.stdout + done.stderr
 
 
+@pytest.mark.parametrize("locale", [None, "en_US.UTF-8"])  # in some shells a-z matches capitals here
 @pytest.mark.parametrize(("name", "value"), [("Red", "x" * 32), ('a"b', "x" * 32), ("red", 'x", "y')])
 def test_a_name_or_key_that_could_alter_the_file_stops_the_start(
-    tmp_path: Path, name: str, value: str
+    tmp_path: Path, name: str, value: str, locale: str | None
 ) -> None:
     directory = tmp_path / "secrets"
     create(directory)
     (directory / "groups" / "rw" / name).write_text(value)
-    done = start(directory, tmp_path / "identities.json", directory / "groups")
+    done = start(directory, tmp_path / "identities.json", directory / "groups", locale)
     assert done.returncode != 0
     assert not (tmp_path / "identities.json").exists()
 
