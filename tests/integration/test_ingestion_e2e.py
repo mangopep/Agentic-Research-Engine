@@ -29,7 +29,6 @@ from rag_engine.adapters.postgres.metadata import MetadataStore
 from rag_engine.adapters.postgres.rights import RightsStore
 from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.documents import Chunk
-from rag_engine.engine.core.errors import DependencyUnavailableError
 from rag_engine.engine.core.ingestion import INGEST_KIND
 from rag_engine.engine.core.rights import Action, RightsPolicy
 from rag_engine.engine.core.storage import ObjectRef, StoreRole
@@ -118,16 +117,24 @@ async def pipeline(services_: Services, s3: FakeS3, **options: Any) -> AsyncIter
         await p.stop()
 
 
-def corpus() -> FakeS3:
+_BASES = iter(range(2_000_000, 9_000_000, 100))
+
+
+def fresh() -> int:
+    """Rights are kept per document across collections, so each test uses article numbers of its own."""
+    return next(_BASES)
+
+
+def corpus(b: int) -> FakeS3:
     return FakeS3(
         [
-            Article(1001, license_code="CC BY", modified=later(1), xml=JATS + b"<!-- one -->"),
-            Article(1002, license_code="CC0", modified=later(2), xml=JATS + b"<!-- two -->"),
-            Article(1003, license_code="CC BY-ND", modified=later(3)),  # may be kept, not mined
-            Article(1004, license_code=None, modified=later(4)),  # no licence stated
-            Article(1005, retracted=True, modified=later(5)),  # retracted
-            Article(1006, license_code="TDM", manuscript=True, modified=later(6)),  # mining only
-            Article(1007, 1, license_code="CC BY-NC", modified=later(7), xml=JATS + b"<!-- nc -->"),
+            Article(b + 1, license_code="CC BY", modified=later(1), xml=JATS + b"<!-- one -->"),
+            Article(b + 2, license_code="CC0", modified=later(2), xml=JATS + b"<!-- two -->"),
+            Article(b + 3, license_code="CC BY-ND", modified=later(3)),  # may be kept, not mined
+            Article(b + 4, license_code=None, modified=later(4)),  # no licence stated
+            Article(b + 5, retracted=True, modified=later(5)),  # retracted
+            Article(b + 6, license_code="TDM", manuscript=True, modified=later(6)),  # mining only
+            Article(b + 7, 1, license_code="CC BY-NC", modified=later(7), xml=JATS + b"<!-- nc -->"),
         ]
     )
 
@@ -147,8 +154,12 @@ def test_authorised_documents_are_stored_and_the_rest_keep_only_what_is_permitte
         assert sorted(await p.drain()) == ["metadata-only"] * 4 + ["stored"] * 3
 
         versions = await p.versions()
-        assert sorted(versions) == ["PMC1001.v1", "PMC1002.v1", "PMC1007.v1"]  # only what the rights allow
-        for number, suffix in ((1001, b"<!-- one -->"), (1002, b"<!-- two -->"), (1007, b"<!-- nc -->")):
+        assert sorted(versions) == [
+            f"PMC{b + 1}.v1",
+            f"PMC{b + 2}.v1",
+            f"PMC{b + 7}.v1",
+        ]  # only what the rights allow
+        for number, suffix in ((b + 1, b"<!-- one -->"), (b + 2, b"<!-- two -->"), (b + 7, b"<!-- nc -->")):
             row = versions[f"PMC{number}.v1"]
             body = await p.stored(row["object_key"])
             assert body == JATS + suffix  # the bytes are in SeaweedFS, under the group's prefix
@@ -165,7 +176,7 @@ def test_authorised_documents_are_stored_and_the_rest_keep_only_what_is_permitte
         metadata = {r["external_id"]: r for r in await p.rows(
             "SELECT * FROM document_metadata WHERE collection_id = $1", p.collection
         )}  # fmt: skip
-        assert sorted(metadata) == ["PMC1003", "PMC1004", "PMC1005", "PMC1006"]
+        assert sorted(metadata) == [f"PMC{b + 3}", f"PMC{b + 4}", f"PMC{b + 5}", f"PMC{b + 6}"]
         assert all(r["notice"] and "PubMed Central" in r["notice"] for r in metadata.values())
         assert all(
             r["source_url"].startswith("https://pmc.ncbi.nlm.nih.gov/articles/") for r in metadata.values()
@@ -174,17 +185,18 @@ def test_authorised_documents_are_stored_and_the_rest_keep_only_what_is_permitte
         decisions = {
             r["external_id"]: r["status"]
             for r in await p.rows("SELECT external_id, status FROM document_rights WHERE source = 'pmc'")
-            if r["external_id"] in {f"PMC{n}" for n in range(1001, 1008)}
+            if r["external_id"] in {f"PMC{n}" for n in range(b + 1, b + 8)}
         }
-        assert decisions["PMC1004"] == "missing"
-        assert decisions["PMC1005"] == "withdrawn"
+        assert decisions[f"PMC{b + 4}"] == "missing"
+        assert decisions[f"PMC{b + 5}"] == "withdrawn"
         jobs = await p.rows(
             "SELECT state, count(*) AS n FROM jobs WHERE payload->>'collection_id' = $1 GROUP BY state",
             str(p.collection),
         )
         assert {r["state"]: r["n"] for r in jobs} == {"succeeded": 7}
 
-    go(services, corpus(), scenario)
+    b = fresh()
+    go(services, corpus(b), scenario)
 
 
 def test_running_it_again_changes_nothing(services: Services) -> None:
@@ -197,13 +209,15 @@ def test_running_it_again_changes_nothing(services: Services) -> None:
         assert await p.drain() == []
         assert await p.versions() == before
 
-    go(services, corpus(), scenario)
+    b = fresh()
+    go(services, corpus(b), scenario)
 
 
 def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdrawal_removes_everything(
     services: Services,
 ) -> None:
-    s3 = corpus()
+    b = fresh()
+    s3 = corpus(b)
 
     async def scenario(p: Pipeline) -> None:
         await p.discover()
@@ -212,13 +226,16 @@ def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdraw
         version_id = (
             await p.rows(
                 "SELECT v.id FROM document_versions v JOIN documents d ON d.id = v.document_id "
-                "WHERE d.collection_id = $1 AND d.external_id = 'PMC1001'",
+                "WHERE d.collection_id = $1 AND d.external_id = $2",
                 p.collection,
+                f"PMC{b + 1}",
             )
         )[0]["id"]
         document_id = (
             await p.rows(
-                "SELECT id FROM documents WHERE collection_id = $1 AND external_id = 'PMC1001'", p.collection
+                "SELECT id FROM documents WHERE collection_id = $1 AND external_id = $2",
+                p.collection,
+                f"PMC{b + 1}",
             )
         )[0]["id"]
         await p.documents.save_chunks(version_id, [Chunk(0, "chunk text")])  # as if parsed
@@ -227,7 +244,7 @@ def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdraw
         # PMC1001 becomes CC BY-NC-ND (keep, do not mine); PMC1002 is retracted.
         s3.articles[0].license_code = "CC BY-NC-ND"
         s3.articles[1].retracted = True
-        result = await p.rights.revalidate(p.source, older_than=timedelta(0))
+        result = await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
         assert (result.checked, result.failed) >= (2, 0)
         assert result.narrowed >= 1
         assert result.withdrawn >= 1
@@ -239,24 +256,26 @@ def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdraw
             0
         ] is None
         after = await p.versions()
-        assert after["PMC1001.v1"]["status"] == "pending"
-        assert await p.stored(after["PMC1001.v1"]["object_key"]) is not None  # ND still allows keeping it
-        assert after["PMC1002.v1"]["status"] == "withdrawn"
-        assert after["PMC1002.v1"]["object_key"] is None
+        assert after[f"PMC{b + 1}.v1"]["status"] == "pending"
+        assert await p.stored(after[f"PMC{b + 1}.v1"]["object_key"]) is not None  # ND still allows keeping it
+        assert after[f"PMC{b + 2}.v1"]["status"] == "withdrawn"
+        assert after[f"PMC{b + 2}.v1"]["object_key"] is None
         assert (
-            await p.stored(versions["PMC1002.v1"]["object_key"]) is None
+            await p.stored(versions[f"PMC{b + 2}.v1"]["object_key"]) is None
         )  # the object is gone from SeaweedFS
-        assert await p.registry.pending() == []  # applied and cleared
+        assert [
+            x for x in await p.registry.pending(10_000) if x.external_id.startswith(f"PMC{b // 100}")
+        ] == []  # applied and cleared
         later_vault = DocumentVault(p.stores, p.documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
         assert (await later_vault.reconcile(p.collection)).missing == ()  # nothing recorded is missing
 
         # The same bytes stored again after the rights return are a new, unprocessed version.
         s3.articles[1].retracted = False
-        refreshed = await p.rights.revalidate(p.source, older_than=timedelta(0))
+        refreshed = await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
         assert refreshed.failed == 0
         await p.discover()
         await p.drain()
-        assert (await p.versions())["PMC1002.v1"]["status"] in {"pending", "withdrawn"}
+        assert (await p.versions())[f"PMC{b + 2}.v1"]["status"] in {"pending", "withdrawn"}
 
     go(services, s3, scenario)
 
@@ -264,28 +283,33 @@ def test_a_licence_that_narrows_removes_what_is_no_longer_allowed_and_a_withdraw
 def test_a_failure_removing_content_leaves_the_work_pending_and_it_finishes_after_a_restart(
     services: Services,
 ) -> None:
-    s3 = corpus()
+    b = fresh()
+    s3 = corpus(b)
 
     async def scenario(p: Pipeline) -> None:
         await p.discover()
         await p.drain()
         s3.articles[1].retracted = True
         p.stores.arm = ("red", StoreRole.MAINTENANCE, "delete", 0)  # the object store fails the deletion
-        with pytest.raises(DependencyUnavailableError):
-            await p.rights.revalidate(p.source, older_than=timedelta(0))
-        waiting = [x for x in await p.registry.pending() if x.external_id == "PMC1002"]
+        result = await p.rights.revalidate(p.source, older_than=timedelta(0), limit=10_000)
+        assert result.failed >= 1  # counted, not hidden, and not fatal to the others
+        waiting = [x for x in await p.registry.pending(10_000) if x.external_id == f"PMC{b + 2}"]
         assert waiting
         assert Action.DELETE_STORED_CONTENT in waiting[0].actions
-        record = (await p.versions())["PMC1002.v1"]
-        assert record["object_key"] is None  # the record let go first, so nothing points at a missing object
+        record = (await p.versions())[f"PMC{b + 2}.v1"]
+        assert record["status"] == "withdrawn"  # hidden at once, whatever happens to the deletion
+        assert record["object_key"] is not None  # but the object is remembered until it is really deleted
+        assert await p.stored(record["object_key"]) is not None  # the failed deletion left it in storage
 
         p.stores.arm = None
         assert await p.rights.finish_pending() >= 1  # a new process finishes what was recorded
-        assert [x for x in await p.registry.pending() if x.external_id == "PMC1002"] == []
-        # Either the sink deleted the object or reconciliation will: it is unreferenced and not "missing".
+        assert [x for x in await p.registry.pending(10_000) if x.external_id == f"PMC{b + 2}"] == []
+        after = (await p.versions())[f"PMC{b + 2}.v1"]
+        assert after["object_key"] is None  # released only now
+        assert await p.stored(record["object_key"]) is None  # and the content is really gone from SeaweedFS
         later_vault = DocumentVault(p.stores, p.documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
-        result = await later_vault.reconcile(p.collection)
-        assert result.missing == ()
+        reconciled = await later_vault.reconcile(p.collection)
+        assert reconciled.missing == ()
 
     go(services, s3, scenario, flaky=True)
 
@@ -301,7 +325,8 @@ def test_a_worker_that_dies_holding_a_job_loses_nothing_and_stores_nothing_twice
         assert len(await p.versions()) == 3
         assert len(await p.rows("SELECT 1 FROM documents WHERE collection_id = $1", p.collection)) == 3
 
-    go(services, corpus(), scenario)
+    b = fresh()
+    go(services, corpus(b), scenario)
 
 
 def test_several_workers_at_once_process_every_job_exactly_once(services: Services) -> None:
@@ -316,7 +341,8 @@ def test_several_workers_at_once_process_every_job_exactly_once(services: Servic
         assert sorted(o for r in results for o in r) == ["metadata-only"] * 4 + ["stored"] * 3
         assert len(await p.versions()) == 3
 
-    go(services, corpus(), scenario)
+    b = fresh()
+    go(services, corpus(b), scenario)
 
 
 def test_storage_is_unavailable_means_the_job_is_retried_not_lost_and_not_recorded(
@@ -335,4 +361,5 @@ def test_storage_is_unavailable_means_the_job_is_retried_not_lost_and_not_record
             await p.drain()
         assert len(await p.versions()) == 3
 
-    go(services, corpus(), scenario, flaky=True)
+    b = fresh()
+    go(services, corpus(b), scenario, flaky=True)
