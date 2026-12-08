@@ -316,15 +316,20 @@ class DocumentStore:
         It occupies one of the connections reserved for locks while held.
         """
         async with self._database.lock_transaction() as connection:
-            if exclusive:
-                if not await connection.fetchval(
-                    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", str(collection_id)
-                ):
-                    raise ConflictError("the collection is in use")
-            else:
-                await connection.execute(
-                    "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", str(collection_id)
-                )
+            # This runs in the body of lock_transaction, which passes the work's errors through
+            # unchanged, so a failure of the database here must be translated here.
+            try:
+                if exclusive:
+                    if not await connection.fetchval(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", str(collection_id)
+                    ):
+                        raise ConflictError("the collection is in use")
+                else:
+                    await connection.execute(
+                        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", str(collection_id)
+                    )
+            except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+                raise DependencyUnavailableError("the storage lock could not be taken") from error
 
             async def still_held() -> None:
                 # The lock lives exactly as long as this transaction's connection.
