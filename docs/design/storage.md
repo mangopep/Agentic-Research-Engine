@@ -91,15 +91,23 @@ The two cannot share a transaction. Content is written first and recorded second
 
 ## Reconciliation
 
-Per collection, under an exclusive lock, so no save is between its two steps:
+Per collection. Slow work happens without any lock; deletion holds only the locks of the objects it deletes ([ADR 0015](../adr/0015-reconciliation-without-pausing-saves.md)):
 
 1. Discard unfinished uploads older than the grace period (24 hours).
-2. Remove objects uploaded before the grace period that no live document, and no document deleted within it, refers to.
-3. Report recorded keys of live documents that have no object.
+2. Find objects uploaded before the grace period that no live document, and no document deleted within it, refers to.
+3. Delete those, in batches of 500, each batch under the collection lock **held shared** and the **lock of every object in it that is free**. A save holds its object's lock from the moment the content's name is known until its record exists, so an object whose lock cannot be taken is being saved and is left for the next pass. For the rest the records are read again with the locks held, and only objects still unused are deleted.
+4. Report recorded keys of live documents that have no object.
+5. If a reassignment left a group behind, finish that cleanup. This alone still needs the collection to itself (exclusive lock, with the request described below).
 
-Before each deletion it confirms the lock is still held and reads the object's time again, so a lost database connection or a repeated upload stops the removal. This narrows the window between check and delete to one call; it cannot close it.
+Deletion keeps no record of intent: each pass derives what to delete from the listing and the records, so a crash at any point leaves either the object (found again) or no object. A failed deletion raises and is never reported as done. Saves of other content never wait for a deletion, which is the point of the design; a save of the same content waits for one object's deletion, bounded by 30 s, and then fails as retryable.
 
-### A collection that is written all the time
+**Status.** Implemented and covered by contract tests with every interruption point (a record that appears after the first read, an object whose lock is held, a failed delete, a lost lock, large collections in batches). The real-service race test (`test_reconcile_races.py`) and the unchanged starvation and latency trial have **not been run** on this design yet; the table below is the evidence for the superseded design.
+
+### First design (superseded): the exclusive lock while deleting
+
+Under an exclusive lock, so that no save is between its two steps, with a read of the object's time before each deletion. That narrowed the window between check and delete to one call but could not close it, and it held saves back.
+
+#### A collection that is written all the time
 
 Without help, a collection that is always being saved to is never free when reconciliation tries, so it is skipped every time. Measured on real services with five writers (the number of lock connections): the plain attempt found the collection busy **20 times out of 20**.
 
@@ -114,7 +122,7 @@ Trial (`tests/integration/test_reconcile_priority.py`, criteria fixed before the
 | p95 save latency for saves during a request | at most 2 times the steady p95 | **not met**: 118 ms against a steady 24.5 ms (5 times) |
 | Acknowledged saves intact, nothing recorded missing | yes | met |
 
-The first design had a p95 of 334 ms. Moving listing outside the lock, giving maintenance its own connections, waiting for the request lock instead of trying it once and deleting in one call brought it to 118 ms, and the remaining pause is the drain of in-flight saves plus the lock round trips and the batch delete. The latency target is **not met and the threshold is not changed**. Closing the gap needs a different design (for example recording objects to delete and deleting them without holding saves back), which is M05 work.
+The first design had a p95 of 334 ms. Moving listing outside the lock, giving maintenance its own connections, waiting for the request lock instead of trying it once and deleting in one call brought it to 118 ms, and the remaining pause is the drain of in-flight saves plus the lock round trips and the batch delete. The latency target is **not met and the threshold is not changed**. Closing the gap needed a different design, which is ADR 0015 (per-object locks instead of recorded deletion intents; both were evaluated there).
 
 The exclusive lock never waits: a collection in use is skipped and checked next time. One failing collection does not stop the others. Saves hold their lock on one of five database connections kept for locks, so at most five run at once in a process; others wait up to the connect timeout and then fail as retryable.
 
