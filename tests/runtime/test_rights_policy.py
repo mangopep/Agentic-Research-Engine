@@ -398,7 +398,8 @@ def test_a_source_notice_travels_with_every_decision_and_survives_storage() -> N
     assert decision.notice is not None
     assert "Not endorsed by NLM" in decision.notice
     assert decision_from_dict(json.loads(json.dumps(decision_to_dict(decision)))) == decision
-    assert RightsPolicy().evaluate(evidence(f"{CC}by/4.0/"), NOW).notice is None  # arXiv requires none
+    arxiv = RightsPolicy().evaluate(evidence(f"{CC}by/4.0/"), NOW)
+    assert arxiv.notice == "Thank you to arXiv for use of its open access interoperability."
 
 
 def test_the_notice_is_kept_when_an_arrangement_is_recorded_and_changes_the_fingerprint_if_it_changes() -> (

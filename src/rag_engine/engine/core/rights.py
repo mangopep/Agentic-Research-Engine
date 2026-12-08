@@ -269,6 +269,9 @@ ARXIV_TERMS = SourceTerms(
     metadata_licence="creativecommons.org/publicdomain/zero/1.0",  # CC0, per the terms of use
     full_content="arrangement-required",  # "not permitted except by special arrangement"
     link_back_required=True,  # "links to download full-text should point back to arXiv.org"
+    # The API page asks every product that uses arXiv data to show this statement, and not to brand
+    # itself with arXiv's names or imply endorsement.
+    notice="Thank you to arXiv for use of its open access interoperability.",
 )
 
 

@@ -30,6 +30,13 @@ Rights are a provider-independent layer in the engine core (`engine/core/rights.
 - The licence table and its interpretation are data with a version. They are an engineering default, not legal advice, and must be reviewed by whoever is responsible for the deployment. Changing them changes the policy version and makes stored decisions be verified again.
 - Metadata under CC0 is retained after a withdrawal, as arXiv keeps withdrawn papers' records; content is not.
 
+## Addendum, 8 December 2026: retraction, withdrawal and further uses
+
+- **Retraction is not withdrawal.** A retraction is a scientific judgement and leaves the licence as it was. The decision keeps the work's rights, marks it `retracted` and carries a warning to show wherever it is shown. Embedding, indexing, quotation and redistribution are denied, so a retracted work is kept out of retrieval and answers, while download, storage and extraction stay allowed for controlled historical access and audit. A retraction found later deletes nothing stored: it removes embeddings and index entries, stops quoting, and records `mark-retracted`. A **withdrawal** (the source removed the document, or its rights ended) removes the stored content, extracted text and everything derived from it, and keeps only what the policy still allows, such as metadata and the link.
+- **External model providers and training are separate uses** (`external-processing`, `train`). A licence that does not mention them does not grant them: only a CC0 dedication does. Every other licence denies both with its reason, and so does any evidence that is missing, malformed, conflicting, withdrawn or retracted. Allowing them for another licence needs a recorded decision and a policy version change; it is not a setting a user can flip.
+- **Source terms cannot be overridden.** The source layer is applied before the licence, so no licence and no operator setting lifts a source's restriction, except the recorded arrangement the source's own terms provide for.
+- **Profiles.** The only profile today is the deployment's declared use: a commercial deployment also requires the commercial right. A separate non-commercial research profile is not built; it would be a second set of required uses over the same evidence and the same table, and is added when a requirement exists.
+
 ## Limits
 
 - arXiv does not state how a withdrawn paper appears in OAI-PMH. Only a record whose header says it is deleted is treated as withdrawn. A withdrawal expressed another way is not detected until the licence evidence changes.
