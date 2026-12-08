@@ -180,7 +180,7 @@ def test_reconciling_removes_only_old_unused_objects_and_reports_missing_ones() 
     result = asyncio.run(vault.reconcile(COLLECTION))
     assert (result.removed, result.missing) == ((old,), (lost,))
     assert set(records.objects) == {recent, used}
-    assert records.events[:3] == ["lock exclusive", "resolve maint", "discard before 2026-01-09"]
+    assert records.events[:3] == ["resolve maint", "lock exclusive", "discard before 2026-01-09"]
 
 
 def test_a_failed_record_leaves_an_unused_object_that_is_later_removed() -> None:

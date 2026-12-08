@@ -111,30 +111,35 @@ class DocumentVault:
 
     async def _reconcile_locked(self, collection_id: UUID, grace: timedelta) -> Reconciliation:
         removed: list[str] = []
+        cutoff = self._now() - grace
+        store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
+        # Listing is the slow part and needs no lock: it only finds candidates. Saves are held up
+        # only for the judging below, which is short however large the collection is.
+        present = {stored.ref.key: stored async for stored in store.list(collection_id)}
         # Exclusive, so that no save is between its two steps while objects are judged unused.
         async with self._registry.collection_lock(collection_id, exclusive=True) as still_held:
-            cutoff = self._now() - grace
-            store = await self._stores.for_collection(collection_id, StoreRole.MAINTENANCE)
             live = await self._registry.referenced_object_keys(collection_id)
             # A deleted document keeps its content for the grace period, counted from deletion.
             retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
             await still_held()
             discarded = await store.discard_partial_uploads(collection_id, cutoff)
-            present: set[str] = set()
-            async for stored in store.list(collection_id):
-                key = stored.ref.key
-                present.add(key)
+            for key, stored in present.items():
                 if key in retained or stored.modified_at > cutoff:
                     continue
-                # If the lock was lost, a save may have run since the references were read.
+                # The listing is older than the lock: look again before deleting anything.
                 await still_held()
                 current = await store.stat(stored.ref)
                 if current is None or current.modified_at > cutoff:
                     continue
                 await store.delete(stored.ref)
                 removed.append(key)
+            # A recorded key the listing did not show may belong to a save that finished since.
+            missing = []
+            for key in sorted(live - present.keys()):
+                if await store.stat(ObjectRef(collection_id, key.rsplit("/", 1)[1])) is None:
+                    missing.append(key)
             await self._finish_cleanup(collection_id, "reconcile", still_held)
-        return Reconciliation(tuple(sorted(removed)), tuple(sorted(live - present)), discarded)
+        return Reconciliation(tuple(sorted(removed)), tuple(missing), discarded)
 
     async def reassign(self, collection_id: UUID, group: str, actor: str) -> None:
         """Move the collection's objects to another trust group. Safe to repeat after a failure.
