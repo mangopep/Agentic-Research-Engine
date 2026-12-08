@@ -134,6 +134,7 @@ class IngestionHandler:
                     observed_at=stream.observed_at,
                     title=work.title,
                     object_key=stored.key,
+                    source_revision=work.revision,
                 )
 
             await self._vault.save(work.collection_id, stream, describe)

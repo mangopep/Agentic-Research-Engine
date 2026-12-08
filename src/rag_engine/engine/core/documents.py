@@ -21,6 +21,7 @@ class NewVersion:
     observed_at: datetime
     title: str = ""
     object_key: str | None = None
+    source_revision: str | None = None  # the source's own label (v2), which the hash does not tell
 
 
 @dataclass(frozen=True)
