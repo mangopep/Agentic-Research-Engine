@@ -104,3 +104,20 @@ def test_a_name_or_key_that_could_alter_the_file_stops_the_start(
     done = start(directory, tmp_path / "identities.json", directory / "groups")
     assert done.returncode != 0
     assert not (tmp_path / "identities.json").exists()
+
+
+def test_profiling_is_off_unless_asked_for(tmp_path: Path) -> None:
+    create(tmp_path / "secrets")
+    quiet = start(tmp_path / "secrets", tmp_path / "identities.json")
+    assert quiet.returncode == 0, quiet.stderr
+    assert "-debug" not in quiet.stdout
+    environment = os.environ | {
+        "GROUPS_DIR": str(tmp_path / "secrets" / "groups"),
+        "SECRETS_DIR": str(tmp_path / "secrets"),
+        "IDENTITIES_FILE": str(tmp_path / "identities.json"),
+        "WEED": "/bin/echo",
+        "WEED_PROFILE": "1",
+    }
+    asked = subprocess.run(["/bin/sh", str(SCRIPT)], env=environment, capture_output=True, text=True)
+    assert asked.returncode == 0, asked.stderr
+    assert "-debug -debug.port=6060" in asked.stdout
