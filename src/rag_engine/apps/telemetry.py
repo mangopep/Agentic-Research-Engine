@@ -45,6 +45,21 @@ class Telemetry:
         self._reconcile_age = meter.create_gauge("rag.storage.reconcile.age", unit="s")
         self._retries = meter.create_counter("rag.storage.retries")
         self._capacity = meter.create_gauge("rag.storage.capacity")
+        self._source_requests = meter.create_counter("rag.source.requests")
+        self._source_request_seconds = meter.create_histogram(
+            "rag.source.request.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._source_retries = meter.create_counter("rag.source.retries")
+        self._source_limited = meter.create_counter("rag.source.rate_limited")
+        self._source_documents = meter.create_counter("rag.source.documents")
+        self._source_discovery = meter.create_histogram(
+            "rag.source.discovery.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._source_bytes = meter.create_counter("rag.source.downloaded", unit="By")
+        self._source_download = meter.create_histogram(
+            "rag.source.download.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._source_checkpoint_age = meter.create_gauge("rag.source.checkpoint.age", unit="s")
 
     def start_span(self, name: str) -> trace.Span:
         """A span the caller ends. It is not made current."""
@@ -93,6 +108,34 @@ class Telemetry:
         ):
             self._reconciled.set(value, {"result": name})
         self._reconcile_age.set(age_seconds)
+
+    # Sources. Labels are the source name and a few fixed words, never identifiers or URLs.
+    def source_request(self, source: str, kind: str, status_class: str, seconds: float) -> None:
+        self._source_requests.add(1, {"source": source, "kind": kind, "status_class": status_class})
+        self._source_request_seconds.record(seconds, {"source": source, "kind": kind})
+
+    def source_retry(self, source: str, kind: str, reason: str) -> None:
+        self._source_retries.add(1, {"source": source, "kind": kind, "reason": reason})
+
+    def source_rate_limited(self, source: str, kind: str) -> None:
+        self._source_limited.add(1, {"source": source, "kind": kind})
+
+    def source_discovery(
+        self, source: str, outcome: str, seconds: float, yielded: int, duplicates: int, rejected: int
+    ) -> None:
+        self._source_discovery.record(seconds, {"source": source, "outcome": outcome})
+        for result, count in (("yielded", yielded), ("duplicate", duplicates), ("rejected", rejected)):
+            if count:
+                self._source_documents.add(count, {"source": source, "result": result})
+
+    def source_download(self, source: str, outcome: str, seconds: float, size: int) -> None:
+        self._source_download.record(seconds, {"source": source, "outcome": outcome})
+        if size:
+            self._source_bytes.add(size, {"source": source})
+
+    def source_checkpoint_age(self, source: str, seconds: float) -> None:
+        """For the orchestrator, which knows when a checkpoint was last stored."""
+        self._source_checkpoint_age.set(seconds, {"source": source})
 
     async def check(self, dependency: runtime.Dependency) -> None:
         """Check a dependency and record whether it answered."""

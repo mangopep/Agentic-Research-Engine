@@ -1,7 +1,7 @@
 # Ingestion
 
 !!! info "Status: partly implemented"
-    Only the source interface and the local directory source exist. Nothing calls them yet. Everything else is target design, and its numbers are starting points, not measured results.
+    The source contracts, the local directory source and the arXiv source (discovery, metadata, secure streaming download) exist and are tested. Nothing calls them yet: orchestration is the next milestone. Everything else is target design, and its numbers are starting points, not measured results.
 
 ## Sources, implemented
 
@@ -15,6 +15,139 @@ A source lists documents, then reads one at a time (`engine/core/sources.py`). T
 | More files than the limit, or an unreadable folder, is an error | A partial list would look like deletions |
 
 Hidden files are ignored. Each read records when it happened, which orders document versions.
+
+## Source contracts
+
+Defined in `engine/core/sources.py`; the reasoning is in [decision record 0012](../adr/0012-source-adapter-contracts.md). A source implements the capabilities it can do meaningfully.
+
+| Capability | Operation | Local directory | arXiv |
+|---|---|---|---|
+| `DocumentSource` | `discover()`, `fetch(id)` whole | yes | no |
+| `IncrementalSource` | `discover_since(checkpoint) -> Discovery` | no | yes |
+| `StreamingSource` | `open(id, revision) -> DocumentDownload` | no | yes |
+
+A `Discovery` yields `DocumentRef`s. Only after the last one has been read does it give a `checkpoint` and a `report` (yielded, duplicates, rejected records with reasons, truncated). Asking earlier raises, so an interrupted run advances nothing. The orchestrator stores the checkpoint after the references are recorded or handed off; recording a revision twice must change nothing.
+
+## arXiv
+
+### Rules from the official terms and manual (read 8 December 2026)
+
+| Rule | How the adapter follows it |
+|---|---|
+| At most one request every 3 seconds and one connection at a time, for all of an operator's machines | One request line per process with 3 s spacing, shared by API and PDF calls. Several processes need one shared limiter (scheduler) |
+| Error answers are Atom feeds, sometimes with status 200 | An error feed raises `DependencyFailedError`; it is never an empty result |
+| Paging in slices of at most 2,000, at most 30,000 results per query | `page_size` is limited to 2,000, a backfill window larger than 30,000 is refused |
+| One date filter, `submittedDate`; `lastUpdatedDate` can only be sorted on | Two modes, below |
+| New articles appear in the API after midnight; no need to query more than once a day | Overlap of one day by default; schedule at most daily |
+| The API states no licence; the default is arXiv's non-exclusive licence, others are in OAI-PMH | `license` is recorded as missing (`None`), never guessed |
+| Metadata is CC0; storing and serving e-prints needs the holder's permission or a licence that allows it | **Open decision, below** |
+| Contact arXiv before exceeding the limits | No bulk or parallel download is implemented |
+
+Not stated on the pages read, so verified by the live run or assumed conservatively: HTTPS support (assumed, same host), redirect behaviour (followed only within the allow-list, 3 hops), User-Agent (sent, generic), an empty-result example (a feed with zero results is valid), PDF-specific limits (the same 3 s rule is applied).
+
+### Discovery
+
+```mermaid
+sequenceDiagram
+    participant O as Orchestrator (M04)
+    participant S as ArxivSource
+    participant C as ArxivClient
+    participant A as arXiv API
+    O->>S: discover_since(checkpoint)
+    loop each page until the old end, the limit or the end of results
+        S->>C: get_bytes(query, start, sort)
+        C->>A: GET (after the 3 s line)
+        A-->>C: Atom page
+        C-->>S: bytes
+        S->>S: parse, reject bad records with reasons, drop repeats
+        S-->>O: DocumentRef (id, revision, metadata)
+    end
+    O->>O: record references and jobs
+    O->>S: checkpoint, report
+    O->>O: store checkpoint
+```
+
+| Mode | Chosen by | Order | Checkpoint | Why |
+|---|---|---|---|---|
+| Incremental | no `submitted_from` | `lastUpdatedDate` descending, stop at the watermark minus the overlap | Newest revision time seen | Finds new papers and new revisions of old ones |
+| Backfill | `submitted_from` (and `submitted_to`) | `submittedDate` ascending inside the window | Latest submission seen | New papers fall outside the window, so paging is stable and resumable |
+
+- **Pagination drift.** Newest first, a paper that arrives during a run pushes older ones down a page. That repeats records, never skips one; repeats are removed by (identifier, version) and counted.
+- **Boundary.** The watermark comparison is inclusive and the overlap re-reads a day, so a revision made at the same minute or shown late is not missed.
+- **A cut-short run does not claim what it did not see.** If `max_documents` is reached before the old end, an incremental run keeps its starting checkpoint. A first run has nothing before it: it records the newest slice and reports `truncated`; history is for backfill. A backfill run advances to the last submission it yielded, which is safe because it reads oldest first.
+- **Upstream faults are faults.** An empty or short page while the feed says more exist raises a retryable error. A checkpoint of a different query is not used (the run starts over, which re-reads more and misses nothing). A damaged checkpoint is refused.
+- **Records.** A record without a versioned arXiv identifier, title, authors or valid UTC dates is rejected with its reason and counted in the report. It is not dropped silently and not repaired by guessing.
+
+### Metadata kept with each reference
+
+Identifier and revision, title, abstract (missing is `None`, present and empty is `""`), authors, categories, primary category, first-submission time, this revision's time, abstract-page URL, PDF URL, DOI, journal reference, comment, discovery time. `license` is `None` because the API does not say.
+
+### Download
+
+```mermaid
+sequenceDiagram
+    participant O as Orchestrator
+    participant S as ArxivSource
+    participant C as ArxivClient
+    participant P as arxiv.org
+    O->>S: open(id, revision)
+    S->>S: validate id and revision, build the URL from them
+    S->>C: stream(url)
+    C->>C: UrlPolicy, 3 s line, resolve and check addresses
+    C->>P: GET over TLS (certificate verified)
+    P-->>C: headers
+    S->>S: media type, declared size within limit
+    S-->>O: PdfDownload
+    loop pieces
+        P-->>O: bytes (signature, size limit, SHA-256 as they pass)
+    end
+    O->>O: compare length announced with length received
+```
+
+- The URL is built from the validated identifier and revision, never taken from the feed.
+- Every URL, and every redirect target, must be https on an allowed host (`arxiv.org`, `export.arxiv.org`) and the default port, without credentials. At most 3 redirects.
+- The client resolves the name itself, refuses the request if any answer is loopback, private, link-local (including the cloud metadata address), multicast or reserved, including IPv4-mapped and 6to4 forms, and connects to the address it checked. A name that changes its answer afterwards gains nothing. TLS verification stays against the original name.
+- Content type must be `application/pdf`, the first five bytes `%PDF-` (also across tiny pieces), the declared size within `max_pdf_bytes`, and the received size within it while streaming. A shorter body than announced raises `IntegrityError` at the end.
+- Nothing is written to disk by the adapter. The bytes are untrusted and are not parsed here; extraction belongs to a later milestone.
+- A download holds the one request line until it is closed. Use `async with`.
+
+### Failure behaviour
+
+| Failure | Result |
+|---|---|
+| 429, or 503 with Retry-After | `RateLimitedError` with the wait; the client waits only if it fits the deadline, never earlier than asked |
+| 408, 425, 5xx, network error, truncated or malformed feed | Retry with exponential backoff and full jitter, at most 4 attempts, within a 120 s deadline per call |
+| 403 | Permanent. arXiv treats continued requests after 403 as an attack: stop and check the policy |
+| 404, other 4xx, error feed | Permanent, not retried |
+| Certificate that does not verify | Permanent, nothing is sent |
+| Redirect or URL outside the policy | `ForbiddenDestinationError`, nothing is sent |
+| Oversized, wrong type, not a PDF | Refused; the transfer is cut off |
+| Retries after the first body byte | None: the consumer restarts the download |
+| Cancellation | The request line and the connection are released |
+
+### Configuration
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `categories`, `search` | none, one required | Query: categories joined by OR, then ANDed with the expression |
+| `submitted_from`, `submitted_to` | none | Backfill window (UTC); setting `submitted_from` selects backfill |
+| `page_size` | 100 | 1 to 2,000 |
+| `max_documents` | 1,000 | Per run, 1 to 30,000 |
+| `overlap`, `backfill_overlap` | 1 day, 1 hour | Re-read before the checkpoint |
+| `max_pdf_bytes` | 100 MiB | Per document |
+| `min_interval_seconds` | 3 | arXiv's published limit |
+| `connect_timeout`, `read_timeout`, `deadline` | 10 s, 30 s, 120 s | Per call |
+| `attempts`, `backoff_base`, `backoff_cap` | 4, 3 s, 60 s | Retry budget |
+
+These are constructor arguments of `ArxivConfig` and `ClientConfig`. Wiring them into `RAG_*` settings belongs to the orchestration milestone.
+
+### Open decision: storing arXiv PDFs
+
+arXiv's terms forbid storing and serving e-prints unless the copyright holder or the paper's licence allows it. The API does not state the licence. An ingestion that stores PDFs for retrieval therefore needs a policy: store only papers whose licence permits it (needs the OAI-PMH licence field, not implemented), store for private internal use only, or index without keeping the PDF. This is for the owner to decide before the ingestion milestone stores any arXiv PDF.
+
+### Not covered by this milestone
+
+Orchestration, storing and registering versions, jobs, scheduling, shared rate limiting across processes, licence lookup, PDF parsing, OCR and cleaning. Interfaces for them are the contracts above.
 
 ## Pipeline
 
