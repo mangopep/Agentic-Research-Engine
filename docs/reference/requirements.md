@@ -14,9 +14,9 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | REQ-03 | Object storage | Provider-independent streaming storage with checksums, encryption, versioning, access control, orphan recovery | Real-service tests for transfer, integrity, outage, access and reconciliation; scanned image; encryption at rest and in transit; per-trust-group keys, rotation, revocation and reassignment | Partial |
 | REQ-04 | Source adapters | arXiv, local documents, extensible interface, provenance and licence | Each adapter passes one contract test; provenance and licence recorded | Partial: contracts, local, arXiv (content denied without an arrangement) and PMC adapters done; licence per document recorded for both |
 | REQ-05 | Data ingestion | Discovery, download, deduplication, incremental updates, checkpoints | Re-running creates no duplicates; resumes from checkpoint | Partial: discovery, atomic checkpoint, rights-gated job handler built; real-service run and the later stages open |
-| REQ-06 | Airflow | Scheduled ingestion, backfills, DAG versioning, retries, monitoring; reconciliation that cannot starve under continuous writes | DAG runs, backfills and retries safely; the reconciliation trial in `docs/design/ingestion.md` passes | Open |
-| REQ-07 | Document extraction | Docling, OCR fallback, tables, sections, page numbers, isolation | Fixture PDFs yield text with pages; hostile files bounded | Open |
-| REQ-08 | Data cleaning | Normalisation, noise removal, quality checks | Malformed content rejected with reason | Open |
+| REQ-06 | Airflow | Scheduled ingestion, backfills, DAG versioning, retries, monitoring; reconciliation that cannot starve under continuous writes | DAG runs, backfills and retries safely; the reconciliation trial in `docs/design/ingestion.md` passes | Partial: isolated Airflow 3 Compose profile, thin DAGs, durable task failure records, operations gauges and alert rules implemented; live scheduler acceptance and reconciliation latency/race trials pending |
+| REQ-07 | Document extraction | JATS, PDF, OCR fallback, tables, sections, page numbers, isolation | Human-reviewed scientific fixtures meet the versioned extraction thresholds; hostile files bounded | Open |
+| REQ-08 | Data cleaning | Meaning-preserving normalisation, noise removal, quality checks | Malformed content rejected with reason and scientific values preserved | Open |
 | REQ-09 | Chunking | Token-aware, section-aware, overlap, metadata, stable IDs | Token limits hold; same input gives same IDs | Partial: implemented and tested on constructed, random and one JATS document ([design](../design/chunking.md)); real-document and model-tokenizer checks pending |
 | REQ-10 | Data lifecycle | Updates, retention, deletion, reprocessing, history, reconciliation | Deleted content leaves every store; history kept | Partial |
 
@@ -77,11 +77,11 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | ID | Area | Requirement | Accepted when | Status |
 |---|---|---|---|---|
 | REQ-43 | Logging | Structured, correlated, redacted | Secrets never logged | Done |
-| REQ-44 | Metrics | Latency, throughput, queue, errors, resources | Metrics asserted | Partial |
+| REQ-44 | Metrics | Latency, throughput, queue, errors, resources | Metrics asserted | Partial: source, storage, reconciliation, queue, failure-age, rights-backlog and checkpoint-age metrics implemented; Airflow-native task timing/retry/scheduling-delay and resource metrics remain open |
 | REQ-45 | Tracing | OpenTelemetry across services | Trace spans services | Partial |
 | REQ-46 | AI observability | Langfuse, model calls, prompts, tokens, retrieval | Trace per answer | Open |
 | REQ-47 | Dashboards | Health, AI quality, ingestion | Panels show data | Partial |
-| REQ-48 | Alerting | Failures, backlog, latency, errors, exhaustion | Alerts fire in test | Partial |
+| REQ-48 | Alerting | Failures, backlog, latency, errors, exhaustion | Alerts fire in test | Partial: Prometheus rules now cover unresolved task failures, dead jobs, pending rights actions, stale checkpoints and failed reconciliation; runtime firing/clearing and notification delivery remain unverified/not configured |
 | REQ-49 | Evaluation datasets | Golden, adversarial, provenance | Versioned dataset | Open |
 | REQ-50 | Retrieval evaluation | Precision, recall, MRR, nDCG | Reproducible report | Open |
 | REQ-51 | Answer evaluation | Correctness, groundedness, abstention | Reproducible report | Open |
@@ -125,7 +125,7 @@ Capabilities found during design that the groups above do not name.
 | REQ-62 | Research safety | Retraction warnings, claim-level evidence, abstention, medical research safety | Open |
 | REQ-63 | Storage memory stability | The object store's own memory does not grow under sustained load and stays below 80 percent of its limit | Met with `GOMEMLIMIT=640MiB`: six phases, 37,702 objects, 21.4 GiB within configured capacity, no refusal, own memory peak 546 MiB (53 percent), no growth, no kill (12 December 2026). The same workload without the heap limit failed the growth criterion, so the limit is applied in `compose.yaml` ([evidence](../design/storage.md#memory-under-sustained-load)). One node and one object mix; alerting on the store's own memory is open under REQ-68 |
 | REQ-64 | Encryption completeness | Master key rotation; metadata, gRPC, PostgreSQL, backups and spool files encrypted | Open |
-| REQ-65 | Access isolation | Trust-group isolation done; tenant isolation, per-collection keys, operator separation | Partial |
+| REQ-65 | Access isolation | Trust-group isolation done; tenant isolation, per-collection keys, operator separation | Partial: trust-group roles, revocation and reassignment implemented; tenant isolation and per-collection keys are not claimed |
 | REQ-66 | Backup automation | Scheduled, encrypted backups with retention; restore replays pending rights remediation | Open: manual backup and restore done |
 | REQ-67 | Distributed deployment | Replicated, multi-node storage and cloud services | Open: single node only |
 | REQ-68 | Storage observability | Alert delivery, rendered dashboards, own-memory alerts | Partial: metrics, traces, panels and alerts verified, including capacity alerts; delivery and memory alerts open |

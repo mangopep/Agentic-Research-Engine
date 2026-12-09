@@ -1,7 +1,7 @@
 # Observability
 
 !!! info "Status: partly implemented"
-    The API and worker emit JSON logs, HTTP and dependency metrics and request traces, with a collector, Prometheus, Grafana and alerts in an optional Compose profile, and Jaeger in a separate opt-in profile ([runbooks](runbooks.md)). Model, retrieval, job and agent signals do not exist, and neither does log collection, Langfuse or alert notification. Grafana is AGPL-3.0 software, run unmodified from its own image and not distributed with this project.
+    The API and worker emit JSON logs, HTTP, source, storage and operations metrics, and request traces, with a collector, Prometheus, Grafana and alert rules in an optional Compose profile, and Jaeger in a separate opt-in profile ([runbooks](runbooks.md)). Durable job/backlog and scheduler-failure gauges are implemented. Model and retrieval signals, log collection, Langfuse, Airflow-native scheduler metrics and alert notification delivery remain open. Grafana is AGPL-3.0 software, run unmodified from its own image and not distributed with this project.
 
 ## Logging, implemented
 
@@ -50,6 +50,13 @@ Telemetry is optional at run time. If the collector is unavailable, requests con
 | Logs | JSON lines: time, level, event, request or job ID, trace ID, error type |
 | Metrics | Request rate, errors, latency; queue depth and oldest job age; job outcomes; model latency and tokens; degraded and insufficient-evidence rates |
 | Traces | One span per stage: retrieval, store check, model call, tool call, agent step |
+
+The worker periodically publishes durable operations state: open Airflow task failures and their age,
+job counts by state, oldest due queued-job age, pending rights actions, source checkpoint ages and
+the latest storage reconciliation result. Prometheus alerts cover open task failures, dead jobs,
+pending rights actions, stale checkpoints, failed reconciliation, missing objects and dependency or
+storage failures. Alerts are visible in Prometheus and Grafana; without an Alertmanager receiver they
+do not notify an operator.
 
 Metric labels have bounded values. Never use user, document or request IDs as labels.
 

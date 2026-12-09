@@ -69,6 +69,46 @@ If PostgreSQL runs but authentication fails, the password file no longer matches
 
 The concurrency limit is reached. Check for slow requests first; they hold slots. Raise `RAG_LIMITS__MAX_CONCURRENT_REQUESTS` only if the host has spare capacity.
 
+## Scheduled task failure open
+
+Airflow reported a failed task, and a later successful run has not cleared the record.
+
+1. In Airflow, inspect the DAG run and task log. The application stores only DAG, task and run identifiers, try number, correlation ID and a short reason code; it does not store task output.
+2. Check `docker compose --profile airflow logs airflow-scheduler airflow-dag-processor airflow-api-server` and the matching application logs.
+3. Fix the dependency or source error, then rerun the task or DAG. A successful callback resolves the open failure. If the callback itself failed, verify the durable record from PostgreSQL before clearing anything.
+
+## Ingestion jobs exhausted
+
+One or more durable jobs are in the `dead` state.
+
+1. Inspect the worker logs and the job's recorded error code and attempt count in PostgreSQL.
+2. Fix the underlying condition before requeueing. Do not reset attempt counts or change the idempotency key.
+3. Keep the job in `dead` until the cause and a safe recovery are established. There is no operator requeue command yet; never edit attempt counts or job state by hand.
+
+## Rights remediation pending
+
+A rights change has durable actions that have not been applied downstream.
+
+1. Follow [rights narrowed or document withdrawn](#rights-narrowed-or-document-withdrawn).
+2. Restore the failing sink, then run the `rights_and_reconcile` DAG or `ingest revalidate` for the affected source.
+3. Confirm `pending_actions` is empty. Do not clear it manually.
+
+## Source checkpoint stale
+
+A PMC or arXiv checkpoint is more than 48 hours old, which exceeds the daily schedule plus one missed run.
+
+1. Inspect the corresponding DAG's latest run and scheduler health.
+2. Check source rate-limit errors and PostgreSQL availability. Do not advance checkpoints manually.
+3. Run discovery for that source and confirm the checkpoint advances only after discovery and durable job creation commit together.
+
+## Reconciliation failed
+
+The latest reconciliation could not complete at least one collection.
+
+1. Inspect the `rag-reconcile` logs using the run correlation ID and identify whether the database, group credential or object store failed.
+2. Resolve the dependency issue and rerun the `rights_and_reconcile` DAG. Reconciliation is safe to retry.
+3. Verify the next recorded pass has zero failed and missing objects. The rule records an alert in Prometheus; no notification channel is configured.
+
 ## Storage operations failing
 
 1. On the dashboard, note which operations and outcomes rose.

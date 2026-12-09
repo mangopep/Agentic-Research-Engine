@@ -144,6 +144,24 @@ def test_the_callbacks_only_call_the_application_and_never_raise(monkeypatch: py
     assert "record-success" in made[1]
 
 
+def test_a_failed_outcome_report_is_visible_without_logging_its_output(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def failed_run(arguments: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(arguments, 1, stdout=b"secret token", stderr=b"paper contents")
+
+    monkeypatch.setattr(subprocess, "run", failed_run)
+    ops_common.record_failure(
+        {"task_instance": type("Task", (), {"dag_id": "d", "task_id": "t", "run_id": "r", "try_number": 1})()}
+    )
+
+    assert "did not record" in caplog.text
+    assert caplog.records[-1].__dict__["return_code"] == 1
+    assert caplog.records[-1].__dict__["operation"] == "record-failure"
+    assert "secret token" not in caplog.text
+    assert "paper contents" not in caplog.text
+
+
 def test_arxiv_is_scheduled_at_most_daily() -> None:
     text = (ROOT / "airflow" / "dags" / "ingest_arxiv_metadata.py").read_text()
     assert re.search(r'schedule="@daily"', text)  # arXiv asks for no more than one query a day
@@ -185,6 +203,22 @@ def test_only_the_scheduler_holds_application_keys_and_none_holds_the_administra
         assert "rag_database_password" not in block, name
 
 
+def test_scheduled_operations_alerts_have_runbooks() -> None:
+    rules = (ROOT / "deploy" / "observability" / "alerts.yaml").read_text()
+    runbooks = (ROOT / "docs" / "production" / "runbooks.md").read_text()
+    expected = {
+        "ScheduledTaskFailureOpen": "scheduled-task-failure-open",
+        "IngestionJobsExhausted": "ingestion-jobs-exhausted",
+        "RightsRemediationPending": "rights-remediation-pending",
+        "SourceCheckpointStale": "source-checkpoint-stale",
+        "ReconciliationFailed": "reconciliation-failed",
+    }
+    for alert, section in expected.items():
+        assert f"alert: {alert}" in rules
+        assert f"runbooks.md#{section}" in rules
+        assert f"## {section.replace('-', ' ')}" in runbooks.casefold()
+
+
 def test_airflow_is_pinned_bounded_and_kept_apart() -> None:
     dockerfile = (ROOT / "airflow" / "Dockerfile").read_text()
     assert re.search(r"FROM apache/airflow:3\.\d+\.\d+-python3\.12@sha256:[0-9a-f]{64}", dockerfile)
@@ -195,3 +229,6 @@ def test_airflow_is_pinned_bounded_and_kept_apart() -> None:
         assert "mem_limit:" in service(name), name
     assert "profiles: [airflow]" in text  # optional: the default stack does not start it
     assert "127.0.0.1:" in service("airflow-api-server")  # published on the loopback only
+    assert "profiles: [app, airflow]" in service("migrate")
+    assert "profiles: [app, airflow]" in service("objectstore")
+    assert "condition: service_completed_successfully" in service("airflow-scheduler")
