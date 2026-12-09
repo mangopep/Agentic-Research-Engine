@@ -22,12 +22,16 @@ dependency policy.
 Usage: uv run --no-project --with boto3 --with pdfminer.six --with pypdf --with pdfplumber \
          --with defusedxml python scripts/eval_pdf_extractors.py DIR [N]
 DIR is an empty directory made for this run; downloaded files are untrusted data and stay in it.
+Each parser runs in a fresh child process with a 300-second hard timeout, so its peak RSS is
+measured independently and a hung parser is terminated. This is a measurement harness, not the
+production parser isolation boundary.
 """
 
 import difflib
 import hashlib
 import io
 import json
+import multiprocessing
 import re
 import resource
 import statistics
@@ -35,6 +39,7 @@ import sys
 import time
 import unicodedata
 from collections import Counter
+from multiprocessing.connection import Connection
 from pathlib import Path
 
 import boto3
@@ -48,6 +53,7 @@ from rag_engine.engine.core.extraction import BlockKind, numeric_tokens
 BUCKET = "pmc-oa-opendata"
 TARGETS = {"word_recall": 0.95, "order": 0.90, "number_recall": 0.97, "number_precision": 0.97}
 MAX_SECONDS_PER_PAGE, MAX_GROWTH_MIB = 3.0, 512
+MAX_EXTRACT_SECONDS = 300
 LICENCES = {"CC0", "CC BY"}  # the permissive ones the rights policy prefers
 WORD = re.compile(r"[^\W_]+(?:[-'\u2019][^\W_]+)*", re.UNICODE)
 PREFIXES = ("PMC95", "PMC96", "PMC97", "PMC98")  # recent, so modern two-column layouts
@@ -133,29 +139,66 @@ def order_score(truth: list[str], got: list[str]) -> float:
     return sum(block.size for block in matcher.get_matching_blocks()) / max(len(a), 1)
 
 
-def measure(name: str, pdf: bytes, truth_words: list[str], truth_numbers: Counter[str]) -> dict[str, object]:
-    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+def _rss_mib(max_rss: int, platform: str = sys.platform) -> float:
+    """Convert ru_maxrss to MiB (bytes on macOS, KiB on Linux)."""
+    bytes_used = max_rss if platform == "darwin" else max_rss * 1024
+    return bytes_used / (1024 * 1024)
+
+
+def _measure_isolated(
+    connection: Connection, name: str, pdf: bytes, truth_words: list[str], truth_numbers: Counter[str]
+) -> None:
+    """Run one untrusted parser in a fresh process so its peak RSS is independent of other runs."""
     started = time.perf_counter()
     try:
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         text, pages = CANDIDATES[name](pdf)
     except Exception as error:
-        return {"failed": type(error).__name__}
+        connection.send({"failed": type(error).__name__})
+        connection.close()
+        return
     seconds = time.perf_counter() - started
-    growth = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) / (1024 * 1024)  # bytes on macOS
+    growth = max(0.0, _rss_mib(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) - _rss_mib(before))
     got_words = Counter(words(text))
     wanted = Counter(truth_words)
     found = sum(min(n, got_words[w]) for w, n in wanted.items())
     got_numbers = numeric_tokens(text)
     n_found = sum(min(n, got_numbers[t]) for t, n in truth_numbers.items())
-    return {
-        "pages": pages,
-        "seconds_per_page": round(seconds / max(pages, 1), 3),
-        "growth_mib": round(growth, 1),
-        "word_recall": round(found / max(len(truth_words), 1), 4),
-        "order": round(order_score(truth_words, words(text)), 4),
-        "number_recall": round(n_found / max(sum(truth_numbers.values()), 1), 4),
-        "number_precision": round(n_found / max(sum(got_numbers.values()), 1), 4),
-    }
+    connection.send(
+        {
+            "pages": pages,
+            "seconds_per_page": round(seconds / max(pages, 1), 3),
+            "growth_mib": round(growth, 1),
+            "word_recall": round(found / max(len(truth_words), 1), 4),
+            "order": round(order_score(truth_words, words(text)), 4),
+            "number_recall": round(n_found / max(sum(truth_numbers.values()), 1), 4),
+            "number_precision": round(n_found / max(sum(got_numbers.values()), 1), 4),
+        }
+    )
+    connection.close()
+
+
+def measure(name: str, pdf: bytes, truth_words: list[str], truth_numbers: Counter[str]) -> dict[str, object]:
+    context = multiprocessing.get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    process = context.Process(target=_measure_isolated, args=(send, name, pdf, truth_words, truth_numbers))
+    process.start()
+    send.close()
+    process.join(MAX_EXTRACT_SECONDS)
+    if process.is_alive():
+        process.terminate()
+        process.join()
+        process.close()
+        receive.close()
+        return {"failed": "Timeout"}
+    if process.exitcode != 0 or not receive.poll():
+        process.close()
+        receive.close()
+        return {"failed": f"WorkerExit{process.exitcode}"}
+    result: dict[str, object] = receive.recv()
+    process.close()
+    receive.close()
+    return result
 
 
 def main() -> None:
