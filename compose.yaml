@@ -88,7 +88,7 @@ services:
 
   # Raw document bytes. Only its S3 port listens, on a network without outside access.
   objectstore:
-    profiles: [app]
+    profiles: [app, airflow]
     image: rag-engine-objectstore:local
     build: ./deploy/objectstore
     read_only: true
@@ -118,6 +118,7 @@ services:
 
   migrate: # runs once and exits; the other processes start after it succeeds
     <<: *app
+    profiles: [app, airflow]
     command: [python, -m, rag_engine.apps.migrate, --secrets-dir, /run/secrets]
     environment:
       <<: *app-environment

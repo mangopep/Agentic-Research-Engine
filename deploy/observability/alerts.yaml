@@ -89,3 +89,43 @@ groups:
         annotations:
           summary: A recorded document has no stored content
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#stored-object-missing
+      - alert: ScheduledTaskFailureOpen
+        expr: rag_operations_task_failures_open > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: A scheduled task has an unresolved failed attempt
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#scheduled-task-failure-open
+      - alert: IngestionJobsExhausted
+        expr: rag_operations_jobs{state="dead"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: One or more ingestion jobs exhausted their retry budget
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#ingestion-jobs-exhausted
+      - alert: RightsRemediationPending
+        expr: rag_operations_rights_pending_actions > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Rights changes still need downstream remediation
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#rights-remediation-pending
+      - alert: SourceCheckpointStale
+        expr: rag_source_checkpoint_age_seconds{source=~"pmc|arxiv"} > 172800
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A daily source checkpoint is more than 48 hours old
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#source-checkpoint-stale
+      - alert: ReconciliationFailed
+        expr: rag_storage_reconcile_last{result="failed"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The latest storage reconciliation had failures
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#reconciliation-failed
