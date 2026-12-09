@@ -62,6 +62,20 @@ SIZES = (10_000, 100_000, 300_000, 1_000_000, 9_000_000)
 WEIGHTS = (2, 6, 6, 4, 0.5)
 
 
+def write_refusal_category(error: EngineError) -> str:
+    """Return a safe, low-cardinality explanation without exposing exception messages."""
+    cause = error.__cause__
+    category = f"{error.code}:{type(cause).__name__ if cause else 'no-cause'}"
+    response = getattr(cause, "response", None)
+    if isinstance(response, dict):
+        error_info = response.get("Error")
+        metadata = response.get("ResponseMetadata")
+        cause_code = error_info.get("Code") if isinstance(error_info, dict) else None
+        status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+        category += f":{cause_code or status or 'unknown'}"
+    return category
+
+
 class Rig:
     def __init__(self, directory: Path) -> None:
         create(directory)
@@ -160,6 +174,9 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
     writing = asyncio.Event()
     stop = asyncio.Event()
     refused = 0
+    phase = 0
+    refused_by_phase = [0] * phases
+    refused_categories: dict[str, int] = {}
 
     async def writer() -> None:
         nonlocal refused
@@ -172,10 +189,14 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
             async def content(data: bytes = data):  # type: ignore[no-untyped-def]
                 yield data
 
+            write_phase = phase
             try:
                 written.append((await store.put(collection, content())).ref)
-            except EngineError:
+            except EngineError as error:
                 refused += 1
+                refused_by_phase[write_phase] += 1
+                category = write_refusal_category(error)
+                refused_categories[category] = refused_categories.get(category, 0) + 1
             await asyncio.sleep(0.2)
 
     async def reader() -> None:
@@ -202,7 +223,8 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
     tasks += [asyncio.create_task(reader()) for _ in range(READERS)] + [asyncio.create_task(sampler())]
     settled: list[float] = []
     profiles: list[dict[str, Any]] = []
-    for _ in range(phases):
+    for phase_index in range(phases):
+        phase = phase_index
         writing.set()
         await asyncio.sleep(write_minutes * 60)
         writing.clear()
@@ -234,6 +256,8 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
     return {
         "phases": phases, "write_minutes": write_minutes, "idle_minutes": idle_minutes,
         "objects_written": len(written), "writes_refused": refused,
+        "writes_refused_by_phase": refused_by_phase,
+        "write_refusal_categories": refused_categories,
         "criteria_version": 2, "heap_after_each_idle": profiles,
         "gomemlimit": os.environ.get("RAG_GOMEMLIMIT"),
         "cpu_seconds_per_1000_objects": round(cpu / max(len(written), 1) * 1000, 2),
