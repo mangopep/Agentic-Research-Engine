@@ -22,6 +22,7 @@ STATUS: dict[type[errors.EngineError], int] = {
     errors.DependencyFailedError: 502,
     errors.DeadlineExceededError: 504,
     errors.StorageNotConfiguredError: 409,
+    errors.StorageCapacityError: 507,
 }
 
 

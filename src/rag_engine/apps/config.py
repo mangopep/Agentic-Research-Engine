@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     s3_group_keys_dir: Path | None = None
     s3_admin_access_key: str = "rag-admin"  # used only to create the bucket
     s3_admin_secret_key: SecretStr | None = Field(default=None, min_length=16)
+    # The store's metrics address, used to tell a full store from an outage and to report capacity.
+    s3_capacity_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     s3_ca_file: Path | None = None  # trust only this authority for the store's certificate
     otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     build_commit: str = "unknown"  # set by the container build

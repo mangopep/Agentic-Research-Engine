@@ -95,6 +95,13 @@ class DependencyFailedError(EngineError):
     title = "Dependency failed"
 
 
+class StorageCapacityError(EngineError):
+    """The store has no room left. Retrying cannot help until space is freed or capacity is added."""
+
+    code = "storage-capacity"
+    title = "Storage capacity exhausted"
+
+
 class StorageNotConfiguredError(EngineError):
     """The collection has not been given access to storage. Only an operator can change that."""
 

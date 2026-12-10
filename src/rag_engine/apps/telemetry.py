@@ -21,6 +21,7 @@ from rag_engine.apps import runtime
 from rag_engine.engine.core.context import current_context
 from rag_engine.engine.core.documents import ReconciliationRun
 from rag_engine.engine.core.errors import DependencyUnavailableError
+from rag_engine.engine.core.storage import Capacity
 
 EXPORT_TIMEOUT_SECONDS = 5
 EXPORT_INTERVAL_MILLISECONDS = 5000
@@ -43,6 +44,7 @@ class Telemetry:
         self._reconciled = meter.create_gauge("rag.storage.reconcile.last")
         self._reconcile_age = meter.create_gauge("rag.storage.reconcile.age", unit="s")
         self._retries = meter.create_counter("rag.storage.retries")
+        self._capacity = meter.create_gauge("rag.storage.capacity")
 
     def start_span(self, name: str) -> trace.Span:
         """A span the caller ends. It is not made current."""
@@ -73,6 +75,13 @@ class Telemetry:
 
     def storage_retried(self) -> None:
         self._retries.add(1)
+
+    def storage_capacity(self, capacity: Capacity) -> None:
+        """The store's volumes in use and allowed, and the share in use. Gauges: the latest reading."""
+        self._capacity.set(capacity.volumes, {"measure": "volumes_used"})
+        self._capacity.set(capacity.max_volumes, {"measure": "volumes_limit"})
+        self._capacity.set(capacity.ratio, {"measure": "ratio"})
+        self._capacity.set(1 if capacity.exhausted else 0, {"measure": "exhausted"})
 
     def reconciliation(self, run: ReconciliationRun, age_seconds: float) -> None:
         """The latest recorded pass. Gauges, so they hold until a newer pass replaces them."""

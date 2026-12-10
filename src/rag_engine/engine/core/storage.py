@@ -59,6 +59,25 @@ class StoredObject:
     modified_at: datetime
 
 
+@dataclass(frozen=True)
+class Capacity:
+    """How full an object store is, in the units it enforces."""
+
+    volumes: int  # volumes the store has made
+    max_volumes: int  # volumes it is allowed to make
+    growth_failures: int  # times it failed to make one
+
+    @property
+    def ratio(self) -> float:
+        """Share of the volume limit in use (0 when the limit is unknown)."""
+        return self.volumes / self.max_volumes if self.max_volumes else 0.0
+
+    @property
+    def exhausted(self) -> bool:
+        """No volume can be added and the store has already tried and failed to add one."""
+        return self.max_volumes > 0 and self.volumes >= self.max_volumes and self.growth_failures > 0
+
+
 class ObjectStore(Protocol):
     async def put(self, collection_id: UUID, content: AsyncIterable[bytes]) -> StoredObject:
         """Store the content whole or not at all. Safe to repeat."""

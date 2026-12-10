@@ -2,18 +2,27 @@
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterator
 from contextlib import aclosing, contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 from uuid import UUID
 
 from rag_engine.adapters.s3_store import S3ObjectStore
+from rag_engine.adapters.store_capacity import read_capacity
 from rag_engine.apps.config import ConfigurationError, Settings
 from rag_engine.apps.telemetry import Telemetry
 from rag_engine.engine.core.errors import StorageNotConfiguredError
-from rag_engine.engine.core.storage import ObjectRef, ObjectStore, StoredObject, StoreRole, check_trust_group
+from rag_engine.engine.core.storage import (
+    Capacity,
+    ObjectRef,
+    ObjectStore,
+    StoredObject,
+    StoreRole,
+    check_trust_group,
+)
 
 T = TypeVar("T")
 
@@ -55,7 +64,9 @@ class GroupStores:
         groups: TrustGroups,
         on_retry: Callable[[], None] = lambda: None,
         wrap: Callable[[S3ObjectStore], ObjectStore] = lambda store: store,
+        on_capacity: Callable[[Capacity], None] = lambda capacity: None,
     ) -> None:
+        self._on_capacity = on_capacity
         self._settings = settings
         self._groups = groups
         self._on_retry = on_retry
@@ -72,6 +83,10 @@ class GroupStores:
         if settings.s3_group_keys_dir is None:
             raise ConfigurationError("object storage needs RAG_S3_GROUP_KEYS_DIR")
         return cls(settings, groups, **options)
+
+    def _reader(self) -> Callable[[], Awaitable[Capacity | None]] | None:
+        url = self._settings.s3_capacity_url
+        return partial(read_capacity, url) if url else None
 
     def _directory(self) -> Path:
         if self._settings.s3_group_keys_dir is None:
@@ -107,6 +122,9 @@ class GroupStores:
                     on_retry=self._on_retry,
                     ca_file=settings.s3_ca_file,
                     group=group,
+                    capacity=partial(read_capacity, settings.s3_capacity_url)
+                    if settings.s3_capacity_url
+                    else None,
                 )
             )
             self._made[(group, role)] = (secret, store)
@@ -130,6 +148,10 @@ class GroupStores:
         )
         for group in names:
             await (await self.for_group(group, StoreRole.READ_WRITE)).check()
+        if self._settings.s3_capacity_url and (
+            capacity := await read_capacity(self._settings.s3_capacity_url)
+        ):
+            self._on_capacity(capacity)
 
     async def close(self) -> None:
         made, self._made = self._made, {}

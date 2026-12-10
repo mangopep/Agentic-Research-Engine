@@ -1,0 +1,23 @@
+# Test override: a store whose capacity is a count of small volumes (6 x 8 MB), on a disk large
+# enough that capacity, not free space, is what runs out.
+services:
+  postgres:
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql
+    restart: "no"
+  objectstore:
+    ports: ["127.0.0.1:${RAG_S3_PUBLISHED_PORT:-18333}:8333"]
+    environment:
+      VOLUME_SIZE_MB: "8"
+      VOLUME_MAX: "${RAG_VOLUME_MAX:-6}"
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 400000000
+          mode: 0o1777
+    restart: "no"
+networks:
+  storage:
+    internal: false
