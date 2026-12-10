@@ -78,3 +78,26 @@ reconcile runs (lock vanishes with the connection, object is kept for its age, t
 
 Saves of different content never wait for reconciliation. The unchanged latency target is
 re-measured with the original trial; if it is still not met the result is recorded as such.
+
+## Result of the per-object locks, and what the latency really depends on
+
+The per-object-lock design was implemented and run with the unchanged trial (10 December 2026). It
+solved starvation (no trial needed a second attempt) but p95 save latency during a request stayed at
+111.9 ms against 24.1 ms steady (118 ms before), so **locking was not the cause**.
+
+An attribution run measured save latency while only one background activity ran, on a collection of
+33,000 objects:
+
+| Background activity | p95 save latency |
+|---|---|
+| None | 21.8 ms |
+| Listing the collection from the store (no lock, no deletion) | 131.8 ms |
+| Reading the recorded keys from PostgreSQL | 71.3 ms |
+| Full reconciliation | 132.6 ms |
+
+Listing a large collection on the single-node store slows concurrent saves about six times, with no
+lock involved. Reconciliation costs no more than its listing. The lever is how fast the scan runs,
+so reconciliation now pauses after each page of 1,000 objects listed or judged and after each
+deletion batch (`pace`, 250 ms by default). With a pause per page on a collection of 80,000 objects,
+saves ran at 49.6 ms (50 ms pause), 38.4 ms (250 ms) and 28.1 ms (1 s) against 23.9 ms steady. The
+price is a longer scan; no save waits for it.
