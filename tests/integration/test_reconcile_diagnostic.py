@@ -19,9 +19,11 @@ VM clock shows up as RequestTimeTooSkewed hours later).
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import statistics
+import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -48,6 +50,21 @@ LATENCY_FACTOR, CEILING_MS = 2.0, 49.0
 MAX_SKEW_SECONDS = 30
 SAMPLE_SECONDS = int(os.environ.get("RAG_DIAG_SAMPLE_SECONDS", "5"))  # 0 turns resource sampling off
 PACE = timedelta(milliseconds=int(os.environ.get("RAG_DIAG_PACE_MS", "250")))  # 0: reconcile unpaced
+
+
+def host_state() -> dict[str, float]:
+    """One-minute load average, and swap in use (MiB, macOS only)."""
+    swap = 0.0
+    with contextlib.suppress(Exception):
+        used = subprocess.run(
+            ["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, check=False
+        ).stdout
+        swap = float(used.split("used =")[1].split("M")[0])
+    return {
+        "load_1m": round(os.getloadavg()[0], 1),
+        "cpus": float(os.cpu_count() or 1),
+        "swap_used_mib": swap,
+    }
 
 
 def p95(values: list[float]) -> float:
@@ -78,6 +95,9 @@ def cgroup(services: Services, service: str) -> dict[str, float]:
 
 
 def test_reconciliation_latency_on_a_bounded_collection(services: Services) -> None:
+    before_host = host_state()
+    if before_host["load_1m"] > before_host["cpus"]:
+        pytest.skip(f"the host is busy, so latencies would not mean anything: {before_host}")
     assert container_clock_skew(services) < MAX_SKEW_SECONDS, (
         "host and container clocks differ before the run"
     )
@@ -260,6 +280,8 @@ def test_reconciliation_latency_on_a_bounded_collection(services: Services) -> N
             "missing_after": len(last.missing),
             "unreferenced_left": len({f"{o.ref.key}" for o in listed} - recorded),
             "clock_skew_max_s": round(skew_max, 1),
+            "host_before": before_host,
+            "host_after": host_state(),
             "resources": {
                 service: {
                     key: {
