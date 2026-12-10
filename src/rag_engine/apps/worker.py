@@ -129,6 +129,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         documents,
         on_retry=instruments.storage_retried,
         wrap=lambda store: ObservedStore(store, instruments),
+        on_capacity=instruments.storage_capacity,
     ):
         dependencies.append(stores)
         report = reconciliation_report(documents, instruments)

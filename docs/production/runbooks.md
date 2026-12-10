@@ -77,6 +77,17 @@ The concurrency limit is reached. Check for slow requests first; they hold slots
 3. `permission-denied`: the store was started before a key in `.secrets/groups/` changed (restart it), or the collection's group has no key (see [no trust group](#collection-has-no-trust-group)), or the clocks of the client and the store differ by more than a few minutes. Compare `date -u` on the host with `docker compose exec objectstore date -u`. After a laptop sleeps, restart Docker if its clock lags.
 4. `integrity-error`: the stored content no longer matches its name. Do not use it. Store the original file again, which replaces the damaged copy.
 
+## Storage capacity
+
+Alerts: `StorageCapacityHigh` (80 percent of the volume limit), `StorageCapacityCritical` (90 percent), `StorageFull` (the store refuses writes). Writes refused for lack of room fail with `storage-capacity` (HTTP 507) and are **not** retried: waiting does not help.
+
+1. On the storage dashboard, read `rag_storage_capacity` (`volumes_used`, `volumes_limit`). The limit is `VOLUME_MAX` volumes of `VOLUME_SIZE_MB` each (defaults 20 and 1024).
+2. Free room: remove content you no longer need. Deleted bytes return room only after the store compacts a volume; it does so on its own schedule, and compaction can be started by an operator.
+3. Or add room: raise `VOLUME_MAX` (and check that the host has the disk), then recreate the store with `docker compose up -d objectstore`. The data volume is kept.
+4. Check that the host has free disk space (`df -h`). A full host disk looks the same to the application but the alert reads `StorageOperationsFailing`, not capacity.
+5. Failed jobs with `storage-capacity` are not retried automatically. After room exists, re-queue them.
+6. Nothing acknowledged is lost when the store is full, and no record is written for a refused save. Reconciliation (`docker compose --profile app run --rm reconcile`) confirms it.
+
 ## Stored object missing
 
 A document is recorded but its content is gone. Reconciliation reports the collection and keys in its log.

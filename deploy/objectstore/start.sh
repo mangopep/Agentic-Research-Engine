@@ -69,12 +69,14 @@ export WEED_S3_SSE_KEK="$kek"
 for file in objectstore_tls_cert objectstore_tls_key; do
   [ -s "$secrets/$file" ] || { echo "secret $file is missing" >&2; exit 1; }
 done
+# Capacity metrics are served on port 9327 for the application, on the private storage network
+# only (the port is never published). They carry volume counts, not object names.
 # Runtime profiling (pprof) is off. It is switched on only for memory investigations by setting
 # WEED_PROFILE, and its port is not published.
 # shellcheck disable=SC2086
 exec "${WEED:-/usr/local/bin/weed}" -logtostderr=true server ${WEED_PROFILE:+-debug -debug.port=6060} \
   -dir=/data \
-  -ip=127.0.0.1 -ip.bind=127.0.0.1 \
+  -ip=127.0.0.1 -ip.bind=127.0.0.1 -metricsPort=9327 -metricsIp=0.0.0.0 \
   -master.telemetry=false -master.volumeSizeLimitMB="${VOLUME_SIZE_MB:-1024}" -volume.max="${VOLUME_MAX:-20}" \
   -filer -iam=false \
   -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.config="$identities" \

@@ -8,7 +8,7 @@ whole object in memory.
 import asyncio
 import hashlib
 import tempfile
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -30,8 +30,9 @@ from rag_engine.engine.core.errors import (
     NotFoundError,
     PayloadTooLargeError,
     PermissionDeniedError,
+    StorageCapacityError,
 )
-from rag_engine.engine.core.storage import ObjectRef, StoredObject, check_trust_group
+from rag_engine.engine.core.storage import Capacity, ObjectRef, StoredObject, check_trust_group
 
 CHUNK = 1024 * 1024
 PART = 8 * CHUNK
@@ -59,7 +60,9 @@ class S3ObjectStore:
         on_retry: Callable[[], None] = lambda: None,
         ca_file: Path | None = None,
         group: str | None = None,
+        capacity: Callable[[], Awaitable[Capacity | None]] | None = None,
     ) -> None:
+        self._capacity = capacity
         self._bucket = bucket
         # A trust group's objects live under its name, which is what its key is limited to.
         self._prefix = f"{check_trust_group(group)}/" if group is not None else ""
@@ -149,14 +152,18 @@ class S3ObjectStore:
             ref = ObjectRef(collection_id, digest.hexdigest())
             # Written even if present: this refreshes its age and repairs a damaged copy.
             # The library aborts a multipart upload that fails.
-            await self._call(
-                self._client.upload_fileobj,
-                spool,
-                self._bucket,
-                self._key(ref),
-                ExtraArgs={"ServerSideEncryption": ENCRYPTION},
-                Config=self._transfer,
-            )
+            try:
+                await self._call(
+                    self._client.upload_fileobj,
+                    spool,
+                    self._bucket,
+                    self._key(ref),
+                    ExtraArgs={"ServerSideEncryption": ENCRYPTION},
+                    Config=self._transfer,
+                )
+            except DependencyUnavailableError as error:
+                await self._explain_refusal(error)
+                raise
         head = await self._call(self._client.head_object, Bucket=self._bucket, Key=self._key(ref))
         if head.get("ServerSideEncryption") != ENCRYPTION:
             raise IntegrityError("the store did not encrypt the object")
@@ -164,6 +171,20 @@ class S3ObjectStore:
         if stored.size != size:
             raise IntegrityError("the stored object does not have the uploaded size")
         return stored
+
+    async def _explain_refusal(self, error: DependencyUnavailableError) -> None:
+        """A write the store failed is a full store, not an outage, if its volumes are used up.
+
+        The store gives the same answer for both, so its metrics decide. Without them the
+        failure stays what it looked like: temporary.
+        """
+        if self._capacity is None:
+            return
+        capacity = await self._capacity()
+        if capacity and capacity.exhausted:
+            raise StorageCapacityError(
+                f"object storage is full ({capacity.volumes} of {capacity.max_volumes} volumes in use)"
+            ) from error
 
     async def get(self, ref: ObjectRef) -> AsyncGenerator[bytes, None]:
         response = await self._call(

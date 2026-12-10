@@ -84,6 +84,7 @@ services:
     environment:
       <<: *app-environment
       RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
       RAG_S3_CA_FILE: /run/secrets/objectstore_ca
     depends_on:
       postgres:
@@ -120,6 +121,7 @@ services:
     environment:
       <<: *app-environment
       RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
       RAG_S3_CA_FILE: /run/secrets/objectstore_ca
       RAG_S3_GROUP_KEYS_DIR: /run/groups
     volumes: # the application's keys only: it can neither reconcile nor take backups
@@ -141,6 +143,7 @@ services:
     environment: &maintenance-environment
       <<: *app-environment
       RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
       RAG_S3_CA_FILE: /run/secrets/objectstore_ca
       RAG_S3_GROUP_KEYS_DIR: /run/groups
     volumes:
