@@ -232,3 +232,24 @@ def test_airflow_is_pinned_bounded_and_kept_apart() -> None:
     assert "profiles: [app, airflow]" in service("migrate")
     assert "profiles: [app, airflow]" in service("objectstore")
     assert "condition: service_completed_successfully" in service("airflow-scheduler")
+
+
+def test_every_path_a_dockerfile_copies_is_allowed_by_dockerignore() -> None:
+    """The ignore file is an allowlist; a file it leaves out is missing from the build, as the
+    first real deployment of the Airflow image showed (the DAGs were not in the build context)."""
+    root = Path(__file__).resolve().parents[2]
+    allowed = [
+        line[1:].strip("/")
+        for line in (root / ".dockerignore").read_text().splitlines()
+        if line.startswith("!")
+    ]
+    for dockerfile in (root / "Dockerfile", root / "airflow" / "Dockerfile"):
+        for line in dockerfile.read_text().splitlines():
+            parts = line.split()
+            if not parts or parts[0] != "COPY" or any(p.startswith("--from") for p in parts):
+                continue
+            for source in parts[1:-1]:
+                path = source.removeprefix("./").strip("/")
+                assert any(path == a or path.startswith(a + "/") for a in allowed), (
+                    f"{dockerfile.name} copies {source}, which .dockerignore excludes"
+                )
