@@ -253,3 +253,13 @@ def test_every_path_a_dockerfile_copies_is_allowed_by_dockerignore() -> None:
                 assert any(path == a or path.startswith(a + "/") for a in allowed), (
                     f"{dockerfile.name} copies {source}, which .dockerignore excludes"
                 )
+
+
+def test_the_database_url_command_prints_no_trailing_newline() -> None:
+    """`echo` ended the URL with a newline, so Airflow looked for a database named "airflow<newline>"
+    (found when the stack was first really started)."""
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "compose.yaml").read_text()
+    line = next(item for item in text.splitlines() if "airflow-db:5432" in item and "sh -c" in item)
+    assert "echo" not in line
+    assert "printf %s" in line
