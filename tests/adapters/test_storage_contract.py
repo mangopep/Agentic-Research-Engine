@@ -304,8 +304,9 @@ def test_a_large_collection_is_scanned_with_a_pause_after_each_page_and_batch() 
     result = asyncio.run(vault.reconcile(COLLECTION, pace=pace))
     assert len(result.removed) == count
     listing_pauses = count // LIST_PAGE
+    judging_pauses = -(-count // LIST_PAGE) - 1  # records are asked about a page at a time
     batches = -(-count // DELETE_BATCH)
-    assert pauses == [0.04] * (listing_pauses + batches - 1)  # none after the last batch
+    assert pauses == [0.04] * (listing_pauses + judging_pauses + batches - 1)  # none after the last one
 
 
 def test_a_pace_of_zero_never_waits_for_anything_but_still_completes() -> None:
