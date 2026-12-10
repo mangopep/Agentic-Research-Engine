@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "jsdom": "31.0.1",
-    "mermaid": "12.3.0"
+    "mermaid": "12.4.1"
   },
   "overrides": {
     "katex": "0.18.2"
