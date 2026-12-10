@@ -32,6 +32,8 @@ from rag_engine.engine.core.documents import NewVersion
 from rag_engine.engine.core.storage import Capacity, ObjectRef, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
+pytestmark = pytest.mark.stack
+
 PROJECT = "rag-engine-capacity-test"
 S3, DB, METRICS = 38353, 35453, 39327
 METRICS_URL = f"http://127.0.0.1:{METRICS}/metrics"
