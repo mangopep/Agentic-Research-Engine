@@ -388,7 +388,15 @@ def test_only_the_s3_ports_listen_beyond_the_container_and_nothing_runs_as_root(
         for line in listening.splitlines()
         if line.startswith("tcp") and not line.split()[3].startswith(("127.", "::1:"))
     }
-    assert exposed == {"8333", "18333"}  # S3, and its gRPC port, which requires the signing key
+    # S3, its gRPC port (which requires the signing key), and the metrics the application reads to
+    # tell a full store from an outage. The metrics port is never published and carries no secret.
+    assert exposed == {"8333", "18333", "9327"}
+    assert services.compose("port", "objectstore", "9327", expect=(0, 1)).strip() == ""
+    metrics = services.compose("exec", "-T", "objectstore", "wget", "-qO-", "http://127.0.0.1:9327/metrics")
+    for name in ("rag_s3_admin_secret_key", "objectstore_signing_key", "objectstore_encryption_key"):
+        assert services.secret(name) not in metrics
+    for role in ("rw", "maint", "ro"):
+        assert (services.directory / "groups" / role / "red").read_text() not in metrics
     assert services.compose("exec", "-T", "objectstore", "id", "-u").strip() == "10002"
     search = "find / -xdev -type f -perm /6000 2>/dev/null; true"
     assert services.compose("exec", "-T", "objectstore", "sh", "-c", search) == ""
