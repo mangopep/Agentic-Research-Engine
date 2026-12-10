@@ -258,7 +258,9 @@ def test_a_permitted_document_is_checked_downloaded_stored_and_registered() -> N
     assert version.content_hash == hashlib.sha256(data).hexdigest()
     assert version.object_key == f"{version.collection_id}/{version.content_hash}"
     assert version.observed_at.tzinfo is not None
-    assert metadata.kept == []
+    assert len(metadata.kept) == 1
+    assert metadata.kept[0][0] == job_for()
+    assert metadata.kept[0][1].metadata.allowed
     paths = [call.url.path for call in server.calls]
     assert paths.index("/oai") < paths.index("/pdf/2412.00001v1")  # rights first, content second
 
@@ -299,7 +301,10 @@ def test_a_withdrawal_found_while_ingesting_stops_it_and_unwinds_what_exists() -
     server.papers[0].deleted = True
     h._rights._max_age = __import__("datetime").timedelta(0)
     assert run(h.handle(job(job_for()))) is Outcome.METADATA_ONLY
-    assert set(sink.applied[-1][2]) == set(Action)
+    assert set(sink.applied[-1][2]) == set(Action) - {
+        Action.DELETE_DESCRIPTIVE_METADATA,
+        Action.REMOVE_SOURCE_LINK,
+    }
     assert len(vault.saved) == 1  # nothing new was stored
 
 

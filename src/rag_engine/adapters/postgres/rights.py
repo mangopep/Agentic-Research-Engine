@@ -28,6 +28,7 @@ ON CONFLICT (source, external_id, revision) DO UPDATE SET
         SELECT DISTINCT a FROM unnest(document_rights.pending_actions || EXCLUDED.pending_actions) AS a
     )
 WHERE document_rights.verified_at <= EXCLUDED.verified_at
+RETURNING 1
 """
 
 
@@ -54,7 +55,7 @@ class RightsStore:
         An older verification never replaces a newer one."""
         revision = decision.revision or ""
         async with self._database.transaction() as connection:
-            await connection.execute(
+            accepted = await connection.fetchval(
                 _UPSERT,
                 decision.source,
                 decision.external_id,
@@ -67,7 +68,7 @@ class RightsStore:
                 decision_to_dict(decision),
                 [a.value for a in change.actions],
             )
-            if change.kind is not ChangeKind.UNCHANGED:
+            if accepted is not None and change.kind is not ChangeKind.UNCHANGED:
                 await connection.execute(
                     "INSERT INTO rights_events (source, external_id, revision, kind, licence_before,"
                     " licence_after, revoked, granted, policy_version, fingerprint)"

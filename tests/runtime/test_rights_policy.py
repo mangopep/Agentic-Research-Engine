@@ -273,7 +273,10 @@ def test_a_licence_that_grants_less_narrows_and_names_what_to_undo() -> None:
 def test_a_withdrawal_undoes_everything_derived_from_the_content() -> None:
     change = compare(decide(f"{CC}by/4.0/"), decide(f"{CC}by/4.0/", EvidenceStatus.WITHDRAWN))
     assert change.kind is ChangeKind.WITHDRAWN
-    assert set(change.actions) == set(Action)
+    assert set(change.actions) == set(Action) - {
+        Action.DELETE_DESCRIPTIVE_METADATA,
+        Action.REMOVE_SOURCE_LINK,
+    }
 
 
 def test_a_licence_that_grants_more_widens_and_undoes_nothing() -> None:

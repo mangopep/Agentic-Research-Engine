@@ -465,6 +465,28 @@ class DocumentStore:
             )
         return bool(found)
 
+    async def clear_descriptive_metadata(self, source: str, external_id: str, revision: str | None) -> None:
+        """Remove descriptive fields no longer permitted, retaining the source notice and credit."""
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "UPDATE document_metadata SET title = NULL, metadata = NULL, kept_at = now() "
+                "WHERE source = $1 AND external_id = $2 AND revision = $3",
+                source,
+                external_id,
+                revision or "",
+            )
+
+    async def clear_source_link(self, source: str, external_id: str, revision: str | None) -> None:
+        """Remove source links for a revision when its terms no longer permit keeping them."""
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "UPDATE document_metadata SET source_url = NULL, kept_at = now() "
+                "WHERE source = $1 AND external_id = $2 AND revision = $3",
+                source,
+                external_id,
+                revision or "",
+            )
+
     @staticmethod
     async def _lock_version(connection: Any, version_id: UUID) -> str:
         status: str | None = await connection.fetchval(

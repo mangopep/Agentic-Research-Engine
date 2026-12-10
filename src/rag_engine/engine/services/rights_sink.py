@@ -25,7 +25,13 @@ NOTHING_YET = {
     Action.STOP_SERVING: "documents are not served",
     Action.DISABLE_COMMERCIAL: "no commercial use is configured",
 }
-HANDLED = {Action.DELETE_STORED_CONTENT, Action.DELETE_EXTRACTED_TEXT}
+HANDLED = {
+    Action.DELETE_STORED_CONTENT,
+    Action.DELETE_EXTRACTED_TEXT,
+    Action.DELETE_DESCRIPTIVE_METADATA,
+    Action.REMOVE_SOURCE_LINK,
+}
+CONTENT_ACTIONS = {Action.DELETE_STORED_CONTENT, Action.DELETE_EXTRACTED_TEXT}
 
 
 class StoredVersionLike(Protocol):
@@ -52,6 +58,12 @@ class Documents(Protocol):
 
     async def release_object(self, version_id: UUID) -> None: ...
 
+    async def clear_descriptive_metadata(
+        self, source: str, external_id: str, revision: str | None
+    ) -> None: ...
+
+    async def clear_source_link(self, source: str, external_id: str, revision: str | None) -> None: ...
+
     def collection_lock(
         self, collection_id: UUID, *, exclusive: bool
     ) -> AbstractAsyncContextManager[object]: ...
@@ -71,6 +83,12 @@ class DocumentDeletionSink:
         for action in wanted & NOTHING_YET.keys():
             log.info("nothing to remove", extra={"action": action.value, "reason": NOTHING_YET[action]})
         if not wanted & HANDLED:
+            return
+        if Action.DELETE_DESCRIPTIVE_METADATA in wanted:
+            await self._documents.clear_descriptive_metadata(source, external_id, revision)
+        if Action.REMOVE_SOURCE_LINK in wanted:
+            await self._documents.clear_source_link(source, external_id, revision)
+        if not wanted & CONTENT_ACTIONS:
             return
         for version in await self._documents.versions_of(source, external_id, revision):
             if Action.DELETE_STORED_CONTENT in wanted:

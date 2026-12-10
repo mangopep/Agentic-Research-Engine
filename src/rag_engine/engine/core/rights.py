@@ -473,6 +473,8 @@ class Action(StrEnum):
 
     DELETE_STORED_CONTENT = "delete-stored-content"
     DELETE_EXTRACTED_TEXT = "delete-extracted-text"
+    DELETE_DESCRIPTIVE_METADATA = "delete-descriptive-metadata"
+    REMOVE_SOURCE_LINK = "remove-source-link"
     DELETE_EMBEDDINGS = "delete-embeddings"
     REMOVE_FROM_INDEX = "remove-from-index"
     STOP_QUOTING = "stop-quoting"  # also invalidate cached answers that quote it
@@ -499,12 +501,18 @@ class RightsChange:
     granted: frozenset[Use]
     licence_before: str | None
     licence_after: str | None
+    metadata_revoked: bool = False
+    link_revoked: bool = False
 
     @property
     def actions(self) -> tuple[Action, ...]:
         """Everything to undo downstream, without repeats, most derived data first."""
         order = list(Action)
         wanted = {a for use in self.revoked for a in _UNWIND[use]}
+        if self.metadata_revoked:
+            wanted.add(Action.DELETE_DESCRIPTIVE_METADATA)
+        if self.link_revoked:
+            wanted.add(Action.REMOVE_SOURCE_LINK)
         return tuple(a for a in order if a in wanted)
 
 
@@ -524,6 +532,8 @@ def compare(before: RightsDecision | None, after: RightsDecision) -> RightsChang
         return RightsChange(ChangeKind.NEW, frozenset(), allowed_after, None, after.licence_uri)
     allowed_before = frozenset(u for u, p in before.permissions.items() if p.allowed)
     revoked, granted = allowed_before - allowed_after, allowed_after - allowed_before
+    metadata_revoked = before.metadata.allowed and not after.metadata.allowed
+    link_revoked = before.link.allowed and not after.link.allowed
     if after.status is EvidenceStatus.WITHDRAWN and before.status is not EvidenceStatus.WITHDRAWN:
         kind = ChangeKind.WITHDRAWN
     elif revoked:
@@ -534,7 +544,15 @@ def compare(before: RightsDecision | None, after: RightsDecision) -> RightsChang
         kind = ChangeKind.CHANGED
     else:
         kind = ChangeKind.UNCHANGED
-    return RightsChange(kind, revoked, granted, before.licence_uri, after.licence_uri)
+    return RightsChange(
+        kind,
+        revoked,
+        granted,
+        before.licence_uri,
+        after.licence_uri,
+        metadata_revoked,
+        link_revoked,
+    )
 
 
 def decision_to_dict(decision: RightsDecision) -> dict[str, object]:

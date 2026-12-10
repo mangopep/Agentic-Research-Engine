@@ -162,7 +162,10 @@ def test_a_withdrawal_removes_everything_derived_but_keeps_the_record() -> None:
     run(rights.authorize(source, REF))
     source.status = EvidenceStatus.WITHDRAWN
     run(rights.decide(source, REF))
-    assert set(sink.applied[-1][2]) == set(Action)
+    assert set(sink.applied[-1][2]) == set(Action) - {
+        Action.DELETE_DESCRIPTIVE_METADATA,
+        Action.REMOVE_SOURCE_LINK,
+    }
     stored = registry.decisions[("arxiv", "2412.00001", "v1")]
     assert stored.status is EvidenceStatus.WITHDRAWN
     assert stored.metadata.allowed  # the descriptive metadata and the link survive

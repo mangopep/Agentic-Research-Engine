@@ -10,11 +10,12 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from local_secrets import create
-from rag_engine.adapters.postgres import Database
+from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.postgres.rights import RightsStore
 from rag_engine.engine.core.errors import ContentRightsError, DependencyUnavailableError
@@ -164,7 +165,10 @@ def test_withdrawal_removes_everything_and_is_recorded(options: dict[str, Any]) 
         await rights.authorize(source, ref(3))
         source.status = EvidenceStatus.WITHDRAWN
         await rights.decide(source, ref(3))
-        assert set(next(a for e, a in sink.applied if e == "2412.00003")) == set(Action)
+        assert set(next(a for e, a in sink.applied if e == "2412.00003")) == set(Action) - {
+            Action.DELETE_DESCRIPTIVE_METADATA,
+            Action.REMOVE_SOURCE_LINK,
+        }
         kept = await store.get("arxiv", "2412.00003", "v1")
         assert kept is not None
         assert kept.status is EvidenceStatus.WITHDRAWN
@@ -227,5 +231,76 @@ def test_a_damaged_row_is_an_error_not_a_decision(options: dict[str, Any]) -> No
 
         with pytest.raises(InvalidInputError):
             await store.get("arxiv", "2412.00004", "v1")
+
+    with_store(options, work)
+
+
+def test_an_older_verification_that_loses_records_no_event(options: dict[str, Any]) -> None:
+    async def work(store: RightsStore) -> None:
+        now = datetime.now(UTC)
+        external_id = f"2412.{uuid4().int % 10**8:08d}"  # this document only: other tests share the database
+
+        def evidence(licence: str, at: datetime) -> LicenceEvidence:
+            return LicenceEvidence("arxiv", external_id, "v1", EvidenceStatus.KNOWN, (licence,), "t", at)
+
+        async def events() -> int:
+            async with store._database.transaction() as connection:
+                return int(
+                    await connection.fetchval(
+                        "SELECT count(*) FROM rights_events WHERE source = 'arxiv' AND external_id = $1",
+                        external_id,
+                    )
+                )
+
+        newer = POLICY.evaluate(evidence(ND, now), now, "v1")
+        older = POLICY.evaluate(evidence(BY, now - timedelta(hours=1)), now, "v1")
+        await store.record(newer, compare(None, newer))
+        recorded = await events()
+        assert recorded == 1
+        await store.record(older, compare(newer, older))  # arrives late and is not kept
+        assert await events() == recorded  # so it must not be written into the history either
+
+    with_store(options, work)
+
+
+def test_withdrawing_metadata_or_the_link_clears_only_that_and_keeps_the_notice(
+    options: dict[str, Any],
+) -> None:
+    async def work(store: RightsStore) -> None:
+        documents = DocumentStore(store._database)
+        collection = await documents.ensure_collection(f"meta-{uuid4()}")
+        key = ("arxiv", "2412.00006", "v1")
+
+        async def row() -> dict[str, Any]:
+            async with store._database.transaction() as connection:
+                found = await connection.fetchrow(
+                    "SELECT title, source_url, metadata, attribution, notice FROM document_metadata "
+                    "WHERE collection_id = $1 AND source = $2 AND external_id = $3 AND revision = $4",
+                    collection,
+                    *key,
+                )
+            return dict(found)
+
+        async with store._database.transaction() as connection:
+            await connection.execute(
+                "INSERT INTO document_metadata (collection_id, source, external_id, revision, title,"
+                " source_url, metadata, attribution, notice, policy_version, rights_fingerprint) "
+                "VALUES ($1, $2, $3, $4, 'A title', 'https://example.org/a', '{\"k\": 1}',"
+                " 'Credit', 'Notice', 'p', 'f')",
+                collection,
+                *key,
+            )
+        await documents.clear_descriptive_metadata(*key)
+        after_metadata = await row()
+        assert after_metadata["title"] is None
+        assert after_metadata["metadata"] is None
+        assert after_metadata["source_url"] == "https://example.org/a"  # the link was not withdrawn
+        assert (after_metadata["attribution"], after_metadata["notice"]) == ("Credit", "Notice")
+        await documents.clear_source_link(*key)
+        after_link = await row()
+        assert after_link["source_url"] is None
+        assert (after_link["attribution"], after_link["notice"]) == ("Credit", "Notice")
+        await documents.clear_source_link(*key)  # repeating changes nothing and does not fail
+        assert await row() == after_link
 
     with_store(options, work)

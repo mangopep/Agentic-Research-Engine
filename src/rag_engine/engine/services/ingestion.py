@@ -115,7 +115,7 @@ class IngestionHandler:
         work = IngestJob.from_payload(job.payload)
         ref = work.ref()
         try:
-            await self._rights.authorize(self._source, ref, FULL_INGESTION)
+            decision = await self._rights.authorize(self._source, ref, FULL_INGESTION)
         except ContentRightsError:
             decision = await self._rights.decide(self._source, ref)  # the recorded, current decision
             await self._metadata.keep(work, decision)
@@ -138,6 +138,7 @@ class IngestionHandler:
                 )
 
             await self._vault.save(work.collection_id, stream, describe)
+        await self._metadata.keep(work, decision)
         return Outcome.STORED
 
 
