@@ -67,6 +67,7 @@ nav:
       - Agents: design/agents.md
       - Data, consistency and recovery: design/data.md
       - API contracts: design/api.md
+      - User interface: design/ui.md
       - Configuration: design/configuration.md
   - Production engineering:
       - Observability: production/observability.md

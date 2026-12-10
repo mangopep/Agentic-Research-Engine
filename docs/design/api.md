@@ -32,7 +32,7 @@ Problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), media type
 
 ## Endpoints
 
-Only the first three exist.
+Only the first three exist. The rows below them are the target contract, including what the [user interface](ui.md) needs.
 
 | Method and path | Purpose |
 |---|---|
@@ -46,6 +46,16 @@ Only the first three exist.
 | `DELETE /v1/agent/runs/{id}` | Cancel |
 | `POST /v1/collections/{id}/ingestions` | Queue ingestion |
 | `GET /v1/jobs/{id}` | Job state |
+| `POST /v1/jobs/{id}/retry` | Retry a failed job |
+| `POST /v1/session`, `DELETE /v1/session` | Sign in and out |
+| `GET /v1/conversations/{id}` | Conversation history |
+| `DELETE /v1/answers/{id}` | Stop a running answer |
+| `GET /v1/passages/{chunk_id}` | A cited passage with document, version and locator |
+| `GET`, `POST /v1/collections`; `GET /v1/collections/{id}/documents` | Knowledge-base management |
+| `GET /v1/ingestion-runs` | Ingestion runs and per-document stage |
+| `GET /v1/evaluation-runs`, `GET /v1/evaluation-runs/{id}` | Stored evaluation reports |
+| `POST /v1/answers/{id}/feedback` | Rating linked to the answer trace |
+| `GET /v1/system/status` | Dependency, queue and alert state |
 
 ## Conventions
 
@@ -64,13 +74,13 @@ sequenceDiagram
     participant C as Client
     participant A as API
     C->>A: POST /v1/answers
+    A-->>C: status (retrieving, generating, verifying)
     A-->>C: sources
-    A-->>C: token (repeated, unverified)
-    A-->>C: verdict
+    A-->>C: claim with citations (repeated, verified)
     A-->>C: done
 ```
 
-An `error` event replaces `verdict` and `done` if generation fails. A client treats a stream without `done` as incomplete.
+An `error` event replaces `done` if generation fails. A client treats a stream without `done` as incomplete.
 
 ## API documentation
 
