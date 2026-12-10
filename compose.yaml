@@ -44,6 +44,9 @@ x-airflow-service: &airflow-service
   environment: &airflow-environment
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD: >-
       sh -c 'printf %s "postgresql+psycopg2://airflow:$$(cat /run/secrets/airflow_database_password)@airflow-db:5432/airflow"'
+    # Tasks report to the API server's execution API. The default, localhost, is the scheduler's own
+    # container, where nothing listens: every task failed with "connection refused".
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
     AIRFLOW__CORE__FERNET_KEY_CMD: cat /run/secrets/airflow_fernet_key
     AIRFLOW__API_AUTH__JWT_SECRET_CMD: cat /run/secrets/airflow_jwt_secret
     AIRFLOW__API__SECRET_KEY_CMD: cat /run/secrets/airflow_api_secret_key
