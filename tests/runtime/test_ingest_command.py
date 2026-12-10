@@ -49,9 +49,45 @@ def test_arxiv_content_stays_denied_until_an_arrangement_is_recorded() -> None:
     assert arranged.arrangement == "agreement 1"
 
 
-def test_a_blank_arrangement_is_not_one() -> None:
-    with pytest.raises(ValueError, match="at least 1"):
-        Settings(environment="test", arxiv_arrangement="")
+def test_closing_the_services_uses_the_source_contracts_aclose() -> None:
+    """The arXiv source implements `aclose` (the contract) and has no `close`. The command called
+    `close`, so `revalidate --source arxiv` did its work and then exited 1 in the first real run."""
+    closed: list[str] = []
+
+    class Closes:
+        def __init__(self, name: str, method: str) -> None:
+            self._name = name
+            setattr(self, method, self._close)
+
+        async def _close(self) -> None:
+            closed.append(self._name)
+
+    services = ingest.Services(
+        Closes("database", "close"),  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        Closes("stores", "close"),  # type: ignore[arg-type]
+        Closes("source", "aclose"),
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        Closes("instruments", "close"),  # type: ignore[arg-type]
+    )
+    asyncio.run(services.close())
+    assert closed == ["source", "stores", "database", "instruments"]
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_arrangement_is_not_one_and_never_allows_arxiv_content(blank: str) -> None:
+    """Blank is what Compose passes until an arrangement is recorded. It used to stop every command
+    with a configuration error; it now counts as none, and content stays denied."""
+    settings = Settings(environment="test", arxiv_arrangement=blank)
+    assert settings.arxiv_arrangement is None
+    licence = ("https://creativecommons.org/licenses/by/4.0/",)
+    evidence = LicenceEvidence(
+        "arxiv", "2412.00001", "v1", EvidenceStatus.KNOWN, licence, "t", datetime.now(UTC)
+    )
+    assert not ingest.policy_from(settings).evaluate(evidence, revision_asked="v1").allows(Use.DOWNLOAD)
 
 
 class Services:
