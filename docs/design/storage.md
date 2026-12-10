@@ -248,6 +248,41 @@ A private network limits who can reach these paths. It does not fix any of them.
 
 Upstream 4.56 is 1.07 GB, runs as root and had three HIGH findings with fixes. The derived image is about 340 MB (the binary is about 220 MB), runs as a normal user and, scanned on 3 December 2026 on ARM64 and AMD64, has no HIGH or CRITICAL finding and no secret. One finding of unknown severity remains, GO-2026-5932 in `golang.org/x/crypto`, built into the upstream binary. Review it with the advisories.
 
+## Capacity
+
+The store's capacity is `VOLUME_MAX` volumes of `VOLUME_SIZE_MB` each (defaults 20 and 1,024 MB, so 20 GiB). It adds volumes seven at a time, up to the limit. When no volume has room and none can be added, it refuses writes with a generic internal error (HTTP 500, "please try again"), exactly as for a transient fault.
+
+**Evidence.** In two six-phase memory runs (10 December 2026) the store refused 6,242 and 6,851 writes in phases 5 and 6. In the second run, which recorded the store's state at the first refusal, the first refusal came after exactly 16,385 MiB had been written. The store's log said it could not find a writable volume, and the host disk was 19 percent used. The cause was the volume limit, not memory and not disk.
+
+**Behaviour.**
+
+| Situation | What happens |
+|---|---|
+| Room in existing volumes or the limit not reached | Writes succeed |
+| Volume count at the limit, volumes still have room | Writes succeed; `StorageCapacityHigh` and `StorageVolumeLimitReached` alerts are the warning |
+| No room left | A write fails; the adapter reads the store's metrics, sees the volume count at its limit, and raises `StorageCapacityError` (HTTP 507, `retryable: false`) |
+| A write fails while the volume count is below the limit, or the metrics cannot be read | `DependencyUnavailableError` (HTTP 503, retryable), as before |
+
+A refused save writes no record, so PostgreSQL never refers to content that was not stored. Everything acknowledged before the refusal stays readable, and reconciliation finds nothing missing.
+
+The metrics address (`RAG_S3_CAPACITY_URL`, port 9327) is on the private storage network only and is never published. It carries volume counts, not object names. The adapter asks it only after a write has failed, because being at the volume limit does not by itself mean writes fail. The health check reads it for the `rag.storage.capacity` gauges (`volumes_used`, `volumes_limit`, `ratio`).
+
+**What is not measured.** The store reports volumes, not bytes. The ratio is therefore a coarse early warning: volumes are added in batches, so a 20-volume store reads 35 percent, 70 percent, then 100 percent. In a measured run over a 40 MiB limit, the limit was reached at about 30 MiB and the first refusal came at 41 MiB. Byte-level accounting (stored bytes per collection against a configured quota) is not implemented. Whether deleting content returns room without adding volumes has not been tested.
+
+**Acceptance** (`tests/integration/test_capacity.py`, real store and PostgreSQL, 20 volumes of 2 MB, run in order):
+
+| Test | Shows |
+|---|---|
+| Sustained operation within capacity | 12 MiB written four at a time is readable and recorded |
+| Approaching the maximum | Every save succeeds up to and after the volume limit; the early warning level and the limit are both seen in the metrics and in the health check's reading |
+| Rejection at capacity | The first refusal is `StorageCapacityError`; further attempts are refused the same way, quickly |
+| Retry classification | Full: not retryable, 507. Refused with room, or metrics unreadable: retryable, 503 |
+| Alerts | The real alert rules fire at 70 percent, at the limit and when writes are refused (`promtool test rules`) |
+| Consistency while full | No record for a refused save; all acknowledged content readable; reconciliation reports nothing missing; no partial object listed |
+| Recovery | After the limit is raised and the store recreated, writes resume, earlier content is intact, and the records still match |
+
+The memory profile's workload (about 17 GiB) is larger than the default 20 GiB less its overhead, which is why a profile at the default limit fails its no-refusal check. Its limit is raised for the run; the workload is not reduced.
+
 ## Memory under sustained load
 
 `make memory-storage` (`scripts/memory_trend_storage.py`) writes and reads at a steady rate for three phases of 6 minutes, each followed by 3 minutes idle, and reads the container's own counters, so memory the process holds (`anon`) is told apart from page cache (`file`). Load: 4 writers and 2 readers, objects from 10 KB to 9 MB, about 18,500 objects per run. One node, 1 GiB container limit, 8 December 2026.
@@ -263,6 +298,16 @@ What the evidence supports:
 - **Run 1's own memory showed no upward trend** (602, 401, 591) but peaked at 742 MiB, 72 percent of the limit, which leaves little headroom for a burst.
 - **A Go heap limit of 640 MiB lowered the own-memory peak by 27 percent** with no measurable cost in throughput or refusals. It does not by itself make the collector hold less when idle.
 - **Run 2's idle values rise in every phase** (373, 440, 496 MiB). Three points cannot separate real growth (for example the store's metadata and index growing with the number of objects) from heap the collector has not yet needed to give back. The growth criterion is therefore **not met and not changed**, and the question is **open**: it needs a longer run (more phases) and a heap profile of the store.
+
+**Six-phase runs (10 December 2026), `GOMEMLIMIT=640MiB`.** Three runs of six phases of 6 minutes writing and 3 minutes idle, about 29,000 objects each (16 GiB):
+
+| Run | Own memory peak | Own memory after each idle (MiB) | Growth criterion | Kill | Refused writes |
+|---|---|---|---|---|---|
+| 8 December | 521 MiB | 502, 398, 357, 355, 503, 476 | met | none | 7,505 (volume limit) |
+| 10 December, first | 542 MiB | 480, 473, 487, 384, 473, 475 | met | none | 6,242 (volume limit; one clock skew) |
+| 10 December, second | 557 MiB | 489, 483, 453, 504, 439, 481 | met | none | 6,851 (volume limit) |
+
+Own memory does not rise phase after phase: the earlier three-phase rise was not growth. The peak stays below 80 percent (819 MiB) in every run. All refusals are explained by the [volume limit](#capacity); a run within configured capacity is still to be done, so REQ-63 is not closed.
 
 Criteria v2 were written from reasoning about what a leak is, not from run 1's numbers: page cache fills any cgroup limit by design, so total memory cannot distinguish a leak from caching; and returning memory is correct, so only growth is a fault. Run 1's failure stays on record under v1.
 
@@ -330,6 +375,7 @@ Each is tracked in the [requirements](../reference/requirements.md) (REQ-03 and 
 - **Backup:** manual backup and restore are implemented and tested; scheduling, backup encryption and retention are not. A restore must replay pending rights remediation before data is served.
 - **Scheduled reconciliation** and scheduled rights revalidation (M05).
 - **Distributed and cloud deployment:** one node only; AWS S3 and other services untested.
+- **Capacity:** no byte-level accounting or quota; recovery by deleting content is untested ([capacity](#capacity)).
 - **Observability:** alert delivery is not configured, dashboard rendering is not verified, and nothing alerts on the object store's own memory.
 - Temporary space and memory sizing of the worker for large uploads.
 

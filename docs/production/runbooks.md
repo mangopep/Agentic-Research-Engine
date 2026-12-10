@@ -82,7 +82,7 @@ The concurrency limit is reached. Check for slow requests first; they hold slots
 Alerts: `StorageCapacityHigh` (70 percent of the volume limit), `StorageVolumeLimitReached` (no volume can be added; only the free space inside existing volumes is left, which is the last warning before writes fail), `StorageFull` (the store refuses writes). Writes refused for lack of room fail with `storage-capacity` (HTTP 507) and are **not** retried: waiting does not help.
 
 1. On the storage dashboard, read `rag_storage_capacity` (`volumes_used`, `volumes_limit`). The limit is `VOLUME_MAX` volumes of `VOLUME_SIZE_MB` each (defaults 20 and 1024).
-2. Free room: remove content you no longer need. Deleted bytes return room only after the store compacts a volume; it does so on its own schedule, and compaction can be started by an operator.
+2. Free room by removing content you no longer need. Whether this returns room without adding volumes has not been tested, so do not rely on it.
 3. Or add room: raise `VOLUME_MAX` (and check that the host has the disk), then recreate the store with `docker compose up -d objectstore`. The data volume is kept.
 4. Check that the host has free disk space (`df -h`). A full host disk looks the same to the application but the alert reads `StorageOperationsFailing`, not capacity.
 5. Failed jobs with `storage-capacity` are not retried automatically. After room exists, re-queue them.
