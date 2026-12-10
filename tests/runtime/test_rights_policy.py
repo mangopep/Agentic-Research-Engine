@@ -52,6 +52,8 @@ UNDONE_BY_WITHDRAWAL = set(Action) - {
     Action.STOP_EXTERNAL_PROCESSING,
     Action.EXCLUDE_FROM_TRAINING,
     Action.MARK_RETRACTED,
+    Action.DELETE_DESCRIPTIVE_METADATA,  # only when the right to keep metadata ends
+    Action.REMOVE_SOURCE_LINK,  # only when the right to keep the link ends
 }
 
 
