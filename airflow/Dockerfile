@@ -13,8 +13,8 @@ RUN uv export --locked --no-dev --no-emit-project --no-hashes -o /requirements.t
 
 # apache/airflow 3.3.2 on Python 3.12, pinned by digest (Apache-2.0, amd64 and arm64).
 FROM apache/airflow:3.3.2-python3.12@sha256:9df9c8be4096b9cc626bd7cb1f2b8c712eef66c59c615f8c7e6200871ca10bd1
-COPY --from=uv /uv /tmp/uv
-COPY --from=wheel /requirements.txt /wheels /tmp/rag/
+COPY --chown=airflow:0 --from=uv /uv /tmp/uv
+COPY --chown=airflow:0 --from=wheel /requirements.txt /wheels /tmp/rag/
 RUN /tmp/uv venv /opt/airflow/rag --python /usr/python/bin/python3.12 \
     && /tmp/uv pip install --python /opt/airflow/rag/bin/python --no-cache -r /tmp/rag/requirements.txt \
     && /tmp/uv pip install --python /opt/airflow/rag/bin/python --no-cache --no-deps /tmp/rag/*.whl \
