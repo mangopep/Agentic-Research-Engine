@@ -133,11 +133,18 @@ class DocumentVault:
             for key in sorted(live - present.keys())
             if await store.stat(ObjectRef(collection_id, key.rsplit("/", 1)[1])) is None
         ]
-        # A deleted document keeps its content for the grace period, counted from deletion.
-        retained = await self._registry.referenced_object_keys(collection_id, deleted_since=cutoff)
         # Old and unreferenced in this snapshot. A referenced object can only become unreferenced
-        # later, which is the safe direction: it is kept until the next pass.
-        candidates = [s for s in present.values() if s.modified_at <= cutoff and s.ref.key not in retained]
+        # later, which is the safe direction: it is kept until the next pass. A deleted document
+        # keeps its content for the grace period, counted from deletion. The records are asked about
+        # one page of keys at a time, with a pause, instead of reading every recorded key at once.
+        old = [s for s in present.values() if s.modified_at <= cutoff]
+        candidates: list[StoredObject] = []
+        for start in range(0, len(old), LIST_PAGE):
+            page = old[start : start + LIST_PAGE]
+            retained = await self._registry.referenced_among(collection_id, [s.ref.key for s in page], cutoff)
+            candidates.extend(s for s in page if s.ref.key not in retained)
+            if start + LIST_PAGE < len(old):
+                await self._sleep(pace.total_seconds())
         removed: tuple[str, ...] = ()
         busy = 0
         if candidates:
