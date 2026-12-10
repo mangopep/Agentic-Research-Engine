@@ -300,6 +300,15 @@ def test_reconciliation_latency_on_a_bounded_collection(services: Services) -> N
         return report
 
     report = run(scenario())
+    # A run during which the host became overloaded measured the host, not reconciliation.
+    host_after = report["host_after"]
+    if host_after["load_1m"] > 2 * host_after["cpus"] or report["steady_before_p95_ms"] > 10 * max(
+        report["steady_after_p95_ms"], 1.0
+    ):
+        pytest.fail(
+            "INVALID RUN, not a latency result: the host was overloaded "
+            f"({report['host_before']} -> {host_after})"
+        )
     # The same requirement as the acceptance trial, on the bounded workload.
     assert not any("conflict" in p for p in report["passes"]), "a pass was starved"
     assert report["missing_after"] == 0
