@@ -48,6 +48,9 @@ flowchart TB
     ollama[Ollama]
     source[(Sources)]
 
+    ui[Web UI]
+    client --> ui
+    ui --> api
     client --> api
     api --> pg
     api --> os
@@ -61,6 +64,7 @@ flowchart TB
 
 | Component | Responsibility | Owns |
 |---|---|---|
+| Web UI | Chat, citations, knowledge base, ingestion, evaluation, feedback, health; built into the image, calls only the public API | No state beyond the session |
 | API | Authentication, validation, retrieval, generation, agent runs | No durable state |
 | Worker | Fetch, parse, chunk, embed, index, delete, reconcile | No durable state |
 | PostgreSQL | Source of truth | Documents, versions, chunks, jobs, runs, conversations |

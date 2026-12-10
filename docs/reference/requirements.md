@@ -3,7 +3,7 @@
 !!! info "Status: partly implemented"
     This is the full requirement list for the product. A requirement listed here is not built unless its status says so.
 
-Requirements are logical groups, not packages or services. Identifiers are stable: add new ones, never renumber. Status is **Done**, **Partial** or **Open**, as of 3 December 2026.
+Requirements are logical groups, not packages or services. Identifiers are stable: add new ones, never renumber. Status is **Done**, **Partial** or **Open**, as of 10 December 2026.
 
 ## A. Data ingestion and processing
 
@@ -88,15 +88,35 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | REQ-52 | Citation evaluation | Precision, coverage, validity, support | Reproducible report | Open |
 | REQ-53 | Evaluation automation | Regression gates, model and prompt comparison | CI gate | Open |
 
+## G. User interface and integrated acceptance
+
+The product is one application, not a set of backend services. It is complete only when a person can use it in a browser and the whole path from document discovery to a verified answer works against real services. REQ-54 and REQ-56 moved here from the proposed list; their identifiers are unchanged.
+
+| ID | Area | Requirement | Accepted when | Status |
+|---|---|---|---|---|
+| REQ-54 | User interface | Browser application served with the product: research chat, streamed answers, clickable citations, knowledge-base management, ingestion status, evaluation results, feedback and system health | Every screen below works against the production API in a browser | Open |
+| REQ-70 | Research chat | Ask a question, see the answer stream, follow-up questions in a conversation, stop a running answer, see abstention and refusal reasons | Playwright: normal, complex, insufficient-evidence and guarded questions end in the right state; stop cancels generation | Open |
+| REQ-71 | Citation display | Each claim links to its source passage with document, version, page or section and the exact supporting span; a citation that fails verification is never shown as supported | Clicking a citation opens the stored passage the verifier accepted; a tampered citation is rejected in the browser test | Open |
+| REQ-72 | Knowledge-base management | Create, list and delete collections; add documents by upload or source; see document, version and rights state; remove content | Created and removed content appears and disappears in the UI, API, object store and index | Open |
+| REQ-73 | Ingestion status | Per-run and per-document state through discovery, extraction, chunking, embedding and indexing, with failures, reasons and retry | A forced failure is shown with its reason and recovers after retry; counts equal database counts | Open |
+| REQ-74 | Evaluation results | Browse versioned evaluation runs: dataset, model, prompt and code versions, retrieval, answer, citation, latency and reliability results, and comparison with a baseline | Values shown equal the stored report; no run, no numbers | Open |
+| REQ-75 | System health | Dependency state, queues, error and latency figures and active alerts read from the live system | Stopping a dependency changes the screen; restarting it recovers | Open |
+| REQ-56 | User feedback | Rate an answer and add a note; the record is linked to the answer trace and shown in evaluation review | A rating in the browser is stored with the trace ID and visible to the reviewer | Open |
+| REQ-76 | Authentication in the UI | Sign-in, session expiry, sign-out, roles, and collection isolation in every screen | An unauthenticated or wrong-role request is refused by the API and the UI shows it; no cross-collection result | Open |
+| REQ-77 | No simulated behaviour | Every UI value comes from a production API call. The product contains no mock answers, fake metrics or hard-coded success states | A test that replaces the backend with failure shows the failure; a repository check finds no fixture data in shipped UI code | Open |
+| REQ-78 | Browser acceptance tests | Playwright suite on the full stack: normal and complex questions, insufficient evidence, guardrails, citation verification, authentication, document ingestion, streaming, caching, concurrent users, failures and recovery | Suite passes on a clean checkout in CI and locally; every listed behaviour has at least one test | Open |
+| REQ-79 | Pipeline acceptance | A real document is discovered, extracted, chunked, embedded, indexed, retrieved and cited in a verified answer shown in the browser, using the same code as production | One run on real documents with every stage's output checked against the database and index | Open |
+| REQ-80 | System quality measurement | Answer quality, retrieval accuracy, citation accuracy, latency and reliability measured on versioned datasets, through the running application | Reproducible report that names dataset, model, prompt, chunker and code versions; regression gate in CI | Open |
+| REQ-81 | Launch procedure | One documented procedure takes a person from a fresh clone to a running application they can query | The procedure is run from a clean clone and its commands and outputs are recorded in the guide | Open |
+| REQ-82 | Owner acceptance | The owner launches the application, asks questions and validates results; the outcome is recorded | Written acceptance record exists. Automated tests passing is not acceptance | Open |
+
 ## Proposed additions
 
 Capabilities found during design that the groups above do not name.
 
 | ID | Area | Requirement | Status |
 |---|---|---|---|
-| REQ-54 | User interface | Web interface for questions and sources | Proposed |
 | REQ-55 | Messaging channel | Optional chat-bot access with the same permissions | Proposed |
-| REQ-56 | User feedback | Record ratings linked to traces | Proposed |
 | REQ-57 | Agentic workflow | Bounded retrieve, grade, rewrite, answer loop | Proposed |
 | REQ-58 | Ingestion reporting | Per-run summary of fetched, failed, indexed | Proposed |
 | REQ-59 | Notebooks | Runnable walkthroughs that import production modules | Proposed |
@@ -117,5 +137,6 @@ Capabilities found during design that the groups above do not name.
 | X-SEC | Security | OWASP Top 10, API, LLM and Agentic lists, ASVS, MITRE ATLAS, NIST AI RMF and SSDF, SLSA, OpenSSF, CIS mapped to code and tests; SBOM, provenance; AI threat model; private staging images. No compliance claim without evidence |
 | X-CODE | Code quality | SOLID, DRY, KISS, YAGNI, strict typing, PEP 8 and 257, reviewed for correctness beyond tools |
 | X-TEST | Testing | Unit, property, adapter, contract, integration, API, end-to-end, regression, boundary, concurrency, transaction, security, adversarial, fault, recovery, load, stress, soak, migration, backup, restore, compatibility, AI evaluation, release artifacts; justify what does not apply |
+| X-ACC | Integrated acceptance | A capability counts as done only when it works through the browser against real services, not when its backend tests pass; mocks are allowed only below the acceptance level and never in shipped code |
 | X-DOC | Documentation | Simple English, diagrams, API, verified commands and outputs, configuration, security, troubleshooting, runbooks, benchmarks, release history |
 | X-DEP | Deployment | Local first, cloud agnostic, AWS and Azure extensible, portable multi-architecture images, Terraform where justified, secure CI/CD; no cloud claim without test |
