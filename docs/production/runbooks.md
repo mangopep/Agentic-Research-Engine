@@ -79,7 +79,7 @@ The concurrency limit is reached. Check for slow requests first; they hold slots
 
 ## Storage capacity
 
-Alerts: `StorageCapacityHigh` (80 percent of the volume limit), `StorageCapacityCritical` (90 percent), `StorageFull` (the store refuses writes). Writes refused for lack of room fail with `storage-capacity` (HTTP 507) and are **not** retried: waiting does not help.
+Alerts: `StorageCapacityHigh` (70 percent of the volume limit), `StorageVolumeLimitReached` (no volume can be added; only the free space inside existing volumes is left, which is the last warning before writes fail), `StorageFull` (the store refuses writes). Writes refused for lack of room fail with `storage-capacity` (HTTP 507) and are **not** retried: waiting does not help.
 
 1. On the storage dashboard, read `rag_storage_capacity` (`volumes_used`, `volumes_limit`). The limit is `VOLUME_MAX` volumes of `VOLUME_SIZE_MB` each (defaults 20 and 1024).
 2. Free room: remove content you no longer need. Deleted bytes return room only after the store compacts a volume; it does so on its own schedule, and compaction can be started by an operator.

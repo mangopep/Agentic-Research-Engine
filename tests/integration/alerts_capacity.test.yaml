@@ -1,0 +1,35 @@
+# promtool unit test of the storage capacity alerts. Run by test_capacity.py against the real rules.
+rule_files: [/t/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'rag_storage_capacity{measure="ratio"}'
+        values: "0.35 0.7 0.7 0.7 0.7 0.7 0.7 1 1 1"
+      - series: 'rag_storage_operation_duration_seconds_count{outcome="storage-capacity"}'
+        values: "0 0 0 0 0 0 0 0 0 0 0 0 5 10 15 20"
+    alert_rule_test:
+      - {eval_time: 1m, alertname: StorageCapacityHigh, exp_alerts: []}
+      - eval_time: 7m
+        alertname: StorageCapacityHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Object storage has used at least 70 percent of its volume limit
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-capacity
+      - {eval_time: 7m, alertname: StorageVolumeLimitReached, exp_alerts: []}
+      - eval_time: 9m
+        alertname: StorageVolumeLimitReached
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: Object storage cannot add volumes; only the free space in its volumes is left
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-capacity
+      - {eval_time: 9m, alertname: StorageFull, exp_alerts: []}
+      - eval_time: 14m
+        alertname: StorageFull
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: Object storage is full and refusing writes
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-capacity

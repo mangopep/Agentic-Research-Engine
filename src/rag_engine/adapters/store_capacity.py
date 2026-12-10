@@ -15,8 +15,8 @@ _SERIES = re.compile(r"^(?P<name>SeaweedFS_[A-Za-z_]+)(?P<labels>\{[^}]*\})?\s+(
 
 
 def parse(text: str) -> Capacity | None:
-    """Read the three series; None if the text is not the store's metrics."""
-    volumes = maximum = failures = 0
+    """Read the two series; None if the text is not the store's metrics."""
+    volumes = maximum = 0
     seen = False
     for line in text.splitlines():
         match = _SERIES.match(line)
@@ -31,9 +31,7 @@ def parse(text: str) -> Capacity | None:
             maximum, seen = maximum + number, True
         elif name == "SeaweedFS_volumeServer_volumes" and 'type="volume"' in labels:
             volumes += number
-        elif name == "SeaweedFS_master_volume_creation_total" and 'result="failure"' in labels:
-            failures += number
-    return Capacity(volumes, maximum, failures) if seen else None
+    return Capacity(volumes, maximum) if seen else None
 
 
 def _fetch(url: str, timeout: float) -> str:

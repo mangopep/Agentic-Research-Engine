@@ -173,15 +173,16 @@ class S3ObjectStore:
         return stored
 
     async def _explain_refusal(self, error: DependencyUnavailableError) -> None:
-        """A write the store failed is a full store, not an outage, if its volumes are used up.
+        """A write the store refused is a full store, not an outage, if it cannot add a volume.
 
-        The store gives the same answer for both, so its metrics decide. Without them the
-        failure stays what it looked like: temporary.
+        The store gives the same answer for both, and being at its volume limit does not by itself
+        mean writes fail, so this is asked only after a write has failed (after the client's own
+        retries). Without readable metrics the failure stays what it looked like: temporary.
         """
         if self._capacity is None:
             return
         capacity = await self._capacity()
-        if capacity and capacity.exhausted:
+        if capacity and capacity.at_limit:
             raise StorageCapacityError(
                 f"object storage is full ({capacity.volumes} of {capacity.max_volumes} volumes in use)"
             ) from error
