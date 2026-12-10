@@ -64,7 +64,7 @@ class Services:
     instruments: telemetry.Telemetry
 
     async def close(self) -> None:
-        await self.source.close()
+        await self.source.aclose()
         await self.stores.close()
         await self.database.close()
         await self.instruments.close()
