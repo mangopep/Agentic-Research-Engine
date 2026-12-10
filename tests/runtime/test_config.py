@@ -15,6 +15,18 @@ def test_defaults_are_safe() -> None:
     assert settings.limits.max_request_bytes == 1024 * 1024
 
 
+@pytest.mark.parametrize("empty", ["", "   "])
+def test_an_empty_arxiv_arrangement_means_none_is_recorded(
+    monkeypatch: pytest.MonkeyPatch, empty: str
+) -> None:
+    """Compose passes `${RAG_ARXIV_ARRANGEMENT:-}`; the first real Airflow run failed on every task
+    with "String should have at least 1 character" until empty counted as unset."""
+    monkeypatch.setenv("RAG_ARXIV_ARRANGEMENT", empty)
+    assert load_settings().arxiv_arrangement is None
+    monkeypatch.setenv("RAG_ARXIV_ARRANGEMENT", "agreement-2026-12")
+    assert load_settings().arxiv_arrangement == "agreement-2026-12"
+
+
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.10", "example.org"])  # noqa: S104
 def test_token_is_required_beyond_this_machine(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
     monkeypatch.setenv("RAG_BIND_HOST", host)

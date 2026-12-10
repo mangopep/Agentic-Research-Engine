@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from rag_engine.engine.core.errors import EngineError
@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
+
+    @field_validator("arxiv_arrangement", mode="before")
+    @classmethod
+    def empty_arrangement_is_none(cls, value: object) -> object:
+        """Compose passes `${RAG_ARXIV_ARRANGEMENT:-}`, which is empty until an arrangement is recorded.
+        Empty means unset, as for the other optional settings; it must not stop every command."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def require_token_beyond_this_machine(self) -> "Settings":
