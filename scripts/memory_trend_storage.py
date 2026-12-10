@@ -62,6 +62,27 @@ SIZES = (10_000, 100_000, 300_000, 1_000_000, 9_000_000)
 WEIGHTS = (2, 6, 6, 4, 0.5)
 
 
+def first_internal_error_context(rig: "Rig", objects: int, bytes_written: int) -> dict[str, object]:
+    """Capture what the store reports when it first refuses a write: disk use and error lines only."""
+    context: dict[str, object] = {"objects_before": objects, "mib_before": round(bytes_written / MIB, 1)}
+    for name, arguments in (
+        ("df", ("exec", "-T", "objectstore", "df", "-k")),
+        ("log", ("logs", "--tail=300", "objectstore")),
+    ):
+        try:
+            output = rig.compose(*arguments)
+        except Exception as error:
+            context[name] = f"unavailable:{type(error).__name__}"
+            continue
+        lines = output.splitlines()
+        if name == "log":
+            lines = [line for line in lines if re.search(r"error|full|no space|fail|limit|max", line, re.I)][
+                -15:
+            ]
+        context[name] = [line[:200] for line in lines[:15]]
+    return context
+
+
 def write_refusal_category(error: EngineError) -> str:
     """Return a safe, low-cardinality explanation without exposing exception messages."""
     cause = error.__cause__
@@ -177,9 +198,11 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
     phase = 0
     refused_by_phase = [0] * phases
     refused_categories: dict[str, int] = {}
+    bytes_written = 0
+    diagnostics: dict[str, object] = {}
 
     async def writer() -> None:
-        nonlocal refused
+        nonlocal refused, bytes_written
         while not stop.is_set():
             if not writing.is_set():
                 await asyncio.sleep(0.5)
@@ -192,11 +215,14 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
             write_phase = phase
             try:
                 written.append((await store.put(collection, content())).ref)
+                bytes_written += len(data)
             except EngineError as error:
                 refused += 1
                 refused_by_phase[write_phase] += 1
                 category = write_refusal_category(error)
                 refused_categories[category] = refused_categories.get(category, 0) + 1
+                if "InternalError" in category and not diagnostics:
+                    diagnostics.update(first_internal_error_context(rig, len(written), bytes_written))
             await asyncio.sleep(0.2)
 
     async def reader() -> None:
@@ -258,6 +284,8 @@ async def run(rig: Rig, phases: int, write_minutes: float, idle_minutes: float) 
         "objects_written": len(written), "writes_refused": refused,
         "writes_refused_by_phase": refused_by_phase,
         "write_refusal_categories": refused_categories,
+        "bytes_written_mib": round(bytes_written / MIB, 1),
+        "first_internal_error_context": diagnostics,
         "criteria_version": 2, "heap_after_each_idle": profiles,
         "gomemlimit": os.environ.get("RAG_GOMEMLIMIT"),
         "cpu_seconds_per_1000_objects": round(cpu / max(len(written), 1) * 1000, 2),
