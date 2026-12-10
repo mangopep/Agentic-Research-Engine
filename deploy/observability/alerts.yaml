@@ -57,26 +57,25 @@ groups:
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-operations-failing
       - alert: StorageCapacityHigh
         expr: >-
-          max(rag_storage_capacity{measure="ratio"}) >= 0.8
+          max(rag_storage_capacity{measure="ratio"}) >= 0.7
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: Object storage is at least 80 percent of its volume limit
+          summary: Object storage has used at least 70 percent of its volume limit
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-capacity
-      - alert: StorageCapacityCritical
+      - alert: StorageVolumeLimitReached
         expr: >-
-          max(rag_storage_capacity{measure="ratio"}) >= 0.9
+          max(rag_storage_capacity{measure="ratio"}) >= 1
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: Object storage is at least 90 percent of its volume limit
+          summary: Object storage cannot add volumes; only the free space in its volumes is left
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-capacity
       - alert: StorageFull
         expr: >-
-          max(rag_storage_capacity{measure="exhausted"}) == 1
-          or sum(rate(rag_storage_operation_duration_seconds_count{outcome="storage-capacity"}[2m])) > 0
+          sum(rate(rag_storage_operation_duration_seconds_count{outcome="storage-capacity"}[2m])) > 0
         labels:
           severity: critical
         annotations:

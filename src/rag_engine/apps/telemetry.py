@@ -81,7 +81,6 @@ class Telemetry:
         self._capacity.set(capacity.volumes, {"measure": "volumes_used"})
         self._capacity.set(capacity.max_volumes, {"measure": "volumes_limit"})
         self._capacity.set(capacity.ratio, {"measure": "ratio"})
-        self._capacity.set(1 if capacity.exhausted else 0, {"measure": "exhausted"})
 
     def reconciliation(self, run: ReconciliationRun, age_seconds: float) -> None:
         """The latest recorded pass. Gauges, so they hold until a newer pass replaces them."""

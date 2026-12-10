@@ -61,11 +61,14 @@ class StoredObject:
 
 @dataclass(frozen=True)
 class Capacity:
-    """How full an object store is, in the units it enforces."""
+    """How many volumes an object store has made and may make.
 
-    volumes: int  # volumes the store has made
-    max_volumes: int  # volumes it is allowed to make
-    growth_failures: int  # times it failed to make one
+    The store grows in batches of volumes, so a count at the limit means no volume can be added.
+    Writes can still succeed until the free space in the volumes it has runs out.
+    """
+
+    volumes: int
+    max_volumes: int
 
     @property
     def ratio(self) -> float:
@@ -73,9 +76,8 @@ class Capacity:
         return self.volumes / self.max_volumes if self.max_volumes else 0.0
 
     @property
-    def exhausted(self) -> bool:
-        """No volume can be added and the store has already tried and failed to add one."""
-        return self.max_volumes > 0 and self.volumes >= self.max_volumes and self.growth_failures > 0
+    def at_limit(self) -> bool:
+        return self.max_volumes > 0 and self.volumes >= self.max_volumes
 
 
 class ObjectStore(Protocol):
