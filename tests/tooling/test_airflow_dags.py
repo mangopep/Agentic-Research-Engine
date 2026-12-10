@@ -255,6 +255,16 @@ def test_every_path_a_dockerfile_copies_is_allowed_by_dockerignore() -> None:
                 )
 
 
+def test_tasks_reach_the_api_server_by_its_service_name() -> None:
+    """Tasks run in the scheduler's container but talk to the API server's execution API. Left at its
+    default (localhost) every task failed with "connection refused" in the first real run."""
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "compose.yaml").read_text()
+    line = next(item for item in text.splitlines() if "AIRFLOW__CORE__EXECUTION_API_SERVER_URL" in item)
+    assert "http://airflow-api-server:8080/execution/" in line
+    assert "airflow-api-server:" in text  # the service the URL names
+
+
 def test_the_database_url_command_prints_no_trailing_newline() -> None:
     """`echo` ended the URL with a newline, so Airflow looked for a database named "airflow<newline>"
     (found when the stack was first really started)."""
