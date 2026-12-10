@@ -1,0 +1,8 @@
+# Test override for the memory profile: room for its whole workload. The profile writes about 17 GiB
+# in six phases; the store's default limit is 20 volumes of 1 GiB, and a store at its limit refuses
+# writes (see the capacity section of the storage design page). The workload is not reduced: the
+# limit is raised to 40 volumes (40 GiB) so that a refusal in the profile would mean something else.
+services:
+  objectstore:
+    environment:
+      VOLUME_MAX: ${RAG_VOLUME_MAX:-40}
