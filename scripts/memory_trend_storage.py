@@ -45,7 +45,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PROJECT, PORT = "rag-engine-memory-storage", 38363
 COMPOSE: tuple[str, ...] = (
     "docker", "compose", f"--project-name={PROJECT}", "--file=compose.yaml",
-    "--file=tests/integration/compose.test.yaml", "--profile=app",
+    "--file=tests/integration/compose.test.yaml", "--file=tests/integration/compose.memory-capacity.yaml",
+    "--profile=app",
 )  # fmt: skip
 if os.environ.get("RAG_GOMEMLIMIT"):  # the heap limit under test, only when asked for
     COMPOSE = (*COMPOSE[:-1], "--file=tests/integration/compose.gomemlimit.yaml", COMPOSE[-1])
