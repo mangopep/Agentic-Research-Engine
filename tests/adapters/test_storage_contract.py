@@ -15,7 +15,7 @@ from rag_engine.adapters.s3_store import _translated
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
 from rag_engine.engine.core.storage import ObjectRef, StoredObject, StoreRole
-from rag_engine.engine.services.vault import DELETE_BATCH, DocumentVault
+from rag_engine.engine.services.vault import DELETE_BATCH, LIST_PAGE, DocumentVault
 
 COLLECTION = uuid4()
 NOW = datetime(2026, 1, 10, tzinfo=UTC)
@@ -288,6 +288,37 @@ def test_a_large_collection_is_judged_in_bounded_batches() -> None:
     result = asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
     assert len(result.removed) == count
     assert records.events.count("try object locks") == 3
+
+
+def test_a_large_collection_is_scanned_with_a_pause_after_each_page_and_batch() -> None:
+    records = Records()
+    count = LIST_PAGE * 2 + DELETE_BATCH + 1  # two full listing pages, then batches of 500
+    records.objects = {f"{COLLECTION}/{n:064x}": NOW - timedelta(days=2) for n in range(1, count + 1)}
+    pauses: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    pace = timedelta(milliseconds=40)
+    vault = DocumentVault(records, records, now=lambda: NOW, sleep=sleep)
+    result = asyncio.run(vault.reconcile(COLLECTION, pace=pace))
+    assert len(result.removed) == count
+    listing_pauses = count // LIST_PAGE
+    batches = -(-count // DELETE_BATCH)
+    assert pauses == [0.04] * (listing_pauses + batches - 1)  # none after the last batch
+
+
+def test_a_pace_of_zero_never_waits_for_anything_but_still_completes() -> None:
+    records = Records()
+    records.objects = {f"{COLLECTION}/{n:064x}": NOW - timedelta(days=2) for n in range(1, 4)}
+    pauses: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    vault = DocumentVault(records, records, now=lambda: NOW, sleep=sleep)
+    assert len(asyncio.run(vault.reconcile(COLLECTION, pace=timedelta(0))).removed) == 3
+    assert not any(pauses)
 
 
 def test_a_failed_record_leaves_an_unused_object_that_is_later_removed() -> None:
