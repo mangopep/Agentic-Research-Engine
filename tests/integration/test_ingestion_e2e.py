@@ -176,7 +176,8 @@ def test_authorised_documents_are_stored_and_the_rest_keep_only_what_is_permitte
         metadata = {r["external_id"]: r for r in await p.rows(
             "SELECT * FROM document_metadata WHERE collection_id = $1", p.collection
         )}  # fmt: skip
-        assert sorted(metadata) == [f"PMC{b + 3}", f"PMC{b + 4}", f"PMC{b + 5}", f"PMC{b + 6}"]
+        # Metadata is kept for every document the rights allow, stored or not, so a withdrawal can remove it.
+        assert sorted(metadata) == [f"PMC{b + n}" for n in range(1, 8)]
         assert all(r["notice"] and "PubMed Central" in r["notice"] for r in metadata.values())
         assert all(
             r["source_url"].startswith("https://pmc.ncbi.nlm.nih.gov/articles/") for r in metadata.values()
