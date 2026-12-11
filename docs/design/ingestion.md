@@ -207,7 +207,7 @@ Implemented and tested with fakes for the database, queue and storage; not yet r
 | Job handler | `services/ingestion.py` `IngestionHandler` | Rights first, content second: `ContentRights.authorize`, then `StreamingSource.open`, then `DocumentVault.save`. A refusal never requests the bytes. Version registration is the vault's, with the trust group of the collection |
 | Outcomes | `Outcome`, `failure_for` | `stored` or `metadata-only` are successes. Rate limits retry after the stated wait; outages retry; refusals, bad content and integrity failures do not |
 
-The handler keeps descriptive metadata and the link for documents whose content is refused, through a `MetadataSink`. Its PostgreSQL implementation, the worker loop and the parse, chunk, embed and index stages are not built. A stored document is not "ready": nothing has parsed it.
+The handler keeps descriptive metadata and the link, through a `MetadataSink`, for every document whose rights allow them, whether or not its content is stored; a withdrawal can then remove them. Its PostgreSQL implementation, the worker loop and the parse, chunk, embed and index stages are not built. A stored document is not "ready": nothing has parsed it.
 
 ### Contracts the next milestones build on
 
