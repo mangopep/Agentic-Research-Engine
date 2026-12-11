@@ -35,4 +35,4 @@ node_modules/
 .vscode/
 
 # Pinned developer binaries
-.tools/
+.tools
