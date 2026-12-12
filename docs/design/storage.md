@@ -348,7 +348,21 @@ Own memory does not rise phase after phase: the earlier three-phase rise was not
 
 Criteria v2 were written from reasoning about what a leak is, not from run 1's numbers: page cache fills any cgroup limit by design, so total memory cannot distinguish a leak from caching; and returning memory is correct, so only growth is a fault. Run 1's failure stays on record under v1.
 
-Recommendation, not applied: set `GOMEMLIMIT` to about 640 MiB for the object store (62 percent of its limit) after the growth question is answered, and alert on own memory. The container limit is not raised.
+**Runs within configured capacity (12 December 2026).** The earlier six-phase runs stopped writing at 16 GiB because the volume limit refused writes, so they carried less data. These three runs raised `VOLUME_MAX` to 40 and wrote the whole workload (about 37,000 objects, 21 GiB, six phases of 6 minutes writing and 3 idle), with the criteria unchanged:
+
+| Run | Heap limit | Refused | Own memory peak | Own memory after each idle (MiB) | Growth criterion |
+|---|---|---|---|---|---|
+| 3 phases | none | 0 | 784 MiB (76.6 percent) | 611, 274, 329 | met |
+| 6 phases | none | 0 | 780 MiB | 238, 564, 570, 672, 468, 431 | **failed** (+82 percent at the worst point) |
+| 6 phases | `GOMEMLIMIT=640MiB` | 0 | **546 MiB (53 percent)** | 466, 379, 511, 373, 401, 481 | **met** (worst +10 percent, then below) |
+
+An attempt on 12 December between 04:00 and 07:42 was stopped when the laptop went to sleep with its lid closed; it is excluded and is not a result.
+
+**What explains the failed run.** A heap profile of the failed run showed the live Go heap almost flat (270 to 317 MiB in use over six phases, about 9 MiB more per phase, following the number of objects). About 230 MiB is fixed at start (the filer's database write buffer, 112 to 128 MiB, and its log buffers). The figure the criterion reads is memory the system sees, and that depends on how much idle heap the Go runtime has given back (164 to 548 MiB released, varying from phase to phase). It was not a leak, but the criterion was not met and was not changed. With the heap limit the runtime gives memory back when it nears 640 MiB, so the figure stays flat.
+
+**Applied.** `compose.yaml` sets `GOMEMLIMIT: 640MiB` for the object store (62 percent of its 1 GiB limit). A test fails if either number changes, because the memory run must then be repeated. The container limit is not raised.
+
+What this does not show: one node, one laptop, one object-size mix (10 KB to 9 MB), six phases. The store's memory with far more objects than 37,000 is not measured, and the live heap does grow slowly with the object count. An alert on the store's own memory (not total memory, which always sits at the limit) is still open (REQ-68).
 
 ## Measurements
 
