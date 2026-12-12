@@ -145,7 +145,7 @@ services:
   reconcile: # remove unused objects: list, read and delete inside each group
     <<: *app
     profiles: [maintenance]
-    command: [python, -m, rag_engine.apps.reconcile, --secrets-dir, /run/secrets]
+    entrypoint: [python, -m, rag_engine.apps.reconcile, --secrets-dir, /run/secrets] # arguments given to `run` are added
     environment: &maintenance-environment
       <<: *app-environment
       RAG_S3_ENDPOINT: https://objectstore:8333
@@ -161,7 +161,7 @@ services:
   backup: # export and verify with read-only keys
     <<: *app
     profiles: [maintenance]
-    command: [python, -m, rag_engine.apps.backup, --secrets-dir, /run/secrets]
+    command: [python, -m, rag_engine.apps.backup, --secrets-dir, /run/secrets] # scripts/backup.py gives the whole command
     environment: *maintenance-environment
     volumes:
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/ro:/run/groups/ro:ro
@@ -183,7 +183,7 @@ services:
   groups: # assign and reassign collections; reassignment reads with maint keys and writes with rw
     <<: *app
     profiles: [maintenance]
-    command: [python, -m, rag_engine.apps.groups, --secrets-dir, /run/secrets]
+    entrypoint: [python, -m, rag_engine.apps.groups, --secrets-dir, /run/secrets] # arguments given to `run` are added
     environment: *maintenance-environment
     volumes:
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro

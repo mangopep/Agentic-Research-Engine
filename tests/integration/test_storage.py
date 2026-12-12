@@ -631,6 +631,30 @@ def test_the_documented_reconcile_command_runs_and_records_its_result(services: 
     assert found.failed == 0, output
 
 
+def test_the_documented_groups_command_assigns_and_shows_a_trust_group(services: Services) -> None:
+    """`docker compose run --rm groups assign COLLECTION GROUP --actor NAME`, exactly as the runbook says.
+
+    The arguments given to `run` must be added to the command, not replace it: once they replaced it, the
+    container tried to execute the word `assign` and failed, and no test noticed because the tests used
+    the code directly."""
+    services.compose("build", "worker")
+
+    async def make() -> Any:
+        database = Database(**services.database(), timeout=3)
+        await database.open()
+        collection = await DocumentStore(database).ensure_collection(f"groups-cli-{uuid4()}")
+        await database.close()
+        return collection
+
+    collection = run(make())
+    services.compose("run", "--rm", "--no-deps", "groups", "show", str(collection))
+    services.compose(
+        "run", "--rm", "--no-deps", "groups", "assign", str(collection), "red", "--actor", "cli-test"
+    )
+    shown = services.compose("run", "--rm", "--no-deps", "groups", "show", str(collection))
+    assert "red" in shown
+
+
 def test_only_verified_tls_is_accepted(services: Services, tmp_path: Path) -> None:
     other = tmp_path / "other"
     create(other)  # a second, unrelated authority
