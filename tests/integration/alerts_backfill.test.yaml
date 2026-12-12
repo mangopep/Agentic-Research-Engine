@@ -1,0 +1,28 @@
+# promtool unit test of the backfill alerts. Run by test_backfill.py against the real rules.
+rule_files: [/t/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'rag_backfill_runs{state="failed"}'
+        values: "0 0 1 1 1 1 1 1 1 1 1 1 1 1 0 0"
+      - series: 'rag_backfill_runs{state="stalled"}'
+        values: "0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - {eval_time: 5m, alertname: BackfillWindowFailed, exp_alerts: []}
+      - eval_time: 13m
+        alertname: BackfillWindowFailed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A backfill window failed and has not been run again
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#historical-backfill
+      - {eval_time: 15m, alertname: BackfillWindowFailed, exp_alerts: []}
+      - {eval_time: 15m, alertname: BackfillStalled, exp_alerts: []}
+      - eval_time: 20m
+        alertname: BackfillStalled
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A backfill window is marked running but has not moved for hours
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#historical-backfill

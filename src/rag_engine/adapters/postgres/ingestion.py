@@ -50,7 +50,11 @@ class IngestionStore:
             if stored != (previous.value if previous else None):
                 raise ConflictError("another discovery moved the checkpoint first")
             created = 0
-            for job in jobs:
+            # Always in the same order, whatever order the source listed them. Two discoveries that
+            # found the same documents (the daily one lists newest first, a backfill oldest first) would
+            # otherwise wait on each other's unique keys, one holding A and wanting B, the other the
+            # reverse, and PostgreSQL would end one of them as a deadlock.
+            for job in sorted(jobs, key=lambda j: j.idempotency_key):
                 _, was_created = await JobQueue.enqueue_in(
                     connection, INGEST_KIND, job.idempotency_key, job.to_payload(), DEFAULT_ATTEMPTS
                 )

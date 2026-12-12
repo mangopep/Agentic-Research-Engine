@@ -148,6 +148,10 @@ class ArxivSource:
         self._client = client
         self._now = now
 
+    async def aclose(self) -> None:
+        """Release the client's connections. The command that built the source calls this once."""
+        await self._client.close()
+
     # --- discovery -------------------------------------------------------------------------
 
     def discover_since(self, checkpoint: Checkpoint | None) -> Discovery:

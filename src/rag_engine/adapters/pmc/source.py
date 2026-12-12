@@ -162,6 +162,10 @@ class PmcSource:
     async def close(self) -> None:
         await asyncio.to_thread(self._client.close)
 
+    async def aclose(self) -> None:
+        """The name the ingest command closes a source by."""
+        await self.close()
+
     # --- discovery -------------------------------------------------------------------------
 
     def discover_since(self, checkpoint: Checkpoint | None) -> Discovery:

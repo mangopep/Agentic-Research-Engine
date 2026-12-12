@@ -197,7 +197,7 @@ services:
   ingest: # discover, work and revalidate: what the scheduler runs. Reads and writes, and removes content
     <<: *app
     profiles: [maintenance]
-    command: [python, -m, rag_engine.apps.ingest, --secrets-dir, /run/secrets]
+    entrypoint: [python, -m, rag_engine.apps.ingest, --secrets-dir, /run/secrets] # arguments given to `run` are added
     environment:
       <<: *maintenance-environment
       RAG_ARXIV_ARRANGEMENT: ${RAG_ARXIV_ARRANGEMENT:-} # empty until an arrangement with arXiv is recorded
