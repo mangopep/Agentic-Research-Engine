@@ -101,7 +101,7 @@ Per collection. Slow work happens without any lock; deletion holds only the lock
 
 Deletion keeps no record of intent: each pass derives what to delete from the listing and the records, so a crash at any point leaves either the object (found again) or no object. A failed deletion raises and is never reported as done. Saves of other content never wait for a deletion, which is the point of the design; a save of the same content waits for one object's deletion, bounded by 30 s, and then fails as retryable.
 
-**Status.** Implemented and covered by contract tests with every interruption point (a record that appears after the first read, an object whose lock is held, a failed delete, a lost lock, large collections in batches). The real-service race and starvation tests ran during development; the latency result of the final design (paced listing) is in [Result with paced listing](#result-with-paced-listing). The table below is the evidence for the superseded design.
+**Status.** Implemented and covered by contract tests with every interruption point (a record that appears after the first read, an object whose lock is held, a failed delete, a lost lock, large collections in batches). The real-service race test failed its first run in CI on this design (it expected the old behaviour, and its timing never let a reconciliation delete before a save arrived); the tests were corrected to the contract below and are being run again. The starvation trial and the latency result of the final design (paced listing) are in [Result with paced listing](#result-with-paced-listing). The table below is the evidence for the superseded design.
 
 ### First design (superseded): the exclusive lock while deleting
 
