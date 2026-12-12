@@ -480,9 +480,11 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
             await asyncio.sleep(1)
         assert [i.ref async for i in store.list(collection)] == [first[0]]
 
-        # Reconciliation does not wait for a save in flight and does not queue behind it. It judges
-        # only what is old and unrecorded, so it removes nothing here, and the save still completes
-        # with its content intact (ADR 0015; before it, reconciliation was refused for a busy collection).
+        # Reconciliation does not wait for a save in flight and does not queue behind it (ADR 0015; before
+        # it, reconciliation was refused for a busy collection). It must still do its work: an old,
+        # unrecorded object is removed while the save is in flight, and only that one. The save then
+        # completes with its content intact.
+        orphan = await store.put(collection, pieces(os.urandom(2048)))
         gate = asyncio.Event()
 
         async def slow() -> AsyncIterator[bytes]:
@@ -491,7 +493,9 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
 
         saving = asyncio.create_task(vault.save(collection, slow(), describe))
         await asyncio.sleep(0.5)
-        assert (await later.reconcile(collection)).removed == ()
+        assert not saving.done()  # the save really is between its steps
+        assert (await later.reconcile(collection)).removed == (orphan.ref.key,)
+        assert await store.stat(orphan.ref) is None
         gate.set()
         ref, _ = await saving
         assert (await later.reconcile(collection)).removed == ()
