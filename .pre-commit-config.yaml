@@ -24,6 +24,11 @@ repos:
 
   - repo: local
     hooks:
+      - id: no-tools-link
+        name: .tools is a local link, never committed
+        entry: ".tools is created by `make setup` and linked between worktrees; it must not be committed"
+        language: fail
+        files: ^\.tools(/|$)
       - id: uv-lock-check
         name: uv.lock is current
         entry: uv lock --check
