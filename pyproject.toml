@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "agentic-research-engine"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hostable engine for retrieval-augmented generation and agents with cited evidence."
 readme = "README.md"
 license = "Apache-2.0"
