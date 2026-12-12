@@ -130,6 +130,7 @@ addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
 markers = [
     "network: needs access to the package index (make test-network)",
     "stack: needs Docker and builds the Compose stack (make test-stack)",
+    "benchmark: a long measured run for a quiet host, not part of CI (make bench-reconcile)",
 ]
 xfail_strict = true
 filterwarnings = ["error"]

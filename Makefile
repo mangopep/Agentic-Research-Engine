@@ -104,7 +104,10 @@ local-secrets: ## Create missing secret files for Docker Compose (never overwrit
 	$(UV_RUN) python scripts/local_secrets.py
 
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
-	$(UV_RUN) pytest -m stack
+	$(UV_RUN) pytest -m "stack and not benchmark"
+
+bench-reconcile: ## Measure save latency during reconciliation on a quiet host, about 40 minutes (needs Docker)
+	$(UV_RUN) pytest -m benchmark tests/integration/test_reconcile_diagnostic.py
 
 bench-storage: ## Load object storage and compare with targets (needs Docker)
 	$(UV_RUN) python scripts/bench_storage.py
