@@ -15,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "airflow" / "dags"))
 import ops_common  # noqa: E402  the helper the DAGs share; it imports nothing of Airflow or the application
 
+SAMPLE_PARAMS = {
+    "date_from": "2020-01-01",
+    "date_to": "2020-02-01",
+    "categories": "cs.AI,cs.LG",
+    "window_days": "31",
+    "max_passes": "20",
+}
 DAGS = sorted(p for p in (ROOT / "airflow" / "dags").glob("*.py") if p.stem != "ops_common")
 PLACEHOLDERS = {
     "INGEST": ops_common.INGEST,
@@ -61,7 +68,12 @@ def commands(path: Path) -> list[tuple[str, str]]:
 
 
 def test_the_dags_exist() -> None:
-    assert {p.stem for p in DAGS} == {"ingest_pmc", "ingest_arxiv_metadata", "rights_and_reconcile"}
+    assert {p.stem for p in DAGS} == {
+        "ingest_pmc",
+        "ingest_arxiv_metadata",
+        "rights_and_reconcile",
+        "backfill_arxiv",
+    }
 
 
 @pytest.mark.parametrize("path", DAGS, ids=lambda p: p.stem)
@@ -99,6 +111,10 @@ def test_every_task_runs_one_real_command_of_the_application(path: Path) -> None
     for task_id, rendered in found:
         assert ops_common.CORRELATION in rendered, task_id  # every command carries the run's correlation id
         text = rendered.replace(ops_common.CORRELATION, "--correlation-id airflow.dag.run.task.try1")
+        text = re.sub(
+            r"\{\{params\.(\w+)\}\}", lambda m: SAMPLE_PARAMS[m.group(1)], text
+        )  # a triggered run's values
+        text = text.replace("{{dag.dag_id}}", "dag").replace("'", "")  # the shell removes the quotes
         assert not any(word in text for word in ("docker", "sudo")), (task_id, text)  # no container control
         if text.startswith(ops_common.INGEST + " "):
             ingest.parser().parse_args(text.removeprefix(ops_common.INGEST + " ").split())  # the real parser

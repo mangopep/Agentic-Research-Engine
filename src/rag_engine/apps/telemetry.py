@@ -75,6 +75,9 @@ class Telemetry:
         self._chunk_chunks = meter.create_counter("rag.chunking.chunks")
         self._chunk_flagged = meter.create_counter("rag.chunking.flagged")
         self._chunk_skipped_blocks = meter.create_counter("rag.chunking.skipped_blocks")
+        self._backfill_passes = meter.create_counter("rag.backfill.passes")
+        self._backfill_documents = meter.create_counter("rag.backfill.documents")
+        self._backfill_runs = meter.create_gauge("rag.backfill.runs")
         # Scheduled work, read from the database by the worker so they hold between runs.
         self._open_failures = meter.create_gauge("rag.operations.task_failures.open")
         self._oldest_failure = meter.create_gauge("rag.operations.task_failures.oldest_age", unit="s")
@@ -189,6 +192,18 @@ class Telemetry:
             self._chunk_skipped_blocks.add(skipped_blocks)
             for flag, count in flags.items():
                 self._chunk_flagged.add(count, {"flag": flag})
+    # Backfill. No window, category or document appears as a label.
+    def backfill_pass(self, created: int, existing: int, rejected: int) -> None:
+        self._backfill_passes.add(1)
+        for result, count in (("created", created), ("existing", existing), ("rejected", rejected)):
+            if count:
+                self._backfill_documents.add(count, {"result": result})
+
+    def backfill_runs(self, by_state: dict[str, int], stalled: int) -> None:
+        """Windows by state, and how many marked running have not moved for a long time. Gauges."""
+        for state in ("running", "completed", "cancelled", "failed"):
+            self._backfill_runs.set(by_state.get(state, 0), {"state": state})
+        self._backfill_runs.set(stalled, {"state": "stalled"})
 
     def source_checkpoint_age(self, source: str, seconds: float) -> None:
         """For the orchestrator, which knows when a checkpoint was last stored."""

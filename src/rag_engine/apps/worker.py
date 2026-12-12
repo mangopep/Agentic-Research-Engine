@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from rag_engine.adapters.postgres import DocumentStore
+from rag_engine.adapters.postgres.backfill import BackfillStore
 from rag_engine.adapters.postgres.operations import OperationsStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.storage import GroupStores, ObservedStore
@@ -110,6 +111,16 @@ def operations_report(
     return report
 
 
+BACKFILL_STALLED_HOURS = 6  # a window marked running that nothing has touched for this long
+
+
+def backfill_report(store: BackfillStore, instruments: telemetry.Telemetry) -> Callable[[], Awaitable[None]]:
+    async def report() -> None:
+        instruments.backfill_runs(await store.state_counts(), await store.stalled(BACKFILL_STALLED_HOURS))
+
+    return report
+
+
 def together(*reports: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
     """Run each report even if an earlier one fails."""
 
@@ -143,7 +154,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     database = runtime.database_from(settings)
     dependencies: list[runtime.Dependency] = [database]
     documents = DocumentStore(database)
-    reports = [operations_report(OperationsStore(database), instruments)]
+    reports = [
+        operations_report(OperationsStore(database), instruments),
+        backfill_report(BackfillStore(database), instruments),
+    ]
     if stores := GroupStores.from_settings(
         settings,
         documents,

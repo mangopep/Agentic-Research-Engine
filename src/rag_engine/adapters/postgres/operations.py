@@ -65,7 +65,9 @@ class OperationsStore:
             )
             checkpoints = await connection.fetch(
                 "SELECT source, EXTRACT(EPOCH FROM (now() - max(updated_at))) AS age "
-                "FROM source_checkpoints GROUP BY source"
+                # A backfill window's checkpoint stops moving when the window is done, which is not
+                # staleness, and there is one per window: it would also make a label per window.
+                "FROM source_checkpoints WHERE source NOT LIKE '%.backfill.%' GROUP BY source"
             )
         if failures is None:  # an aggregate query always returns a row
             raise RuntimeError("no row from an aggregate query")

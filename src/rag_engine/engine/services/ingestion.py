@@ -29,7 +29,7 @@ from rag_engine.engine.core.errors import (
 from rag_engine.engine.core.ingestion import IngestionStore, IngestJob
 from rag_engine.engine.core.jobs import Job
 from rag_engine.engine.core.rights import FULL_INGESTION, RightsDecision
-from rag_engine.engine.core.sources import DiscoveryReport, DocumentDownload, IncrementalSource
+from rag_engine.engine.core.sources import Checkpoint, DiscoveryReport, DocumentDownload, IncrementalSource
 from rag_engine.engine.core.storage import ObjectRef
 from rag_engine.engine.services.rights import ContentRights, LicensedSource
 
@@ -45,25 +45,47 @@ class DiscoveryOutcome:
 
 
 class DiscoveryRunner:
-    def __init__(self, source: IncrementalSource, store: IngestionStore, collection_id: UUID) -> None:
+    def __init__(
+        self,
+        source: IncrementalSource,
+        store: IngestionStore,
+        collection_id: UUID,
+        *,
+        checkpoint_key: str | None = None,
+    ) -> None:
         self._source = source
         self._store = store
         self._collection_id = collection_id
+        # Incremental discovery keeps its checkpoint under the source's own name. A backfill names its
+        # own, so it can never read, move or replace the incremental one.
+        self._key = checkpoint_key or source.name
 
     async def run(self) -> DiscoveryOutcome:
         """One discovery. Raises ConflictError if another one moved the checkpoint first: run again.
 
         Any error from the source stops the run before anything is committed."""
         name = self._source.name
-        previous = await self._store.checkpoint(name, self._collection_id)
-        discovery = self._source.discover_since(previous)
+        previous = await self._store.checkpoint(self._key, self._collection_id)
+        # The source only recognises a checkpoint under its own name; the store keeps it under the key.
+        seen = Checkpoint(name, previous.value) if previous else None
+        discovery = self._source.discover_since(seen)
         jobs = [IngestJob.from_ref(name, self._collection_id, ref) async for ref in discovery]
+        new = discovery.checkpoint
         committed = await self._store.commit_discovery(
-            name, self._collection_id, previous, discovery.checkpoint, jobs
+            self._key,
+            self._collection_id,
+            previous,
+            Checkpoint(self._key, new.value) if new else None,
+            jobs,
         )
         log.info(
             "discovery committed",
-            extra={"source": name, "created": committed.created, "existing": committed.existing},
+            extra={
+                "source": name,
+                "checkpoint": self._key,
+                "created": committed.created,
+                "existing": committed.existing,
+            },
         )
         return DiscoveryOutcome(discovery.report, committed.created, committed.existing, committed.advanced)
 

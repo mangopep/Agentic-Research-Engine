@@ -10,6 +10,7 @@ dependencies and the engine has none of Airflow's.
 | `ingest_pmc` | daily | `discover`, then `work` |
 | `ingest_arxiv_metadata` | daily (arXiv asks for no more than one query a day) | `discover`, then `work`: metadata only unless an arrangement is recorded |
 | `rights_and_reconcile` | daily | `revalidate` for each source, then `reconcile` |
+| `backfill_arxiv` | never (trigger by hand) | `backfill` a date range and categories, then `work`. Separate from the daily DAG: own checkpoints, own run records |
 
 Rules the tests enforce (`tests/tooling/test_airflow_dags.py`): thin tasks, no application imports, no
 catch-up, one run at a time, bounded retries with backoff, correlation IDs and durable outcome
@@ -35,6 +36,6 @@ The profile also starts PostgreSQL, object storage and their application migrati
 does not start the API or general worker. The API server is published at `127.0.0.1:8080` by default;
 its development password is in `.secrets/airflow_admin_password`.
 
-Not built: arXiv date-window backfill DAGs, a cross-deployment shared arXiv request lease, and alert
+Not built: a cross-deployment shared arXiv request lease, and alert
 delivery. The current single scheduler, `max_active_runs=1` and application pacing do not coordinate
 with other installations using the same upstream account.

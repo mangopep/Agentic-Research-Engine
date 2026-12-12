@@ -121,6 +121,24 @@ groups:
         annotations:
           summary: A daily source checkpoint is more than 48 hours old
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#source-checkpoint-stale
+      - alert: BackfillWindowFailed
+        expr: >-
+          max(rag_backfill_runs{state="failed"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A backfill window failed and has not been run again
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#historical-backfill
+      - alert: BackfillStalled
+        expr: >-
+          max(rag_backfill_runs{state="stalled"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A backfill window is marked running but has not moved for hours
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#historical-backfill
       - alert: ReconciliationFailed
         expr: rag_storage_reconcile_last{result="failed"} > 0
         for: 1m
