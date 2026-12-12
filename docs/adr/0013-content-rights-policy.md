@@ -4,7 +4,7 @@
 
 The owner approved licence-aware ingestion on 8 December 2026.
 
-**Implementation:** The policy, the arXiv evidence source, the service and the PostgreSQL store are implemented and tested. Nothing enforces them yet: ingestion (M04) must call `ContentRights.authorize` before it downloads or stores a document.
+**Implementation:** The policy, the arXiv evidence source, the service and the PostgreSQL store are implemented and tested. The ingestion handler calls `ContentRights.authorize` before it downloads or stores a document, and keeps only the metadata the decision allows (tested on real PostgreSQL and SeaweedFS). Scheduled revalidation is not yet accepted.
 
 ## Context
 
