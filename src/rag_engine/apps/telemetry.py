@@ -60,6 +60,20 @@ class Telemetry:
             "rag.source.download.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
         )
         self._source_checkpoint_age = meter.create_gauge("rag.source.checkpoint.age", unit="s")
+        self._embed_calls = meter.create_counter("rag.embedding.requests")
+        self._embed_seconds = meter.create_histogram(
+            "rag.embedding.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._embed_texts = meter.create_counter("rag.embedding.texts")
+        self._embed_tokens = meter.create_counter("rag.embedding.tokens")  # as the model's tokenizer counts
+        self._embed_skipped = meter.create_counter("rag.embedding.skipped")
+        self._chunk_documents = meter.create_counter("rag.chunking.documents")
+        self._chunk_seconds = meter.create_histogram(
+            "rag.chunking.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._chunk_chunks = meter.create_counter("rag.chunking.chunks")
+        self._chunk_flagged = meter.create_counter("rag.chunking.flagged")
+        self._chunk_skipped_blocks = meter.create_counter("rag.chunking.skipped_blocks")
 
     def start_span(self, name: str) -> trace.Span:
         """A span the caller ends. It is not made current."""
@@ -132,6 +146,31 @@ class Telemetry:
         self._source_download.record(seconds, {"source": source, "outcome": outcome})
         if size:
             self._source_bytes.add(size, {"source": source})
+
+    # Embeddings and chunking. Labels are the model name and fixed words; never text, document or chunk IDs.
+    def embedding_call(
+        self, model: str, kind: str, outcome: str, seconds: float, texts: int, tokens: int
+    ) -> None:
+        self._embed_calls.add(1, {"model": model, "kind": kind, "outcome": outcome})
+        self._embed_seconds.record(seconds, {"model": model, "kind": kind})
+        if outcome == "ok":
+            self._embed_texts.add(texts, {"model": model, "kind": kind})
+            self._embed_tokens.add(tokens, {"model": model})
+
+    def embedding_skipped(self, model: str, code: str, count: int) -> None:
+        if count:
+            self._embed_skipped.add(count, {"model": model, "reason": code})
+
+    def chunking_done(
+        self, outcome: str, seconds: float, chunks: int, flags: dict[str, int], skipped_blocks: int
+    ) -> None:
+        self._chunk_documents.add(1, {"outcome": outcome})
+        self._chunk_seconds.record(seconds, {"outcome": outcome})
+        if outcome == "ok":
+            self._chunk_chunks.add(chunks)
+            self._chunk_skipped_blocks.add(skipped_blocks)
+            for flag, count in flags.items():
+                self._chunk_flagged.add(count, {"flag": flag})
 
     def source_checkpoint_age(self, source: str, seconds: float) -> None:
         """For the orchestrator, which knows when a checkpoint was last stored."""

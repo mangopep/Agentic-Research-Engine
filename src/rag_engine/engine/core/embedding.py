@@ -85,7 +85,8 @@ class Embedded:
 @dataclass(frozen=True)
 class Skipped:
     item_id: str
-    reason: str
+    reason: str  # for people
+    code: str  # for metrics: "empty" or "too-long"
 
 
 def norm(vector: Sequence[float]) -> float:
