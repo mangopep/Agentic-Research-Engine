@@ -29,9 +29,13 @@ Each page states which of these it describes:
 | HTTP and dependency metrics, request traces, alerts, dashboard, [runbooks](production/runbooks.md) | Implemented |
 | [Database schema, migrations and job queue](design/data.md) (no job producers yet) | Implemented |
 | Release pipeline for images and Python packages | Implemented |
-| [Object storage](design/storage.md) on one node and its reconciliation (nothing ingests documents yet) | Implemented, with known gaps |
+| [Object storage](design/storage.md): encryption, per-group keys, capacity handling, backup and restore, reconciliation | Implemented, with known gaps (memory growth question open, reconciliation under load not yet merged) |
+| Sources: [local files, arXiv, PubMed Central](design/ingestion.md) and [content rights](adr/0013-content-rights-policy.md) | Implemented and tested on real services |
+| Ingestion handler: rights check, download, store, keep permitted metadata | Implemented; not run by a scheduler yet |
+| JATS extraction; PDF extractor comparison harness | Implemented; no PDF extractor chosen, no real-document evaluation yet |
+| Scheduled automation with Airflow | In review; not yet accepted |
 | Documentation site | Implemented |
-| Ingestion, retrieval, generation, agents | Target design |
+| Chunking, embeddings, indexing, retrieval, generation, agents, user interface | Target design |
 | Model and agent telemetry, cloud deployment | Target design |
 
 ## Go deeper
