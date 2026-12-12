@@ -69,14 +69,10 @@ class Embedder:
         for chunk in chunks:
             tokens = model.tokenizer.count(chunk.embed_text)
             if not chunk.embed_text.strip():
-                skipped.append(Skipped(chunk.chunk_id, "the text is empty"))
+                skipped.append(Skipped(chunk.chunk_id, "the text is empty", "empty"))
             elif tokens > model.max_input_tokens:
-                skipped.append(
-                    Skipped(
-                        chunk.chunk_id,
-                        f"{tokens} tokens is over the model's limit of {model.max_input_tokens}",
-                    )
-                )
+                reason = f"{tokens} tokens is over the model's limit of {model.max_input_tokens}"
+                skipped.append(Skipped(chunk.chunk_id, reason, "too-long"))
             else:
                 sendable.append((chunk.chunk_id, chunk.embed_text))
         embedded: list[Embedded] = []
