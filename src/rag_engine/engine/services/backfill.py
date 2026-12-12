@@ -135,8 +135,8 @@ class BackfillRunner:
                 "backfill pass committed",
                 extra=extra
                 | {
-                    "created": outcome.created,
-                    "existing": outcome.existing,
+                    "jobs_created": outcome.created,
+                    "jobs_existing": outcome.existing,
                     "truncated": outcome.report.truncated,
                 },
             )
