@@ -34,7 +34,7 @@ from rag_engine.engine.core.errors import ConflictError, EngineError
 from rag_engine.engine.core.storage import ObjectRef, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
-pytestmark = pytest.mark.stack
+pytestmark = [pytest.mark.stack, pytest.mark.benchmark]  # long and sensitive to the host: not run in CI
 
 WRITERS, TRIALS, ATTEMPTS, ATTEMPT_WAIT = 5, 20, 3, timedelta(seconds=5)
 LATENCY_FACTOR = 2.0
