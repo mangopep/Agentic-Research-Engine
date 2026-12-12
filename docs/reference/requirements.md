@@ -24,7 +24,7 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 
 | ID | Area | Requirement | Accepted when | Status |
 |---|---|---|---|---|
-| REQ-11 | Embedding providers | Local and extensible, batching, revisions, dimensions, normalisation | Revision and dimension recorded; bounded batches | Open |
+| REQ-11 | Embedding providers | Local and extensible, batching, revisions, dimensions, normalisation | Revision and dimension recorded; bounded batches | Partial: contract, batching, vector checks and over-length handling implemented and unit-tested with a test double; no real provider adapter or model run yet |
 | REQ-12 | Index management | Mappings, analyzers, shards, aliases, bulk and reindex | Reindex swaps alias without downtime | Open |
 | REQ-13 | Query processing | Validation, filters, query embedding, bounded rewriting | Invalid queries rejected; rewrites bounded | Open |
 | REQ-14 | Keyword retrieval | BM25, configurable relevance | Measured on golden set | Open |
