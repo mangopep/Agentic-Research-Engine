@@ -19,10 +19,10 @@ flowchart LR
 | Part | Does | Code or config |
 |---|---|---|
 | API | Answers HTTP requests | `src/rag_engine/apps/api.py` |
-| Worker | Watches the database. Runs no jobs yet | `src/rag_engine/apps/worker.py` |
+| Worker | Watches the database. The ingestion handler exists but the worker does not run it yet; a scheduler will | `src/rag_engine/apps/worker.py` |
 | Migration step | Creates the [database schema](design/data.md), then exits | `src/rag_engine/apps/migrate.py` |
 | PostgreSQL | Database | `deploy/postgres/` |
-| SeaweedFS | [Object storage](design/storage.md) for raw documents. Nothing stores documents yet | `deploy/objectstore/` |
+| SeaweedFS | [Object storage](design/storage.md) for raw documents. The ingestion handler stores permitted documents here; no scheduled run does yet | `deploy/objectstore/` |
 | Collector, Prometheus, Grafana | Metrics, alerts, dashboard | `deploy/observability/` |
 | Jaeger | Request traces | `deploy/jaeger/` |
 
@@ -31,8 +31,8 @@ flowchart LR
 ```text
 src/rag_engine/
   engine/core/       shared types, errors, limits (no frameworks)
-  engine/services/   use cases: storage consistency
-  adapters/          PostgreSQL, S3 storage, local files
+  engine/services/   use cases: storage consistency, content rights, ingestion
+  adapters/          PostgreSQL, S3 storage, local files, arXiv, PubMed Central, JATS
   domains/           per-subject packs (empty today)
   apps/              API, worker, settings, logging, telemetry
 tests/               unit, architecture, tooling, docs, container tests
@@ -120,4 +120,4 @@ Details: [CI](development/ci.md), [releases](production/release.md), [security](
 | Port already in use | Set `RAG_API_PUBLISHED_PORT` or `RAG_POSTGRES_PUBLISHED_PORT` |
 | Setup fails | `make doctor` |
 
-Recovery steps for alerts are in the [runbooks](production/runbooks.md). There are no automated database backups yet.
+Recovery steps for alerts are in the [runbooks](production/runbooks.md). Database and document backup and restore exist as commands (see the [runbooks](production/runbooks.md)); nothing runs them on a schedule yet.
