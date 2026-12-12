@@ -183,3 +183,46 @@ def test_the_jobs_are_claimable_with_their_payload_intact(options: dict[str, Any
         assert IngestJob.from_payload(claimed.payload) == sent
 
     with_services(options, work)
+
+
+# --- failures of scheduled tasks and the operational snapshot ---------------------------------------
+
+
+def test_a_failure_reported_twice_is_one_failure_and_a_new_try_is_another(options: dict[str, Any]) -> None:
+    from rag_engine.adapters.postgres.operations import OperationsStore
+
+    async def go() -> None:
+        database = Database(**options, timeout=10)
+        await database.open()
+        try:
+            store, dag = OperationsStore(database), f"d-{uuid4()}"
+            assert await store.record_failure(dag, "work", "run-1", 1, "failed", "c.1") is True
+            assert await store.record_failure(dag, "work", "run-1", 1, "failed", "c.1") is False  # a repeat
+            assert await store.record_failure(dag, "work", "run-1", 2, "failed", "c.1") is True  # a retry
+            assert (await store.snapshot()).open_failures >= 2
+            assert await store.resolve_failures(dag, "work") == 2  # a later success ends both
+            assert await store.resolve_failures(dag, "work") == 0  # and repeating it changes nothing
+        finally:
+            await database.close()
+
+    asyncio.run(go())
+
+
+def test_the_snapshot_counts_queue_state_and_how_old_the_oldest_due_job_is(options: dict[str, Any]) -> None:
+    from rag_engine.adapters.postgres.operations import OperationsStore
+
+    async def work(store: IngestionStore, database: Database, collection: UUID) -> None:
+        await store.commit_discovery(
+            "arxiv", collection, None, checkpoint("one"), [job(collection, n) for n in range(3)]
+        )
+        async with database.transaction() as connection:
+            await connection.execute(
+                "UPDATE jobs SET run_after = now() - interval '2 hours' WHERE payload->>'collection_id' = $1",
+                str(collection),
+            )
+        snapshot = await OperationsStore(database).snapshot()
+        assert snapshot.jobs["queued"] >= 3
+        assert snapshot.oldest_queued_seconds >= 7000  # about two hours
+        assert 0 <= snapshot.checkpoint_ages["arxiv"] < 60
+
+    with_services(options, work)

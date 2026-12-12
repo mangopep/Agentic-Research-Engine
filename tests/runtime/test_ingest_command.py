@@ -1,0 +1,188 @@
+"""The scheduler's commands: arguments, policy from settings, bounded loops and exit statuses."""
+
+import argparse
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from rag_engine.apps import ingest
+from rag_engine.apps.config import Settings
+from rag_engine.engine.core.errors import ConflictError, DependencyUnavailableError
+from rag_engine.engine.core.rights import EvidenceStatus, LicenceEvidence, Use
+from rag_engine.engine.services.rights import Revalidation
+
+
+def args(*extra: str) -> argparse.Namespace:
+    return ingest.parser().parse_args(["work", "--source", "pmc", *extra])
+
+
+def test_each_command_needs_a_source_and_knows_its_limits() -> None:
+    parsed = ingest.parser().parse_args(["work", "--source", "pmc", "--max-jobs", "5", "--seconds", "30"])
+    assert (parsed.command, parsed.max_jobs, parsed.seconds) == ("work", 5, 30)
+    with pytest.raises(SystemExit):
+        ingest.parser().parse_args(["work"])
+    with pytest.raises(SystemExit):
+        ingest.parser().parse_args(["bogus", "--source", "pmc"])
+
+
+def test_discovering_from_arxiv_without_a_category_is_refused_up_front(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        ingest.main(["discover", "--source", "arxiv"])
+    assert "category" in capsys.readouterr().err
+
+
+def test_arxiv_content_stays_denied_until_an_arrangement_is_recorded() -> None:
+    licence = ("https://creativecommons.org/licenses/by/4.0/",)
+    evidence = LicenceEvidence(
+        "arxiv", "2412.00001", "v1", EvidenceStatus.KNOWN, licence, "t", datetime.now(UTC)
+    )
+    none = ingest.policy_from(Settings(environment="test")).evaluate(evidence, revision_asked="v1")
+    assert not none.allows(Use.DOWNLOAD)
+    arranged = ingest.policy_from(Settings(environment="test", arxiv_arrangement="agreement 1")).evaluate(
+        evidence, revision_asked="v1"
+    )
+    assert arranged.allows(Use.DOWNLOAD, Use.STORE)
+    assert arranged.arrangement == "agreement 1"
+
+
+def test_closing_the_services_uses_the_source_contracts_aclose() -> None:
+    """The arXiv source implements `aclose` (the contract) and has no `close`. The command called
+    `close`, so `revalidate --source arxiv` did its work and then exited 1 in the first real run."""
+    closed: list[str] = []
+
+    class Closes:
+        def __init__(self, name: str, method: str) -> None:
+            self._name = name
+            setattr(self, method, self._close)
+
+        async def _close(self) -> None:
+            closed.append(self._name)
+
+    services = ingest.Services(
+        Closes("database", "close"),  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        Closes("stores", "close"),  # type: ignore[arg-type]
+        Closes("source", "aclose"),
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        Closes("instruments", "close"),  # type: ignore[arg-type]
+    )
+    asyncio.run(services.close())
+    assert closed == ["source", "stores", "database", "instruments"]
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_arrangement_is_not_one_and_never_allows_arxiv_content(blank: str) -> None:
+    """Blank is what Compose passes until an arrangement is recorded. It used to stop every command
+    with a configuration error; it now counts as none, and content stays denied."""
+    settings = Settings(environment="test", arxiv_arrangement=blank)
+    assert settings.arxiv_arrangement is None
+    licence = ("https://creativecommons.org/licenses/by/4.0/",)
+    evidence = LicenceEvidence(
+        "arxiv", "2412.00001", "v1", EvidenceStatus.KNOWN, licence, "t", datetime.now(UTC)
+    )
+    assert not ingest.policy_from(settings).evaluate(evidence, revision_asked="v1").allows(Use.DOWNLOAD)
+
+
+class Services:
+    """Only what the commands touch."""
+
+    def __init__(self) -> None:
+        self.rights = Rights()
+        self.source = object()
+        self.calls: list[str] = []
+
+
+class Rights:
+    def __init__(self) -> None:
+        self.result = Revalidation(checked=3, changed=1)
+        self.finish_error: Exception | None = None
+        self.asked: dict[str, Any] = {}
+
+    async def revalidate(self, source: object, *, older_than: timedelta, limit: int) -> Revalidation:
+        self.asked = {"older_than": older_than, "limit": limit}
+        return self.result
+
+    async def finish_pending(self) -> int:
+        if self.finish_error:
+            raise self.finish_error
+        return 2
+
+
+def test_revalidate_asks_for_what_is_old_and_finishes_pending_remediation() -> None:
+    services: Any = Services()
+    parsed = args("--older-than-hours", "6", "--limit", "50")
+    assert asyncio.run(ingest.revalidate(services, parsed)) == 0
+    assert services.rights.asked == {"older_than": timedelta(hours=6), "limit": 50}
+
+
+def test_revalidate_fails_when_a_document_could_not_be_checked_or_remediation_is_stuck() -> None:
+    services: Any = Services()
+    services.rights.result = Revalidation(checked=2, failed=1)
+    assert asyncio.run(ingest.revalidate(services, args())) == 1
+    services.rights.result = Revalidation(checked=2)
+    services.rights.finish_error = DependencyUnavailableError("downstream is down")
+    assert asyncio.run(ingest.revalidate(services, args())) == 1
+
+
+def test_work_stops_at_the_job_limit_or_when_nothing_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    due = iter(["stored"] * 10)
+
+    async def fake(queue: object, handler: object, kinds: list[str], lease: float) -> str | None:
+        return next(due, None)
+
+    monkeypatch.setattr(ingest, "process_one", fake)
+    services = type("S", (), {"queue": object(), "handler": object()})()
+    assert asyncio.run(ingest.work(services, args("--max-jobs", "3"))) == 0
+    assert len(list(due)) == 7  # it stopped after three
+    monkeypatch.setattr(ingest, "process_one", lambda *a, **k: _none())
+    assert asyncio.run(ingest.work(services, args())) == 0
+
+
+async def _none() -> None:
+    return None
+
+
+def test_work_respects_its_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    async def slow(queue: object, handler: object, kinds: list[str], lease: float) -> str | None:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return "stored"
+
+    monkeypatch.setattr(ingest, "process_one", slow)
+    services = type("S", (), {"queue": object(), "handler": object()})()
+    asyncio.run(ingest.work(services, args("--seconds", "0.2", "--max-jobs", "1000")))
+    assert 2 <= calls <= 8
+
+
+def test_a_run_that_meets_another_holding_the_checkpoint_asks_to_be_tried_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Closing:
+        async def close(self) -> None: ...
+
+    async def build(settings: Settings, arguments: argparse.Namespace) -> Closing:
+        return Closing()
+
+    async def busy(services: object, arguments: argparse.Namespace) -> int:
+        raise ConflictError("another discovery moved the checkpoint first")
+
+    async def broken(services: object, arguments: argparse.Namespace) -> int:
+        raise DependencyUnavailableError("database is unavailable")
+
+    monkeypatch.setattr(ingest, "build", build)
+    settings = Settings(environment="test")
+    monkeypatch.setitem(ingest.COMMANDS, "discover", busy)
+    parsed = ingest.parser().parse_args(["discover", "--source", "pmc"])
+    assert asyncio.run(ingest.run(settings, parsed)) == 3
+    monkeypatch.setitem(ingest.COMMANDS, "discover", broken)
+    assert asyncio.run(ingest.run(settings, parsed)) == 1

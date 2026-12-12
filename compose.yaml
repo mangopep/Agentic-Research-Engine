@@ -26,6 +26,41 @@ x-app: &app
   security_opt: [no-new-privileges:true]
   stop_grace_period: 40s # longer than the application's shutdown timeout
 
+x-airflow: &airflow-base
+  profiles: [airflow]
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  init: true
+
+x-airflow-service: &airflow-service
+  <<: *airflow-base
+  image: rag-engine-airflow:local
+  build:
+    context: .
+    dockerfile: airflow/Dockerfile
+    args:
+      BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+  environment: &airflow-environment
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD: >-
+      sh -c 'printf %s "postgresql+psycopg2://airflow:$$(cat /run/secrets/airflow_database_password)@airflow-db:5432/airflow"'
+    # Tasks report to the API server's execution API. The default, localhost, is the scheduler's own
+    # container, where nothing listens: every task failed with "connection refused".
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+    AIRFLOW__CORE__FERNET_KEY_CMD: cat /run/secrets/airflow_fernet_key
+    AIRFLOW__API_AUTH__JWT_SECRET_CMD: cat /run/secrets/airflow_jwt_secret
+    AIRFLOW__API__SECRET_KEY_CMD: cat /run/secrets/airflow_api_secret_key
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: "4" # tasks at once, in total
+    AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "2"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+    AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
+  secrets: [airflow_database_password, airflow_fernet_key, airflow_jwt_secret, airflow_api_secret_key]
+  depends_on:
+    airflow-db:
+      condition: service_healthy
+
 x-telemetry: &telemetry
   profiles: [observability]
   restart: unless-stopped
@@ -56,7 +91,7 @@ services:
 
   # Raw document bytes. Only its S3 port listens, on a network without outside access.
   objectstore:
-    profiles: [app]
+    profiles: [app, airflow]
     image: rag-engine-objectstore:local
     build: ./deploy/objectstore
     read_only: true
@@ -86,6 +121,7 @@ services:
 
   migrate: # runs once and exits; the other processes start after it succeeds
     <<: *app
+    profiles: [app, airflow]
     command: [python, -m, rag_engine.apps.migrate, --secrets-dir, /run/secrets]
     environment:
       <<: *app-environment
@@ -158,6 +194,20 @@ services:
     restart: "no"
     secrets: [rag_database_password, objectstore_ca]
 
+  ingest: # discover, work and revalidate: what the scheduler runs. Reads and writes, and removes content
+    <<: *app
+    profiles: [maintenance]
+    entrypoint: [python, -m, rag_engine.apps.ingest, --secrets-dir, /run/secrets] # arguments given to `run` are added
+    environment:
+      <<: *maintenance-environment
+      RAG_ARXIV_ARRANGEMENT: ${RAG_ARXIV_ARRANGEMENT:-} # empty until an arrangement with arXiv is recorded
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
+
   backup: # export and verify with read-only keys
     <<: *app
     profiles: [maintenance]
@@ -191,6 +241,101 @@ services:
     networks: [default, storage]
     restart: "no"
     secrets: [rag_database_password, objectstore_ca]
+
+  # Airflow: scheduling only. Its metadata lives in its own database; the application runs from its
+  # own virtual environment in the scheduler's container, with only the keys the DAGs need. There
+  # is no Docker socket and no administrator key anywhere in these services.
+  airflow-db:
+    <<: *airflow-base
+    image: rag-engine-postgres:local
+    build: ./deploy/postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_DB: airflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/airflow_database_password
+    secrets: [airflow_database_password]
+    volumes:
+      - airflow-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -U, airflow, -d, airflow]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+
+  airflow-init: # applies Airflow's own migrations, once
+    <<: *airflow-service
+    command: [airflow, db, migrate]
+    restart: "no"
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  airflow-api-server:
+    <<: *airflow-service
+    command:
+      - bash
+      - -c
+      - >-
+        printf '{"admin": "%s"}' "$$(cat /run/secrets/airflow_admin_password)" > /tmp/passwords.json
+        && exec airflow api-server --port 8080
+    environment:
+      <<: *airflow-environment
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /tmp/passwords.json
+    secrets: [airflow_database_password, airflow_fernet_key, airflow_jwt_secret, airflow_api_secret_key, airflow_admin_password]
+    ports:
+      - "127.0.0.1:${RAG_AIRFLOW_PUBLISHED_PORT:-8080}:8080"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://localhost:8080/api/v2/monitor/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    mem_limit: 1g
+
+  airflow-dag-processor: # parses the DAG files; runs no tasks
+    <<: *airflow-service
+    command: [airflow, dag-processor]
+    mem_limit: 768m
+
+  airflow-scheduler: # schedules, and runs the tasks itself (LocalExecutor): the only one with application keys
+    <<: *airflow-service
+    command: [airflow, scheduler]
+    environment:
+      <<: *airflow-environment
+      RAG_DATABASE_HOST: postgres
+      RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CA_FILE: /run/secrets/objectstore_ca
+      RAG_S3_GROUP_KEYS_DIR: /run/groups
+      RAG_ARXIV_ARRANGEMENT: ${RAG_ARXIV_ARRANGEMENT:-} # empty until an arrangement with arXiv is recorded
+      RAG_OTLP_ENDPOINT: ${RAG_OTLP_ENDPOINT:-}
+    volumes:
+      - airflow-logs:/opt/airflow/logs
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro
+    networks: [default, storage]
+    secrets:
+      - airflow_database_password
+      - airflow_fernet_key
+      - airflow_jwt_secret
+      - airflow_api_secret_key
+      - rag_database_password
+      - objectstore_ca
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, airflow, jobs, check, --job-type, SchedulerJob, --local]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+    mem_limit: 2g
 
   otel-collector:
     <<: *telemetry
@@ -269,6 +414,16 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_tls_key
   objectstore_signing_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_signing_key
+  airflow_database_password:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/airflow_database_password
+  airflow_fernet_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/airflow_fernet_key
+  airflow_jwt_secret:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/airflow_jwt_secret
+  airflow_api_secret_key:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/airflow_api_secret_key
+  airflow_admin_password:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/airflow_admin_password
 
 networks:
   default:
@@ -280,3 +435,5 @@ volumes:
   pgdata:
   objects:
   prometheus-data:
+  airflow-pgdata:
+  airflow-logs:

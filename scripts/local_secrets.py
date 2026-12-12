@@ -7,6 +7,7 @@ The directory is private to its owner. The files inside are world-readable so th
 unprivileged user in a container can read them through the mount.
 """
 
+import base64
 import secrets
 import subprocess
 import sys
@@ -20,7 +21,14 @@ NAMES = (
     "grafana_admin_password",
     "rag_s3_admin_secret_key",
     "objectstore_signing_key",
+    # Airflow: its own metadata database, and the keys it signs and encrypts with.
+    "airflow_database_password",
+    "airflow_fernet_key",
+    "airflow_jwt_secret",
+    "airflow_api_secret_key",
+    "airflow_admin_password",
 )
+FERNET_KEY = "airflow_fernet_key"  # 32 random bytes, URL-safe base64, as Fernet requires
 # The master key for encryption at rest. Losing it loses every stored object.
 ENCRYPTION_KEY = "objectstore_encryption_key"
 CERTIFICATES = ("objectstore_ca", "objectstore_tls_cert", "objectstore_tls_key")
@@ -87,7 +95,13 @@ def create(directory: Path) -> list[str]:
         if target.exists():
             continue
         # The encryption key must be 256 bits in hexadecimal.
-        _write(target, secrets.token_hex(32) if name == ENCRYPTION_KEY else secrets.token_urlsafe(32))
+        if name == ENCRYPTION_KEY:
+            value = secrets.token_hex(32)
+        elif name == FERNET_KEY:
+            value = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
+        else:
+            value = secrets.token_urlsafe(32)
+        _write(target, value)
         created.append(name)
     return created + _certificates(directory)
 

@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from rag_engine.engine.core.errors import EngineError
@@ -55,9 +55,21 @@ class Settings(BaseSettings):
     # The store's metrics address, used to tell a full store from an outage and to report capacity.
     s3_capacity_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     s3_ca_file: Path | None = None  # trust only this authority for the store's certificate
+    # Rights. An arrangement with arXiv is a human step: this stays empty until one is recorded, and
+    # then arXiv content is allowed only for papers whose licence permits each use.
+    arxiv_arrangement: str | None = Field(default=None, min_length=1, max_length=200)
+    # A commercial deployment also needs the commercial right for everything it ingests.
+    commercial_deployment: bool = False
     otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
+
+    @field_validator("arxiv_arrangement", mode="before")
+    @classmethod
+    def empty_arrangement_is_none(cls, value: object) -> object:
+        """Compose passes `${RAG_ARXIV_ARRANGEMENT:-}`, which is empty until an arrangement is recorded.
+        Empty means unset, as for the other optional settings; it must not stop every command."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def require_token_beyond_this_machine(self) -> "Settings":
