@@ -6,7 +6,7 @@ new object. No caller chooses a name, so no name can escape its collection.
 """
 
 import re
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,6 +57,26 @@ class StoredObject:
     ref: ObjectRef
     size: int
     modified_at: datetime
+
+
+@dataclass(frozen=True)
+class StorageUsage:
+    """What a collection stores against the quota an operator gave it.
+
+    `used_bytes` counts each distinct stored object once, for live documents. Content of a deleted
+    document is not counted, and neither is an object that was written but never recorded; both are
+    removed by reconciliation. `max_bytes` is None when the collection has no limit."""
+
+    used_bytes: int
+    max_bytes: int | None
+
+    @property
+    def remaining(self) -> int | None:
+        return None if self.max_bytes is None else max(0, self.max_bytes - self.used_bytes)
+
+    @property
+    def ratio(self) -> float | None:
+        return None if self.max_bytes is None else self.used_bytes / self.max_bytes
 
 
 @dataclass(frozen=True)
@@ -177,6 +197,16 @@ class DocumentRegistry(Protocol):
 
     async def trust_group(self, collection_id: UUID) -> str:
         """The collection's group. Raises StorageNotConfiguredError if it has none."""
+        ...
+
+    async def storage_usage(self, collection_id: UUID) -> StorageUsage: ...
+
+    async def object_in_use(self, collection_id: UUID, object_key: str) -> bool:
+        """Whether any version that is not withdrawn still refers to the object."""
+        ...
+
+    async def record_sizes(self, collection_id: UUID, sizes: Mapping[str, int]) -> None:
+        """Fill in the size of stored objects whose versions were recorded without one."""
         ...
 
     async def pending_cleanup_group(self, collection_id: UUID) -> str | None:

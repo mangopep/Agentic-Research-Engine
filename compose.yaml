@@ -338,6 +338,13 @@ services:
       start_period: 60s
     mem_limit: 2g
 
+  quota: # set or show a collection's byte quota; needs only the database
+    <<: *app
+    profiles: [maintenance]
+    command: [python, -m, rag_engine.apps.quota, --secrets-dir, /run/secrets]
+    restart: "no"
+    secrets: [rag_database_password]
+
   otel-collector:
     <<: *telemetry
     image: otel/opentelemetry-collector:0.166.0@sha256:5dfb40297a8da893e4e9b6b98d3ddbdd9082f73611170d6381e355e08b235334
