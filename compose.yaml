@@ -64,6 +64,12 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 1g
+    # A soft limit on the Go heap, 62 percent of the container limit. Without it, memory the store had
+    # finished with was returned to the system so slowly that its own memory after idle periods swung
+    # between 238 and 672 MiB; with it, the same workload stayed between 373 and 511 MiB. See
+    # docs/design/storage.md#memory-under-sustained-load.
+    environment:
+      GOMEMLIMIT: 640MiB
     pids_limit: 512
     volumes:
       - objects:/data
