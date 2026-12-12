@@ -342,3 +342,13 @@ def test_chunks_from_a_jats_article_keep_every_number_and_the_structure() -> Non
     assert not (numeric_tokens(source) - numeric_tokens(chunked))
     assert "−0.42" in chunked and "1,204" in chunked  # the minus sign and the separators are untouched
     assert result.source_sha256 == extracted.source_sha256 and result.chunker_version == CHUNKER_VERSION
+
+
+def test_a_very_long_text_of_short_sentences_is_chunked_whole_and_correctly() -> None:
+    """The sentence check once looked back to the start of the text for every full stop, so run time
+    grew with the square of the length (11 s for 400,000 characters). It now looks back a few characters."""
+    text = " ".join(f"Dose {i} was 1 234.5 mg." for i in range(6000))  # about 150,000 characters
+    chunks = run(document(para(text)), ChunkingConfig())
+    assert len(chunks) > 50
+    assert not (numeric_tokens(text) - numeric_tokens(" ".join(c.text for c in chunks)))
+    assert all(c.token_count <= 512 for c in chunks)

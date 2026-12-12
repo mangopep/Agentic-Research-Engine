@@ -40,6 +40,9 @@ _ABBREVIATIONS = (
     *("et al.", "fig.", "figs.", "eq.", "eqs.", "vs.", "e.g.", "i.e."),
     *("approx.", "no.", "ref.", "refs.", "cf.", "sec.", "dr."),
 )
+_LONGEST_ABBREVIATION = max(
+    len(a) for a in _ABBREVIATIONS
+)  # look back this far, not to the start of the text
 _WORD = re.compile(r"\S+")
 _TOKEN_PIECES = re.compile(r"\w+|[^\w\s]")
 _BLANK_LINE = "\n\n"
@@ -162,7 +165,11 @@ class _Run:
         text = block.text
         cuts = [0]
         for match in _SENTENCE_BOUNDARY.finditer(text):
-            if not text[: match.start()].lower().endswith(_ABBREVIATIONS):
+            if (
+                not text[max(0, match.start() - _LONGEST_ABBREVIATION) : match.start()]
+                .lower()
+                .endswith(_ABBREVIATIONS)
+            ):
                 cuts.append(match.end())
         cuts.append(len(text) + 1)  # the +1 is removed below; it ends the last sentence
         units: list[_Unit] = []
