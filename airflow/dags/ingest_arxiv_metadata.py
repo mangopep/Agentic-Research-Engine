@@ -23,6 +23,7 @@ with DAG(
         "retry_exponential_backoff": True,
         "max_retry_delay": timedelta(hours=1),
         "execution_timeout": timedelta(hours=2),
+        "on_retry_callback": record_failure,  # a failed try that will be tried again
         "on_failure_callback": record_failure,
         "on_success_callback": record_success,
     },
