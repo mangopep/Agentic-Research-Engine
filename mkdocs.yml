@@ -102,6 +102,7 @@ nav:
       - "0012. Source adapters declare capabilities": adr/0012-source-adapter-contracts.md
       - "0013. A content rights policy decides what may be done with a document": adr/0013-content-rights-policy.md
       - "0014. PubMed Central Open Access as the first full-text source": adr/0014-pmc-as-the-first-full-text-source.md
+      - "0015. Reconciliation deletes under per-object locks": adr/0015-reconciliation-without-pausing-saves.md
 
 extra:
   generator: false # no "Made with Material for MkDocs" footer
