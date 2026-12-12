@@ -6,7 +6,7 @@ readers see the old version or the new one, never a mixture.
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,8 +30,9 @@ from rag_engine.engine.core.errors import (
     InvalidInputError,
     NotFoundError,
     StorageNotConfiguredError,
+    StorageQuotaError,
 )
-from rag_engine.engine.core.storage import CollectionLock, check_trust_group
+from rag_engine.engine.core.storage import CollectionLock, StorageUsage, check_trust_group
 
 # The no-op update locks the row, which serialises concurrent registrations of one document.
 _UPSERT_DOCUMENT = """
@@ -43,16 +44,29 @@ RETURNING id, deleted_at
 
 _UPSERT_VERSION = """
 INSERT INTO document_versions
-    (document_id, content_hash, parser_version, chunker_version, title, object_key, source_revision)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+    (document_id, content_hash, parser_version, chunker_version, title, object_key, source_revision,
+     size_bytes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (document_id, content_hash, parser_version, chunker_version)
     DO UPDATE SET title = EXCLUDED.title,
         object_key = COALESCE(document_versions.object_key, EXCLUDED.object_key),
         source_revision = COALESCE(EXCLUDED.source_revision, document_versions.source_revision),
+        size_bytes = GREATEST(document_versions.size_bytes, EXCLUDED.size_bytes),
         -- Stored again after its rights were withdrawn: it is a new, unprocessed version.
         status = CASE WHEN document_versions.status = 'withdrawn'
                       THEN 'pending' ELSE document_versions.status END
 RETURNING id, status
+"""
+
+_USAGE = """
+SELECT c.max_bytes,
+       COALESCE((SELECT sum(size_bytes) FROM (
+            SELECT DISTINCT ON (v.object_key) v.size_bytes
+            FROM document_versions v JOIN documents d ON d.id = v.document_id
+            WHERE d.collection_id = c.id AND d.deleted_at IS NULL
+              AND v.object_key IS NOT NULL AND v.status <> 'withdrawn'
+            ORDER BY v.object_key, v.size_bytes DESC) objects), 0) AS used
+FROM collections c WHERE c.id = $1
 """
 
 _SET_LATEST = """
@@ -288,6 +302,7 @@ class DocumentStore:
         if version.observed_at.tzinfo is None:
             raise InvalidInputError("observed_at needs a time zone")
         async with self._database.transaction() as connection:
+            await self._enforce_quota(connection, version)
             document = await connection.fetchrow(
                 _UPSERT_DOCUMENT, version.collection_id, version.source, version.external_id
             )
@@ -302,6 +317,7 @@ class DocumentStore:
                 version.title,
                 version.object_key,
                 version.source_revision,
+                version.size_bytes,
             )
             # An older revision read later must not replace a newer one as the latest. Revisions are
             # compared only when both can be ordered; otherwise the later reading wins, as before.
@@ -318,6 +334,34 @@ class DocumentStore:
                 # older revision, read later, had taken over. A lower one changes nothing.
                 await connection.execute(_FORCE_LATEST, document["id"], row["id"], version.observed_at)
         return RegisteredVersion(document["id"], row["id"], row["status"] == "ready")
+
+    async def _enforce_quota(self, connection: Any, version: NewVersion) -> None:
+        """Refuse a version that would take the collection past its quota. The collection's row is
+        locked first, so two saves cannot both pass the check and together exceed the limit. A
+        collection without a quota takes no lock and does no counting."""
+        if version.object_key is None:
+            return
+        limit = await connection.fetchval(
+            "SELECT max_bytes FROM collections WHERE id = $1", version.collection_id
+        )
+        if limit is None:
+            return
+        await connection.execute("SELECT 1 FROM collections WHERE id = $1 FOR UPDATE", version.collection_id)
+        limit = await connection.fetchval(
+            "SELECT max_bytes FROM collections WHERE id = $1", version.collection_id
+        )
+        if limit is None:
+            return
+        row = await connection.fetchrow(_USAGE, version.collection_id)
+        already = await connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM document_versions v JOIN documents d ON d.id = v.document_id "
+            "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.object_key = $2 "
+            "AND v.status <> 'withdrawn')",
+            version.collection_id,
+            version.object_key,
+        )
+        if not already and int(row["used"]) + version.size_bytes > limit:
+            raise StorageQuotaError("the content does not fit in the collection's storage quota")
 
     async def save_chunks(self, version_id: UUID, chunks: Sequence[Chunk]) -> None:
         """Replace the chunks of an unfinished version and mark it ready, all or nothing.
@@ -584,6 +628,60 @@ class DocumentStore:
             await connection.execute(
                 "UPDATE document_versions SET object_key = NULL WHERE id = $1 AND status = 'withdrawn'",
                 version_id,
+            )
+
+    async def storage_usage(self, collection_id: UUID) -> StorageUsage:
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(_USAGE, collection_id)
+        if row is None:
+            raise NotFoundError("no such collection")
+        return StorageUsage(int(row["used"]), row["max_bytes"])
+
+    async def quota_usages(self) -> list[StorageUsage]:
+        """The usage of every collection that has a quota. Operators set few, so one query each."""
+        async with self._database.transaction() as connection:
+            ids = [
+                r["id"]
+                for r in await connection.fetch("SELECT id FROM collections WHERE max_bytes IS NOT NULL")
+            ]
+            rows = [await connection.fetchrow(_USAGE, collection_id) for collection_id in ids]
+        return [StorageUsage(int(r["used"]), r["max_bytes"]) for r in rows if r is not None]
+
+    async def set_quota(self, collection_id: UUID, max_bytes: int | None, actor: str) -> None:
+        """Give the collection a byte limit, or remove it with None, and record who did it. Lowering
+        the limit below current use removes nothing: it only refuses further saves."""
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidInputError("a quota is at least one byte; use None for no limit")
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "UPDATE collections SET max_bytes = $2 WHERE id = $1 "
+                "RETURNING COALESCE(trust_group, '') AS grp",
+                collection_id,
+                max_bytes,
+            )
+            if row is None:
+                raise NotFoundError("no such collection")
+            await connection.execute(
+                "INSERT INTO storage_audit (action, collection_id, trust_group, actor) "
+                "VALUES ($1, $2, $3, $4)",
+                f"quota={'none' if max_bytes is None else max_bytes}",
+                collection_id,
+                row["grp"],
+                actor,
+            )
+
+    async def record_sizes(self, collection_id: UUID, sizes: Mapping[str, int]) -> None:
+        if not sizes:
+            return
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "UPDATE document_versions v SET size_bytes = s.size FROM documents d, "
+                "unnest($2::text[], $3::bigint[]) AS s(key, size) "
+                "WHERE d.id = v.document_id AND d.collection_id = $1 "
+                "AND v.object_key = s.key AND v.size_bytes = 0",
+                collection_id,
+                list(sizes),
+                list(sizes.values()),
             )
 
     async def object_in_use(self, collection_id: UUID, object_key: str) -> bool:

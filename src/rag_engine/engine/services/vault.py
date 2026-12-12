@@ -9,12 +9,12 @@ import asyncio
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
-from rag_engine.engine.core.errors import ConflictError, InvalidInputError
+from rag_engine.engine.core.errors import ConflictError, InvalidInputError, StorageQuotaError
 from rag_engine.engine.core.storage import (
     DocumentRegistry,
     ObjectRef,
@@ -53,12 +53,18 @@ class DocumentVault:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        quota_refused: Callable[[], None] | None = None,
     ) -> None:
+        self._quota_refused = quota_refused  # for a metric: called when a save is refused for quota
         self._monotonic = monotonic
         self._sleep = sleep
         self._stores = stores
         self._registry = registry
         self._now = now
+
+    def _refused(self) -> None:
+        if self._quota_refused is not None:
+            self._quota_refused()
 
     async def save(
         self,
@@ -76,12 +82,27 @@ class DocumentVault:
                 # the object being written and the record that needs it.
                 await held.lock_object(ref.key)
 
+            usage = await self._registry.storage_usage(collection_id)
+            if usage.max_bytes is not None and usage.used_bytes >= usage.max_bytes:
+                self._refused()
+                raise StorageQuotaError("the collection has reached its storage quota")
             stored = await store.put(collection_id, content, fence)
             version = describe(stored.ref)
+            if version.size_bytes == 0:
+                version = replace(version, size_bytes=stored.size)
             # Without this reference the object would later be removed as unused.
             if version.object_key != stored.ref.key or version.collection_id != collection_id:
                 raise InvalidInputError("the version does not refer to the stored object")
-            registered = await self._registry.register_version(version)
+            try:
+                registered = await self._registry.register_version(version)
+            except StorageQuotaError:
+                # The record refused it, atomically, because the collection would pass its quota. The
+                # object's lock is held, so no other save or reconciliation is using it: remove it now,
+                # unless another version already refers to it.
+                if not await self._registry.object_in_use(collection_id, stored.ref.key):
+                    await store.delete(stored.ref)
+                self._refused()
+                raise
         return stored.ref, registered
 
     async def require_storage(self, collection_id: UUID) -> None:
@@ -133,6 +154,13 @@ class DocumentVault:
             for key in sorted(live - present.keys())
             if await store.stat(ObjectRef(collection_id, key.rsplit("/", 1)[1])) is None
         ]
+        # Versions recorded before sizes were kept have 0; the listing knows the real size.
+        sizes = {key: present[key].size for key in live if key in present}
+        keys = list(sizes)
+        for start in range(0, len(keys), LIST_PAGE):
+            await self._registry.record_sizes(
+                collection_id, {k: sizes[k] for k in keys[start : start + LIST_PAGE]}
+            )
         # Old and unreferenced in this snapshot. A referenced object can only become unreferenced
         # later, which is the safe direction: it is kept until the next pass. A deleted document
         # keeps its content for the grace period, counted from deletion. The records are asked about

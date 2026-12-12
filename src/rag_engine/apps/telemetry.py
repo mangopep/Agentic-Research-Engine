@@ -5,7 +5,7 @@ Only low-cardinality values are recorded, never paths as sent, query strings, bo
 """
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from opentelemetry import metrics, trace
@@ -22,7 +22,7 @@ from rag_engine.apps import runtime
 from rag_engine.engine.core.context import current_context
 from rag_engine.engine.core.documents import ReconciliationRun
 from rag_engine.engine.core.errors import DependencyUnavailableError
-from rag_engine.engine.core.storage import Capacity
+from rag_engine.engine.core.storage import Capacity, StorageUsage
 
 EXPORT_TIMEOUT_SECONDS = 5
 EXPORT_INTERVAL_MILLISECONDS = 5000
@@ -46,6 +46,8 @@ class Telemetry:
         self._reconcile_age = meter.create_gauge("rag.storage.reconcile.age", unit="s")
         self._retries = meter.create_counter("rag.storage.retries")
         self._capacity = meter.create_gauge("rag.storage.capacity")
+        self._quota = meter.create_gauge("rag.storage.quota")
+        self._quota_refused = meter.create_counter("rag.storage.quota.refused")
         self._source_requests = meter.create_counter("rag.source.requests")
         self._source_request_seconds = meter.create_histogram(
             "rag.source.request.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
@@ -120,6 +122,18 @@ class Telemetry:
         self._capacity.set(capacity.volumes, {"measure": "volumes_used"})
         self._capacity.set(capacity.max_volumes, {"measure": "volumes_limit"})
         self._capacity.set(capacity.ratio, {"measure": "ratio"})
+
+    def storage_quota(self, usages: Sequence[StorageUsage]) -> None:
+        """Across the collections that have a quota: how many, the fullest, and how many are nearly full.
+        No collection name is used as a label, so the number of series does not grow with collections."""
+        ratios = [u.ratio for u in usages if u.ratio is not None]
+        self._quota.set(len(ratios), {"measure": "collections"})
+        self._quota.set(max(ratios, default=0.0), {"measure": "ratio_max"})
+        self._quota.set(sum(1 for r in ratios if r >= 0.9), {"measure": "collections_over_90_percent"})
+
+    def quota_refused(self) -> None:
+        """A save was refused because the collection reached its quota."""
+        self._quota_refused.add(1)
 
     def reconciliation(self, run: ReconciliationRun, age_seconds: float) -> None:
         """The latest recorded pass. Gauges, so they hold until a newer pass replaces them."""

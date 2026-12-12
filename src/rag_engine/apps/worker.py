@@ -131,6 +131,13 @@ def together(*reports: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[
     return report
 
 
+def quota_report(documents: DocumentStore, instruments: telemetry.Telemetry) -> Callable[[], Awaitable[None]]:
+    async def report() -> None:
+        instruments.storage_quota(await documents.quota_usages())
+
+    return report
+
+
 async def _serve(
     dependencies: Sequence[runtime.Dependency],
     instruments: telemetry.Telemetry,
@@ -157,6 +164,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     reports = [
         operations_report(OperationsStore(database), instruments),
         backfill_report(BackfillStore(database), instruments),
+        quota_report(documents, instruments),  # from the database alone, so it needs no object store
     ]
     if stores := GroupStores.from_settings(
         settings,

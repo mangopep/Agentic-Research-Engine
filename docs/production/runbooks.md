@@ -158,6 +158,18 @@ In Airflow, trigger `backfill_arxiv` and fill in the dates and categories. Exit 
 
 Nothing here stores arXiv full text: that stays off until an arrangement with arXiv is recorded.
 
+## Storage quota
+
+A collection can be given a byte limit. Alerts: `StorageQuotaHigh` (a collection has used 90 percent or more of its quota) and `StorageQuotaRefusing` (a save was refused because a collection reached its quota). A refused save fails with `storage-quota` (HTTP 507) and is **not** retried: waiting does not help. Nothing already stored is touched, and no record is written for a refused save.
+
+1. See the numbers: `docker compose --profile app run --rm quota show COLLECTION_ID`. It prints the bytes used and the quota.
+2. Free room by deleting documents you no longer need. Content of a deleted document stops counting at once and is removed from the store by the next reconciliation.
+3. Or raise the limit: `docker compose --profile app run --rm quota set COLLECTION_ID 50GiB --actor YOUR_NAME`. `none` removes the limit. Every change is recorded in the storage audit.
+4. Lowering a quota below what is stored removes nothing. It only refuses new content.
+5. Failed jobs with `storage-quota` are not retried automatically. After room exists, re-queue them.
+
+What the figure means: bytes of each distinct stored object, counted once, for live documents. Versions saved before quotas existed show size 0 until the next reconciliation reads their real size from the store, so usage can be under-counted until then. This is **not** the store's own disk or volume use; that is [storage capacity](#storage-capacity).
+
 ## Stored object missing
 
 A document is recorded but its content is gone. Reconciliation reports the collection and keys in its log.

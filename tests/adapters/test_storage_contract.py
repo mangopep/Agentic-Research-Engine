@@ -1,7 +1,7 @@
 """Names, error mapping and the consistency service, without a server."""
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from rag_engine.adapters.s3_store import _translated
 from rag_engine.engine.core import errors
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
-from rag_engine.engine.core.storage import ObjectRef, StoredObject, StoreRole
+from rag_engine.engine.core.storage import ObjectRef, StorageUsage, StoredObject, StoreRole
 from rag_engine.engine.services.vault import DELETE_BATCH, LIST_PAGE, DocumentVault
 
 COLLECTION = uuid4()
@@ -94,6 +94,9 @@ class Records:
         self.object_busy: set[str] = set()  # objects whose lock another operation holds
         self.cleanup_group: str | None = None  # a group a reassigned collection left
         self.fail_delete = False
+        self.quota: int | None = None  # the collection's byte limit
+        self.sizes: dict[str, int] = {}  # recorded size of each referenced object
+        self.recorded_sizes: dict[str, int] = {}  # what record_sizes was given
         self.when_objects_are_locked: Callable[[], None] | None = None  # something that happens meanwhile
 
     async def for_collection(self, collection_id: UUID, role: StoreRole) -> "Records":
@@ -110,6 +113,15 @@ class Records:
 
     async def trust_group(self, collection_id: UUID) -> str:
         return "red"
+
+    async def storage_usage(self, collection_id: UUID) -> StorageUsage:
+        return StorageUsage(sum(self.sizes.values()), self.quota)
+
+    async def object_in_use(self, collection_id: UUID, object_key: str) -> bool:
+        return object_key in self.referenced
+
+    async def record_sizes(self, collection_id: UUID, sizes: Mapping[str, int]) -> None:
+        self.recorded_sizes.update(sizes)
 
     async def pending_cleanup_group(self, collection_id: UUID) -> str | None:
         return self.cleanup_group
@@ -142,7 +154,14 @@ class Records:
         if self.fail_registration:
             raise errors.DependencyUnavailableError("database is unavailable")
         assert version.object_key
+        if (
+            self.quota is not None
+            and version.object_key not in self.referenced
+            and sum(self.sizes.values()) + version.size_bytes > self.quota
+        ):
+            raise errors.StorageQuotaError("does not fit")
         self.referenced.add(version.object_key)
+        self.sizes[version.object_key] = version.size_bytes
         self.events.append("register")
         return RegisteredVersion(uuid4(), uuid4(), False)
 
@@ -439,3 +458,79 @@ def test_a_collection_with_nothing_old_enough_to_delete_is_never_locked_or_asked
     assert result.removed == ()
     assert "priority" not in records.events
     assert "lock exclusive" not in records.events
+
+
+# --- byte quotas -------------------------------------------------------------------------------
+
+
+def test_a_save_records_the_size_of_what_it_stored() -> None:
+    records = Records()
+    _, registered = asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"12345"), describe))
+    assert list(records.sizes.values()) == [5]
+    assert registered is not None
+
+
+def test_a_collection_at_its_quota_refuses_before_writing_anything() -> None:
+    records = Records()
+    records.quota = 10
+    records.sizes["full"] = 10
+    refused: list[int] = []
+    vault = DocumentVault(records, records, quota_refused=lambda: refused.append(1))
+    with pytest.raises(errors.StorageQuotaError):
+        asyncio.run(vault.save(COLLECTION, body(b"x"), describe))
+    assert "put" not in records.events
+    assert refused == [1]
+
+
+def test_content_that_does_not_fit_is_removed_and_never_recorded() -> None:
+    records = Records()
+    records.quota = 10
+    records.sizes["old"] = 6
+    refused: list[int] = []
+    vault = DocumentVault(records, records, quota_refused=lambda: refused.append(1))
+    with pytest.raises(errors.StorageQuotaError):
+        asyncio.run(vault.save(COLLECTION, body(b"12345"), describe))  # 6 + 5 > 10
+    assert records.objects == {}
+    assert records.referenced == set()
+    assert refused == [1]
+    assert "register" not in records.events
+
+
+def test_content_that_fits_exactly_is_accepted() -> None:
+    records = Records()
+    records.quota = 10
+    records.sizes["old"] = 5
+    asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"12345"), describe))
+    assert sum(records.sizes.values()) == 10
+
+
+def test_content_already_stored_is_not_counted_twice() -> None:
+    records = Records()
+    records.quota = 10
+    asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"12345"), describe))
+    asyncio.run(
+        DocumentVault(records, records).save(COLLECTION, body(b"12345"), describe)
+    )  # same bytes again
+    assert len(records.referenced) == 1
+
+
+def test_no_quota_means_no_limit_and_no_extra_calls_before_the_write() -> None:
+    records = Records()
+    asyncio.run(DocumentVault(records, records).save(COLLECTION, body(b"x" * 1000), describe))
+    assert records.events == ["lock shared", "resolve rw", "lock object", "put", "register", "unlock"]
+
+
+def test_a_quota_refusal_is_final_not_retryable_and_reported_as_insufficient_storage() -> None:
+    from rag_engine.apps.problems import STATUS  # the map from error type to HTTP status
+
+    error = errors.StorageQuotaError("full")
+    assert not isinstance(error, errors.DependencyUnavailableError)
+    assert STATUS[errors.StorageQuotaError] == 507
+
+
+def test_reconciliation_fills_in_sizes_for_versions_recorded_without_one() -> None:
+    records = Records()
+    records.referenced.add(f"{COLLECTION}/{'a' * 64}")
+    records.objects[f"{COLLECTION}/{'a' * 64}"] = NOW - timedelta(days=3)
+    asyncio.run(DocumentVault(records, records, now=lambda: NOW).reconcile(COLLECTION))
+    assert records.recorded_sizes == {f"{COLLECTION}/{'a' * 64}": 1}
