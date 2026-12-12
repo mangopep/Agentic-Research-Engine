@@ -38,6 +38,7 @@ class EmbeddingModel:
     max_input_tokens: int
     tokenizer: Tokenizer
     normalised: bool = True  # the model returns unit vectors, so cosine and dot product agree
+    text_format: str = ""  # how texts are prepared (a model-specific prefix, say); a change means new vectors
 
     def __post_init__(self) -> None:
         if not self.name or not self.revision or self.revision.lower() == "latest":
@@ -48,7 +49,8 @@ class EmbeddingModel:
     @property
     def identity(self) -> str:
         """What is recorded with a vector and with an index."""
-        return f"{self.name}@{self.revision}/{self.dimension}"
+        base = f"{self.name}@{self.revision}/{self.dimension}"
+        return f"{base}+{self.text_format}" if self.text_format else base
 
 
 @dataclass(frozen=True)
