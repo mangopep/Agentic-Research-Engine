@@ -136,8 +136,8 @@ async def discover(services: Services, arguments: argparse.Namespace) -> int:
     log.info(
         "discovered",
         extra={
-            "created": outcome.created,
-            "existing": outcome.existing,
+            "jobs_created": outcome.created,
+            "jobs_existing": outcome.existing,
             "rejected": len(outcome.report.rejected),
             "truncated": outcome.report.truncated,
         },
@@ -237,8 +237,8 @@ async def backfill(services: Services, arguments: argparse.Namespace) -> int:
             "failed": report.failed,
             "busy": report.busy,
             "passes": report.passes,
-            "created": report.created,
-            "existing": report.existing,
+            "jobs_created": report.created,
+            "jobs_existing": report.existing,
             "rejected": report.rejected,
             "stopped": report.stopped,
         },

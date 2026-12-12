@@ -83,8 +83,8 @@ class DiscoveryRunner:
             extra={
                 "source": name,
                 "checkpoint": self._key,
-                "created": committed.created,
-                "existing": committed.existing,
+                "jobs_created": committed.created,
+                "jobs_existing": committed.existing,
             },
         )
         return DiscoveryOutcome(discovery.report, committed.created, committed.existing, committed.advanced)
