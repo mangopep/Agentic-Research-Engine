@@ -53,6 +53,7 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - How it works: how-it-works.md
+  - System guide: system-guide.md
   - Release history:
       - All releases: releases/index.md
       - "0.1.0": releases/v0.1.0.md
