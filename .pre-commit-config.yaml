@@ -29,6 +29,7 @@ repos:
         entry: ".tools is created by `make setup` and linked between worktrees; it must not be committed"
         language: fail
         files: ^\.tools(/|$)
+        types: [symlink]  # a link is not a "file" to pre-commit; the test also covers files under it
       - id: uv-lock-check
         name: uv.lock is current
         entry: uv lock --check
