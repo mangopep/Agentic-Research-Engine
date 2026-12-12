@@ -192,6 +192,7 @@ class Telemetry:
             self._chunk_skipped_blocks.add(skipped_blocks)
             for flag, count in flags.items():
                 self._chunk_flagged.add(count, {"flag": flag})
+
     # Backfill. No window, category or document appears as a label.
     def backfill_pass(self, created: int, existing: int, rejected: int) -> None:
         self._backfill_passes.add(1)
