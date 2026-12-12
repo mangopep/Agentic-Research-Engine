@@ -62,6 +62,7 @@ nav:
       - Domain packs and extensions: architecture/extensions.md
   - System design:
       - Ingestion: design/ingestion.md
+      - Chunking: design/chunking.md
       - Object storage: design/storage.md
       - Retrieval and generation: design/retrieval.md
       - Agents: design/agents.md
