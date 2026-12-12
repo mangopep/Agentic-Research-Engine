@@ -134,7 +134,11 @@ def test_every_dag_reports_each_task_outcome_to_the_application(path: Path) -> N
     names = {
         literal(k): getattr(v, "id", None) for k, v in zip(defaults.keys, defaults.values, strict=True) if k
     }
-    assert names["on_failure_callback"] == "record_failure"
+    assert names["on_failure_callback"] == "record_failure"  # the last try failed
+    # In Airflow 3 a failed try that will be retried runs on_retry_callback, and on_failure_callback runs only
+    # once the retries are used up. Without this one the first tries, and any failure a retry cures, were
+    # never recorded: found when the real scheduler failed a task and the failure table stayed empty.
+    assert names["on_retry_callback"] == "record_failure"
     assert names["on_success_callback"] == "record_success"
 
 
