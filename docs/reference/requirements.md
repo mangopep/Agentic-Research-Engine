@@ -129,7 +129,7 @@ Capabilities found during design that the groups above do not name.
 | REQ-66 | Backup automation | Scheduled, encrypted backups with retention; restore replays pending rights remediation | Open: manual backup and restore done |
 | REQ-67 | Distributed deployment | Replicated, multi-node storage and cloud services | Open: single node only |
 | REQ-68 | Storage observability | Alert delivery, rendered dashboards, own-memory alerts | Partial: metrics, traces, panels and alerts verified, including capacity alerts; delivery and memory alerts open |
-| REQ-69 | Reconciliation under load | A continuously written collection is reconciled with p95 save latency within twice steady | Open: starvation solved, latency target not met (M05) |
+| REQ-69 | Reconciliation under load | A continuously written collection is reconciled with p95 save latency within twice steady | Met on a bounded workload, limits unchanged: p95 save latency during reconciliation 40.1 ms against 21.7 ms steady (1.85x; limits 2x and 49 ms), 278,841 objects, no starved pass, nothing missing or left unreferenced (12 December 2026). The original unbounded trial was 67.5 ms against 24.5 ms (2.8x) and has not been repeated; the margin is thin and a pass takes longer as the collection grows ([storage](../design/storage.md), [ADR 0015](../adr/0015-reconciliation-without-pausing-saves.md)) |
 | REQ-83 | Storage capacity | Predictable refusal when full, correct retry classification, capacity monitoring and alerts, recovery, no loss or inconsistent records | Real-store acceptance tests for each | Partial: tests pass for volume-based capacity; byte quotas and recovery by deletion open |
 
 ## Requirements for every area
