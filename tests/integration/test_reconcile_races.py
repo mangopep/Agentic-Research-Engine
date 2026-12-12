@@ -17,6 +17,7 @@ Run with `make test-stack`.
 import asyncio
 import json
 import os
+import random
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -74,6 +75,9 @@ def test_a_save_of_an_unused_object_being_deleted_is_never_acknowledged_without_
 
             async def save(data: bytes) -> None:
                 nonlocal refused
+                # Saves arrive at different moments, so some meet a reconciliation before it has judged
+                # the orphan and some after: both orders must be safe, and the first is what deletes.
+                await asyncio.sleep(random.uniform(0, 0.15))  # noqa: S311  (timing jitter, not security)
 
                 def describe(ref: ObjectRef) -> NewVersion:
                     return NewVersion(

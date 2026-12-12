@@ -480,7 +480,9 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
             await asyncio.sleep(1)
         assert [i.ref async for i in store.list(collection)] == [first[0]]
 
-        # Reconciliation refuses while a save is between its two steps, without queueing.
+        # Reconciliation does not wait for a save in flight and does not queue behind it. It judges
+        # only what is old and unrecorded, so it removes nothing here, and the save still completes
+        # with its content intact (ADR 0015; before it, reconciliation was refused for a busy collection).
         gate = asyncio.Event()
 
         async def slow() -> AsyncIterator[bytes]:
@@ -489,8 +491,7 @@ def test_storage_and_database_stay_consistent_through_failures(services: Service
 
         saving = asyncio.create_task(vault.save(collection, slow(), describe))
         await asyncio.sleep(0.5)
-        with pytest.raises(errors.ConflictError):
-            await later.reconcile(collection)
+        assert (await later.reconcile(collection)).removed == ()
         gate.set()
         ref, _ = await saving
         assert (await later.reconcile(collection)).removed == ()
