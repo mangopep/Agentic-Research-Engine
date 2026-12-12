@@ -101,7 +101,7 @@ Per collection. Slow work happens without any lock; deletion holds only the lock
 
 Deletion keeps no record of intent: each pass derives what to delete from the listing and the records, so a crash at any point leaves either the object (found again) or no object. A failed deletion raises and is never reported as done. Saves of other content never wait for a deletion, which is the point of the design; a save of the same content waits for one object's deletion, bounded by 30 s, and then fails as retryable.
 
-**Status.** Implemented and covered by contract tests with every interruption point (a record that appears after the first read, an object whose lock is held, a failed delete, a lost lock, large collections in batches). The real-service race test (`test_reconcile_races.py`) and the unchanged starvation and latency trial have **not been run** on this design yet; the table below is the evidence for the superseded design.
+**Status.** Implemented and covered by contract tests with every interruption point (a record that appears after the first read, an object whose lock is held, a failed delete, a lost lock, large collections in batches). The real-service race and starvation tests ran during development; the latency result of the final design (paced listing) is in [Result with paced listing](#result-with-paced-listing). The table below is the evidence for the superseded design.
 
 ### First design (superseded): the exclusive lock while deleting
 
@@ -125,6 +125,18 @@ Trial (`tests/integration/test_reconcile_priority.py`, criteria fixed before the
 The first design had a p95 of 334 ms. Moving listing outside the lock, giving maintenance its own connections, waiting for the request lock instead of trying it once and deleting in one call brought it to 118 ms, and the remaining pause is the drain of in-flight saves plus the lock round trips and the batch delete. The latency target is **not met and the threshold is not changed**. Closing the gap needed a different design, which is ADR 0015 (per-object locks instead of recorded deletion intents; both were evaluated there).
 
 The exclusive lock never waits: a collection in use is skipped and checked next time. One failing collection does not stop the others. Saves hold their lock on one of five database connections kept for locks, so at most five run at once in a process; others wait up to the connect timeout and then fail as retryable.
+
+### Result with paced listing
+
+Listing is what slows saves, not locking, so reconciliation now pauses between pages of 1,000 objects (250 ms by default) and reads the recorded keys a page at a time. Measured with `tests/integration/test_reconcile_diagnostic.py` (30,000 objects first, then five writers saving as fast as they can, six reconciliation passes of 30 unreferenced objects each), on the same laptop, with limits fixed beforehand (p95 during a pass at most twice the steady p95 and at most 49 ms):
+
+| Run | Steady p95 | During a pass | Ratio | Verdict |
+|---|---|---|---|---|
+| 11 December, run 1 (collection grew to 161,988) | 31.0 ms | 47.7 ms | 1.54 | both limits met |
+| 11 December, runs 2, 3, 5 | 103.9 ms, 382 ms, 3,357 ms before | not usable | n/a | **invalid**: the laptop was overloaded (load average 55, 6.7 GB swap), so absolute latency means nothing |
+| 12 December, run 6, quiet host (collection grew to 278,841) | 21.7 ms | 40.1 ms | 1.85 | both limits met |
+
+In run 6 no pass was starved, nothing was missing, nothing was left unreferenced, and the clocks stayed in step. **The limits were not changed.** What this does not show: the margin to the 2x limit is thin; each pass takes longer as the collection grows (68 s for the first pass, 449 s for the sixth); the original unbounded trial, which measured 67.5 ms against 24.5 ms (2.8x) with pacing and was stopped by a clock fault, was not repeated; and one node and one laptop were used. Resource sampling was off in these runs.
 
 ### Scheduling contract
 
@@ -394,7 +406,7 @@ Not tested: more than one node, restoring a store volume after data loss other t
 Each is tracked in the [requirements](../reference/requirements.md) (REQ-03 and REQ-63 to REQ-69).
 
 - **Memory growth.** Under sustained load the store's own memory peaked at 742 MiB of its 1 GiB limit and, with a heap limit, rose phase after phase while idle. See [memory under sustained load](#memory-under-sustained-load): open.
-- **Reconciliation under continuous writes.** Starvation is solved; the latency target is not met (M05).
+- **Reconciliation under continuous writes.** Starvation is solved and the latency limits were met on a bounded workload with a thin margin (see [result](#result-with-paced-listing)); a pass slows as the collection grows.
 - **Encryption:** rotation of the master key is not supported; names, sizes and times, the gRPC port, PostgreSQL, backups and temporary spool files are not encrypted by the engine.
 - **Access isolation:** keys limit a trust group to its prefix; inside a group, to the store's operator, and for the administrator's key there is no isolation. Not tenant isolation.
 - **Backup:** manual backup and restore are implemented and tested; scheduling, backup encryption and retention are not. A restore must replay pending rights remediation before data is served.

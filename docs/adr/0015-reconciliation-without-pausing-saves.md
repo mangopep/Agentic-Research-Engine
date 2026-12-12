@@ -101,3 +101,7 @@ so reconciliation now pauses after each page of 1,000 objects listed or judged a
 deletion batch (`pace`, 250 ms by default). With a pause per page on a collection of 80,000 objects,
 saves ran at 49.6 ms (50 ms pause), 38.4 ms (250 ms) and 28.1 ms (1 s) against 23.9 ms steady. The
 price is a longer scan; no save waits for it.
+
+## Latest result (12 December 2026)
+
+With paced listing and paged key reads, the bounded diagnostic met both limits on a quiet host: p95 save latency during a pass 40.1 ms against 21.7 ms steady (1.85x; limits 2x and 49 ms), on a collection that grew to 278,841 objects, with no starved pass and nothing missing or left unreferenced. An earlier run met them too (47.7 against 31.0 ms). Three runs on an overloaded laptop are recorded as invalid, not as results. The margin is thin and a pass takes longer as the collection grows, so the requirement is met with those limits stated, not with room to spare. See [storage](../design/storage.md#result-with-paced-listing).
