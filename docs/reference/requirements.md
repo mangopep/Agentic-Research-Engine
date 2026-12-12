@@ -17,7 +17,7 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | REQ-06 | Airflow | Scheduled ingestion, backfills, DAG versioning, retries, monitoring; reconciliation that cannot starve under continuous writes | DAG runs, backfills and retries safely; the reconciliation trial in `docs/design/ingestion.md` passes | Open |
 | REQ-07 | Document extraction | Docling, OCR fallback, tables, sections, page numbers, isolation | Fixture PDFs yield text with pages; hostile files bounded | Open |
 | REQ-08 | Data cleaning | Normalisation, noise removal, quality checks | Malformed content rejected with reason | Open |
-| REQ-09 | Chunking | Token-aware, section-aware, overlap, metadata, stable IDs | Token limits hold; same input gives same IDs | Open |
+| REQ-09 | Chunking | Token-aware, section-aware, overlap, metadata, stable IDs | Token limits hold; same input gives same IDs | Partial: implemented and tested on constructed, random and one JATS document ([design](../design/chunking.md)); real-document and model-tokenizer checks pending |
 | REQ-10 | Data lifecycle | Updates, retention, deletion, reprocessing, history, reconciliation | Deleted content leaves every store; history kept | Partial |
 
 ## B. Embeddings, indexing and retrieval

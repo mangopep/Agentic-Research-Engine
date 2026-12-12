@@ -328,6 +328,8 @@ Each stage records its result, so a retried job resumes instead of starting agai
 
 ## Chunking
 
+Implemented as described in [Chunking](chunking.md). The summary below is the original design.
+
 - Split on document structure first (sections, paragraphs, tables), then by size.
 - Size is measured in **tokens of the embedding model**, not words, so no chunk is silently truncated.
 - Neighbouring chunks overlap. Initial values: about 400 tokens with 15 percent overlap.
