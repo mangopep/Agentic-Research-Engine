@@ -1,7 +1,7 @@
 # Observability
 
 !!! info "Status: partly implemented"
-    The API and worker emit JSON logs, HTTP, source, storage and operations metrics, and request traces, with a collector, Prometheus, Grafana and alert rules in an optional Compose profile, and Jaeger in a separate opt-in profile ([runbooks](runbooks.md)). Durable job/backlog and scheduler-failure gauges are implemented. Model and retrieval signals, log collection, Langfuse, Airflow-native scheduler metrics and alert notification delivery remain open. Grafana is AGPL-3.0 software, run unmodified from its own image and not distributed with this project.
+    The API and worker emit JSON logs, HTTP, source, storage and operations metrics, and request traces, with a collector, Prometheus, Grafana and alert rules in an optional Compose profile, and Jaeger in a separate opt-in profile ([runbooks](runbooks.md)). Durable job/backlog and scheduler-failure gauges are implemented. Model and retrieval signals, log collection, Langfuse, and Airflow-native scheduler metrics remain open. Alert notification delivery to a local receiver is tested; delivery to a real chat tool or pager is not. Grafana is AGPL-3.0 software, run unmodified from its own image and not distributed with this project.
 
 ## Logging, implemented
 
@@ -75,6 +75,10 @@ Question, passage and answer text are **not** recorded by default. An operator c
 ## Langfuse
 
 An optional integration, not built until needed. A self-hosted installation needs several extra services, too heavy to require on one machine. Traces use OpenTelemetry, so it remains one exporter among others. See [ADR 0006](../adr/0006-opentelemetry-first.md).
+
+## Dashboards
+
+Grafana is provisioned from files with two dashboards: **RAG engine overview** (API traffic, latency, firing alerts, reconciliation) and **Ingestion and automation** (dead jobs, open task failures, pending rights actions, job states, backfill windows, checkpoint age, source requests, storage operations, bytes downloaded, dependencies). Both read only from Prometheus. At the last acceptance run, 12 of the 13 panels of the second one showed data; the 13th, the list of firing alerts, was empty because nothing was firing.
 
 ## Alerts
 
