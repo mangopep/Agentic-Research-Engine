@@ -523,6 +523,42 @@ class DocumentStore:
             )
         return target, True
 
+    async def requeue_failed_versions(
+        self, collection_id: UUID, *, failure_prefix: str, actor: str, reason: str
+    ) -> int:
+        """Put failed versions of a collection back to pending and let their finished jobs run again, for an
+        operator who has fixed what failed them. Recorded in the admin audit. Only versions that still have
+        their content, in a live document. Returns how many."""
+        if not actor.strip() or not reason.strip():
+            raise InvalidInputError("a requeue needs who is doing it and why")
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "UPDATE document_versions v SET status = 'pending', failure = NULL FROM documents d "
+                "WHERE d.id = v.document_id AND d.collection_id = $1 AND d.deleted_at IS NULL "
+                "AND v.status = 'failed' AND v.object_key IS NOT NULL "
+                "AND starts_with(coalesce(v.failure, ''), $2) RETURNING v.id",
+                collection_id,
+                failure_prefix,
+            )
+            keys = [f"process:{row['id']}" for row in rows]
+            if keys:
+                await connection.execute(
+                    "UPDATE jobs SET state = 'queued', attempts = 0, run_after = now(), lease_token = NULL, "
+                    "lease_expires_at = NULL, last_error = NULL, updated_at = now() "
+                    "WHERE kind = 'process' AND idempotency_key = ANY($1::text[]) "
+                    "AND state IN ('succeeded', 'dead')",
+                    keys,
+                )
+            await connection.execute(
+                "INSERT INTO admin_audit (action, source, collection_id, subject, actor, reason) "
+                "VALUES ('versions-requeued', 'processing', $1, $2, $3, $4)",
+                collection_id,
+                f"{len(rows)} versions, failure starting {failure_prefix!r}"[:200],
+                actor,
+                reason[:200],
+            )
+        return len(rows)
+
     async def mark_failed(self, version_id: UUID, reason: str) -> None:
         """The previously active version stays in use."""
         async with self._database.transaction() as connection:
