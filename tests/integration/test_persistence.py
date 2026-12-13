@@ -194,6 +194,48 @@ def test_a_worker_takes_only_the_jobs_that_match_its_source_and_collection(
     run(connection, scenario)
 
 
+def test_dead_jobs_can_be_requeued_with_an_audit_record_and_one_more_attempt(
+    connection: dict[str, Any],
+) -> None:
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        kind = f"k-{uuid4()}"
+        collection = await documents.ensure_collection(f"c-{uuid4()}")
+        mine = {"source": "pmc", "collection_id": str(collection)}
+        await jobs.enqueue(kind, f"{kind}:1", mine | {"n": 1}, max_attempts=1)
+        await jobs.enqueue(kind, f"{kind}:2", mine | {"n": 2}, max_attempts=1)
+        await jobs.enqueue(
+            kind, f"{kind}:3", {"source": "arxiv", "collection_id": str(collection)}, max_attempts=1
+        )
+        for _ in range(3):
+            job = await jobs.claim([kind], 60)
+            assert job is not None
+            error = (
+                "invalid-input: wrong" if job.payload["source"] == "arxiv" else "dependency-unavailable: down"
+            )
+            assert await jobs.fail(job, error, retryable=job.payload["source"] == "pmc") is JobState.DEAD
+        with pytest.raises(InvalidInputError):
+            await jobs.requeue_dead([kind], mine, error_prefix="", actor="", reason="x")
+        moved = await jobs.requeue_dead(
+            [kind], mine, error_prefix="dependency-unavailable", actor="tester", reason="store was down"
+        )
+        assert moved == 2  # the arXiv job is another source's, and stays dead
+        again = await jobs.claim([kind], 60, mine)
+        assert again is not None
+        assert again.attempts == 2  # one more than it had used
+        await jobs.succeed(again)
+        assert await jobs.requeue_dead([kind], mine, error_prefix="", actor="tester", reason="again") == 0
+        async with database.transaction() as open_connection:
+            audit = await open_connection.fetchrow(
+                "SELECT actor, reason, subject FROM admin_audit WHERE action = 'jobs-requeued' "
+                "AND collection_id = $1 ORDER BY id LIMIT 1",
+                collection,
+            )
+        assert audit is not None
+        assert (audit["actor"], audit["reason"]) == ("tester", "store was down")
+
+    run(connection, scenario)
+
+
 def test_idempotency_keys(connection: dict[str, Any]) -> None:
     async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
         key = f"key-{uuid4()}"
