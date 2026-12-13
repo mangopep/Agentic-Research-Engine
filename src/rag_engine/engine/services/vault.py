@@ -6,6 +6,7 @@ unused objects later and reports any record whose content has gone.
 """
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from contextlib import suppress
@@ -24,6 +25,8 @@ from rag_engine.engine.core.storage import (
     StoreResolver,
     StoreRole,
 )
+
+log = logging.getLogger(__name__)
 
 # Unused objects are kept this long after upload, and deleted documents this long after deletion.
 DEFAULT_GRACE = timedelta(hours=24)
@@ -99,8 +102,14 @@ class DocumentVault:
                 # The record refused it, atomically, because the collection would pass its quota. The
                 # object's lock is held, so no other save or reconciliation is using it: remove it now,
                 # unless another version already refers to it.
-                if not await self._registry.object_in_use(collection_id, stored.ref.key):
-                    await store.delete(stored.ref)
+                try:
+                    if not await self._registry.object_in_use(collection_id, stored.ref.key):
+                        await store.delete(stored.ref)
+                except Exception:
+                    # The refusal is the answer. A failed cleanup must not replace it, or a job would
+                    # retry a save that can never succeed. The object is unused, so reconciliation
+                    # removes it after its grace period.
+                    log.warning("could not remove an object a refused save wrote; reconciliation will")
                 self._refused()
                 raise
         return stored.ref, registered

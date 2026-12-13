@@ -7,8 +7,8 @@ from the store. A quota of NULL means no limit.
 
 from alembic import op
 
-revision = "0008"
-down_revision = "0007"
+revision = "0010"
+down_revision = "0009"
 branch_labels = None
 depends_on = None
 
