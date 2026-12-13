@@ -140,3 +140,23 @@ def test_an_unreachable_pushgateway_does_not_fail_the_backup(tmp_path: Path) -> 
     status = sb.run(tmp_path, 2, take=good_backup, now=Clock(), pushgateway="http://127.0.0.1:9")
     assert status["last_run_ok"] is True
     assert "push_error" in status
+
+
+def test_a_backup_left_half_written_by_a_killed_run_is_removed_by_the_next_run(tmp_path: Path) -> None:
+    clock = Clock()
+    sb.run(tmp_path, 3, take=good_backup, now=clock)
+    killed = tmp_path / "backup-20261201T030000Z"  # the earlier run died after writing the dump
+    killed.mkdir()
+    (killed / DUMP).write_bytes(b"half")
+    clock.next_day()
+    status = sb.run(tmp_path, 3, take=good_backup, now=clock)
+    assert status["last_run_ok"] is True
+    assert status["removed_interrupted"] == ["backup-20261201T030000Z"]
+    assert not killed.exists()
+    assert len(sb.complete_backups(tmp_path)) == 2  # the good one from before, and the new one
+
+
+def test_a_good_backup_is_never_taken_for_an_interrupted_one(tmp_path: Path) -> None:
+    sb.run(tmp_path, 3, take=good_backup, now=Clock())
+    assert sb.remove_interrupted(tmp_path) == []
+    assert len(sb.complete_backups(tmp_path)) == 1
