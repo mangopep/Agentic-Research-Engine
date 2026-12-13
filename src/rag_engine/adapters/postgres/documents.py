@@ -5,6 +5,7 @@ readers see the old version or the new one, never a mixture.
 """
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -58,6 +59,16 @@ _SET_LATEST = """
 UPDATE documents SET latest_version_id = $2, latest_observed_at = $3
 WHERE id = $1 AND (latest_observed_at IS NULL OR latest_observed_at <= $3)
 """
+
+# A source's own revision label, such as v2. Numbers are compared as numbers, so v10 is after v9.
+_REVISION = re.compile(r"^v(\d+)$")
+
+
+def revision_number(label: str | None) -> int | None:
+    """The number in a label like `v2`, or None for a label that cannot be ordered."""
+    match = _REVISION.match(label or "")
+    return int(match.group(1)) if match else None
+
 
 # Start from the requested chunks and follow primary keys. Joining on the active version directly
 # let stale statistics after a bulk load choose a plan that was a hundred times slower.
@@ -290,7 +301,17 @@ class DocumentStore:
                 version.object_key,
                 version.source_revision,
             )
-            await connection.execute(_SET_LATEST, document["id"], row["id"], version.observed_at)
+            # An older revision read later must not replace a newer one as the latest. Revisions are
+            # compared only when both can be ordered; otherwise the later reading wins, as before.
+            current = await connection.fetchval(
+                "SELECT v.source_revision FROM documents d "
+                "JOIN document_versions v ON v.id = d.latest_version_id WHERE d.id = $1",
+                document["id"],
+            )
+            new_number, current_number = revision_number(version.source_revision), revision_number(current)
+            older = new_number is not None and current_number is not None and new_number < current_number
+            if not older:
+                await connection.execute(_SET_LATEST, document["id"], row["id"], version.observed_at)
         return RegisteredVersion(document["id"], row["id"], row["status"] == "ready")
 
     async def save_chunks(self, version_id: UUID, chunks: Sequence[Chunk]) -> None:

@@ -7,6 +7,7 @@ import asyncio
 import os
 import subprocess
 from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -232,6 +233,38 @@ def test_dead_jobs_can_be_requeued_with_an_audit_record_and_one_more_attempt(
             )
         assert audit is not None
         assert (audit["actor"], audit["reason"]) == ("tester", "store was down")
+
+    run(connection, scenario)
+
+
+def test_an_older_revision_read_later_never_replaces_a_newer_one(connection: dict[str, Any]) -> None:
+    """Found in live acceptance: PMC v1 of four articles was stored after their v2, and became the
+    latest, because the latest was decided by when the source was read."""
+
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"c-{uuid4()}")
+
+        def revision(digit: str, number: str | None) -> NewVersion:
+            return replace(version(collection, "paper", digit), source_revision=number)
+
+        async def latest_revision() -> str | None:
+            async with database.transaction() as connection:
+                value: str | None = await connection.fetchval(
+                    "SELECT v.source_revision FROM documents d JOIN document_versions v "
+                    "ON v.id = d.latest_version_id WHERE d.collection_id = $1",
+                    collection,
+                )
+            return value
+
+        await documents.register_version(revision("b", "v2"))
+        await documents.register_version(revision("a", "v1"))  # read later, but older
+        assert await latest_revision() == "v2"
+        await documents.register_version(revision("c", "v10"))  # numbers, not text: v10 is after v2
+        assert await latest_revision() == "v10"
+        await documents.register_version(revision("d", "v9"))
+        assert await latest_revision() == "v10"
+        await documents.register_version(revision("e", None))  # nothing to compare: the later reading wins
+        assert await latest_revision() is None
 
     run(connection, scenario)
 
