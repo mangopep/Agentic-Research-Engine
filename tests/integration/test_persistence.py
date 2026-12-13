@@ -172,6 +172,28 @@ def test_each_job_is_claimed_by_one_worker(connection: dict[str, Any]) -> None:
     run(connection, scenario)
 
 
+def test_a_worker_takes_only_the_jobs_that_match_its_source_and_collection(
+    connection: dict[str, Any],
+) -> None:
+    """Two sources share one job kind. Without a match the PMC worker took arXiv jobs and rejected
+    them for good (found in live acceptance: 1,622 jobs dead in a minute)."""
+
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        kind = f"k-{uuid4()}"
+        await jobs.enqueue(kind, f"{kind}:a", {"source": "arxiv", "collection_id": "c1", "n": 1})
+        await jobs.enqueue(kind, f"{kind}:p", {"source": "pmc", "collection_id": "c1", "n": 2})
+        await jobs.enqueue(kind, f"{kind}:q", {"source": "pmc", "collection_id": "c2", "n": 3})
+        mine = {"source": "pmc", "collection_id": "c1"}
+        first = await jobs.claim([kind], 60, mine)
+        assert first is not None
+        assert first.payload["n"] == 2
+        assert await jobs.claim([kind], 60, mine) is None  # the other two are not this worker's
+        everything = await _both(*(jobs.claim([kind], 60) for _ in range(2)))
+        assert sorted(job.payload["n"] for job in everything if job) == [1, 3]
+
+    run(connection, scenario)
+
+
 def test_idempotency_keys(connection: dict[str, Any]) -> None:
     async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
         key = f"key-{uuid4()}"

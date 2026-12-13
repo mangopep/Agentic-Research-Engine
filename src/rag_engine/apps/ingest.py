@@ -148,8 +148,14 @@ async def discover(services: Services, arguments: argparse.Namespace) -> int:
 async def work(services: Services, arguments: argparse.Namespace) -> int:
     deadline = time.monotonic() + arguments.seconds
     done = 0
+    collection_id = await services.documents.ensure_collection(arguments.collection)
+    # Only this source's jobs for this collection: another source's job, given to this worker, is
+    # refused as invalid and is then dead for good.
+    mine = {"source": services.source.name, "collection_id": str(collection_id)}
     while done < arguments.max_jobs and time.monotonic() < deadline:
-        outcome = await process_one(services.queue, services.handler, [INGEST_KIND], arguments.lease_seconds)
+        outcome = await process_one(
+            services.queue, services.handler, [INGEST_KIND], arguments.lease_seconds, mine
+        )
         if outcome is None:
             break
         done += 1
