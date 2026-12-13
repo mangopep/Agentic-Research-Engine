@@ -574,16 +574,28 @@ class DocumentStore:
             )
 
     async def activate(self, document_id: UUID, version_id: UUID) -> bool:
-        """Make a ready version visible. False if a newer one has been registered meanwhile."""
+        """Make a ready version visible. False if a newer one has been registered meanwhile.
+
+        A newer version that failed cannot be shown, so it does not block the newest ready one while nothing
+        is active yet: a failed version must neither hide good content nor replace what is shown.
+        """
         async with self._database.transaction() as connection:
             document = await connection.fetchrow(
-                "SELECT latest_version_id, deleted_at FROM documents WHERE id = $1 FOR UPDATE",
+                "SELECT latest_version_id, active_version_id, deleted_at "
+                "FROM documents WHERE id = $1 FOR UPDATE",
                 document_id,
             )
             if document is None or document["deleted_at"] is not None:
                 raise NotFoundError("document not found")
             if document["latest_version_id"] != version_id:
-                return False
+                newest_failed = (
+                    await connection.fetchval(
+                        "SELECT status FROM document_versions WHERE id = $1", document["latest_version_id"]
+                    )
+                    == "failed"
+                )
+                if not newest_failed or document["active_version_id"] is not None:
+                    return False
             if await self._lock_version(connection, version_id) != "ready":
                 raise ConflictError("the version is not ready")
             await connection.execute(
@@ -592,6 +604,20 @@ class DocumentStore:
                 version_id,
             )
         return True
+
+    async def unactivated_versions(self, collection_id: UUID, limit: int = 1000) -> list[tuple[UUID, UUID]]:
+        """(document, version) of the newest ready version of each live document that has none active. Covers
+        a crash between saving and activating, and a newest version that failed."""
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT DISTINCT ON (d.id) d.id AS document_id, v.id AS version_id "
+                "FROM documents d JOIN document_versions v ON v.document_id = d.id "
+                "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND d.active_version_id IS NULL "
+                "AND v.status = 'ready' ORDER BY d.id, v.created_at DESC LIMIT $2",
+                collection_id,
+                limit,
+            )
+        return [(row["document_id"], row["version_id"]) for row in rows]
 
     async def delete(self, document_id: UUID) -> None:
         """Hide the document at once. Its rows remain until the index and files are purged."""
