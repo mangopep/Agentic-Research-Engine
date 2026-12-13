@@ -60,3 +60,15 @@ def test_a_score_with_nothing_to_measure_is_none_not_zero() -> None:
     empty: dict[str, object] = {"headings": [], "rows": [], "equation_numbers": Counter()}
     scores = structure_scores("any text at all", empty)
     assert all(value is None for value in scores.values()), scores
+
+
+def test_full_numbers_counts_table_cells_and_captions_as_well_as_text() -> None:
+    from eval_pdf_extractors import full_numbers
+    from rag_engine.engine.core.extraction import Block, BlockKind, SourceSpan
+
+    span = SourceSpan("jats", "x")
+    blocks = [
+        Block(BlockKind.PARAGRAPH, "The dose was 5 mg.", (), span, 1.0),
+        Block(BlockKind.TABLE, "Table 2", (), span, 1.0, {"rows": [["Dose", "12.4"], ["Placebo", "3.1"]]}),
+    ]
+    assert dict(full_numbers(blocks)) == {"5": 1, "2": 1, "12.4": 1, "3.1": 1}
