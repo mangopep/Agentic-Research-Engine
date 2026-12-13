@@ -86,7 +86,7 @@ class Embedded:
 class Skipped:
     item_id: str
     reason: str  # for people
-    code: str  # for metrics: "empty" or "too-long"
+    code: str  # for metrics: "empty", "too-long" or "rejected" (the provider refused it)
 
 
 def norm(vector: Sequence[float]) -> float:

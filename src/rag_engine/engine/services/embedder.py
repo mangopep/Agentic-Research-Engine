@@ -77,12 +77,29 @@ class Embedder:
                 sendable.append((chunk.chunk_id, chunk.embed_text))
         embedded: list[Embedded] = []
         for batch in self.plan(sendable):
-            texts = [text for _, text in batch]
-            vectors = await self._provider.embed(texts, InputKind.DOCUMENT)
-            check_vectors(model, texts, vectors)
-            for (item_id, _), vector in zip(batch, vectors, strict=True):
-                embedded.append(self._record(item_id, vector))
+            await self._embed_batch(batch, embedded, skipped)
         return EmbeddingResult(tuple(embedded), tuple(skipped))
+
+    async def _embed_batch(
+        self, batch: list[tuple[str, str]], embedded: list[Embedded], skipped: list[Skipped]
+    ) -> None:
+        """One call. If the provider refuses the batch as invalid input, the cause may be one text
+        its own limit counts differently from ours, so the batch is halved until that text stands
+        alone and is skipped with a reason. The rest are still embedded, and in the same order."""
+        texts = [text for _, text in batch]
+        try:
+            vectors = await self._provider.embed(texts, InputKind.DOCUMENT)
+        except InvalidInputError as error:
+            if len(batch) == 1:
+                skipped.append(Skipped(batch[0][0], f"the model refused the text: {error}", "rejected"))
+                return
+            middle = len(batch) // 2
+            await self._embed_batch(batch[:middle], embedded, skipped)
+            await self._embed_batch(batch[middle:], embedded, skipped)
+            return
+        check_vectors(self._provider.model, texts, vectors)
+        for (item_id, _), vector in zip(batch, vectors, strict=True):
+            embedded.append(self._record(item_id, vector))
 
     async def embed_query(self, text: str) -> Embedded:
         model = self._provider.model
