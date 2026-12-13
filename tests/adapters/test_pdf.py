@@ -61,8 +61,9 @@ def make_pdf(pages: list[list[Line]]) -> bytes:
     return out.getvalue()
 
 
-def prose(n: int = 4) -> list[Line]:
-    return [(10.0, False, f"{FILLER} {i}.") for i in range(n)]
+def prose(n: int = 4, tag: str = "") -> list[Line]:
+    """Body lines. Give each page its own `tag`: the same line on three pages is a running header."""
+    return [(10.0, False, f"{FILLER} {tag}{i}.") for i in range(n)]
 
 
 def with_blank_pages(text_pdf: bytes, blank: int) -> bytes:
@@ -277,3 +278,56 @@ def test_a_split_word_is_joined_in_the_blocks_and_the_numbers_still_agree() -> N
     text = "\n".join(b.text for b in doc.blocks)  # type: ignore[attr-defined]
     assert "interactions at 12.5 and 3.4" in text
     assert not doc.quality.quarantine  # type: ignore[attr-defined]
+
+
+def sections(*names: str, extra: list[Line] | None = None) -> list[list[Line]]:
+    """Pages where every named heading is set the same way, followed by body text."""
+    pages = []
+    for name in names:
+        pages.append([(12.0, True, name), *prose(), *(extra or [])])
+    return pages
+
+
+def test_a_label_set_like_a_heading_is_not_taken_for_one() -> None:
+    labels = [(8.0, True, "FIGURE 3"), (8.0, True, "KEYWORDS")]  # captions and field labels are set small
+    pdf = make_pdf(
+        [
+            [(12.0, True, name), *prose(tag=name), *labels, *prose(tag=name + "b")]
+            for name in ("Methods", "Results", "Discussion")
+        ]
+    )
+    doc = extract(pdf)
+    headings = [b.text for b in doc.blocks if b.kind is BlockKind.HEADING]  # type: ignore[attr-defined]
+    assert "Methods" in headings
+    assert not {"FIGURE 3", "KEYWORDS"} & set(headings)
+
+
+def test_a_style_that_is_not_repeated_in_short_runs_is_body_text_not_headings() -> None:
+    """A block of bold lines is a quoted passage or a box, not a series of headings."""
+    block = [(10.0, True, f"{FILLER} {i}") for i in range(8)]
+    doc = extract(make_pdf([[*prose(), *block, *prose()]]))
+    assert not [b for b in doc.blocks if b.kind is BlockKind.HEADING]  # type: ignore[attr-defined]
+
+
+def test_a_heading_wrapped_over_two_lines_is_one_heading() -> None:
+    pages = [
+        [(14.0, True, "Statins range in herbicidal"), (14.0, True, "activity across species"), *prose()],
+        [(14.0, True, "Plant specific analogues"), (14.0, True, "of statins"), *prose()],
+    ]
+    doc = extract(make_pdf(pages))
+    headings = [b.text for b in doc.blocks if b.kind is BlockKind.HEADING]  # type: ignore[attr-defined]
+    assert headings == [
+        "Statins range in herbicidal activity across species",
+        "Plant specific analogues of statins",
+    ]
+
+
+def test_a_running_header_on_every_page_is_not_a_heading() -> None:
+    pages = [
+        [(12.0, True, "Journal of Examples 2026"), (12.0, True, name), *prose(tag=name)]
+        for name in ("Aims", "Methods", "Results")
+    ]
+    doc = extract(make_pdf(pages))
+    headings = [b.text for b in doc.blocks if b.kind is BlockKind.HEADING]  # type: ignore[attr-defined]
+    assert "Journal of Examples 2026" not in headings
+    assert headings == ["Aims", "Methods", "Results"]

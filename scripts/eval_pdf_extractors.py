@@ -50,6 +50,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from itertools import pairwise
 from multiprocessing.connection import Connection
 from pathlib import Path
 
@@ -63,7 +64,7 @@ from rag_engine.engine.core.extraction import Block, BlockKind, numeric_tokens
 
 BUCKET = "pmc-oa-opendata"
 TARGETS = {
-    "word_recall": 0.95, "order": 0.90, "number_recall": 0.97,
+    "word_recall": 0.95, "order": 0.90, "paragraph_order": 0.90, "number_recall": 0.97,
     "heading_recall": 0.90, "heading_order": 0.90, "table_cell_recall": 0.90,
     "table_row_integrity": 0.80, "equation_number_recall": 0.80,
 }  # fmt: skip
@@ -270,6 +271,25 @@ def _row_intact(got: list[str], row: list[list[str]]) -> bool:
             return True
         start = end - len(row[0]) + 1
     return False
+
+
+def paragraph_order(xml: bytes, got: list[str]) -> float | None:
+    """How often the reference's paragraphs come in the right sequence in the extracted text. Each paragraph
+    of 20 words or more is found by its first 8 words; the score is the share of neighbouring pairs that are
+    in order. Unlike the word-level order score it is not lowered by text that the XML and the PDF place in
+    different spots (figure legends sit inline in the XML and by the figure in the PDF)."""
+    index: dict[tuple[str, ...], int] = {}
+    for i in range(len(got) - 7):
+        index.setdefault(tuple(got[i : i + 8]), i)
+    found = []
+    for block in JatsExtractor().extract(xml, "application/xml").blocks:
+        if block.kind is not BlockKind.PARAGRAPH:
+            continue
+        paragraph = words(block.text)
+        if len(paragraph) >= 20 and (position := index.get(tuple(paragraph[:8]))) is not None:
+            found.append(position)
+    pairs = len(found) - 1
+    return sum(b > a for a, b in pairwise(found)) / pairs if pairs > 0 else None
 
 
 def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float | None]:

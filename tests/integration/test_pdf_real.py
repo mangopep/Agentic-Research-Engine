@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(
 
 TARGETS = {
     "word_recall": 0.95,
-    "order": 0.90,
+    "paragraph_order": 0.90,
     "number_recall": 0.97,
     "table_cell_recall": 0.90,
     "table_row_integrity": 0.80,
@@ -57,7 +57,7 @@ def heading_scores(
 
 def measure_all() -> tuple[dict[str, list[float]], list[str], list[str]]:
     extractor = PdfExtractor()
-    scores: dict[str, list[float]] = {name: [] for name in (*TARGETS, *HEADING_TARGETS)}
+    scores: dict[str, list[float]] = {name: [] for name in (*TARGETS, *HEADING_TARGETS, "word_order")}
     quarantined: list[str] = []
     no_page: list[str] = []
     for name, pdf, xml in papers():
@@ -75,7 +75,10 @@ def measure_all() -> tuple[dict[str, list[float]], list[str], list[str]]:
         scores["word_recall"].append(
             sum(min(n, present[w]) for w, n in wanted.items()) / max(len(truth_words), 1)
         )
-        scores["order"].append(harness.order_score(truth_words, got))
+        ordered = harness.paragraph_order(xml, got)
+        if ordered is not None:
+            scores["paragraph_order"].append(ordered)
+        scores["word_order"].append(harness.order_score(truth_words, got))  # reported, not a target
         numbers = numeric_tokens(text)
         scores["number_recall"].append(
             sum(min(n, numbers[t]) for t, n in truth_numbers.items()) / max(sum(truth_numbers.values()), 1)
@@ -103,11 +106,6 @@ def test_real_papers_keep_their_text_order_numbers_and_tables_within_the_targets
         assert statistics.median(scores[key]) >= target, (key, statistics.median(scores[key]), target)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Heading blocks are inferred from fonts and do not yet reach precision 0.70 on real papers "
-    "(docs/adr/0016). Remove this mark when they do; strict, so a pass is reported.",
-)
 def test_real_papers_have_their_headings_found_with_few_false_ones() -> None:
     scores, _, _ = measure_all()
     for key, target in HEADING_TARGETS.items():
