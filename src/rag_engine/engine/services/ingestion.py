@@ -172,8 +172,14 @@ class Queue(Protocol):
     async def fail(self, job: Job, error: str, *, retryable: bool, delay_seconds: float = 0) -> object: ...
 
 
-def failure_for(error: EngineError) -> tuple[bool, float]:
-    """(retry?, seconds to wait) for each kind of error. Only what time can fix is retried."""
+FIRST_RETRY_SECONDS, RETRY_GROWTH, LONGEST_RETRY_SECONDS = 30.0, 4, 1800.0
+
+
+def failure_for(error: EngineError, attempts: int = 1) -> tuple[bool, float]:
+    """(retry?, seconds to wait) for each kind of error. Only what time can fix is retried.
+
+    The wait grows with the attempts already made (30 s, 2 min, 8 min, then 30 min), so a job lasts
+    through an outage of about 40 minutes before its attempts run out, instead of two minutes."""
     if isinstance(error, RateLimitedError):
         return True, float(error.retry_after_seconds or 60)
     if isinstance(
@@ -181,7 +187,8 @@ def failure_for(error: EngineError) -> tuple[bool, float]:
         (ContentRightsError, DependencyFailedError, IntegrityError, InvalidInputError, PayloadTooLargeError),
     ):
         return False, 0.0
-    return error.retryable, 30.0
+    wait = min(FIRST_RETRY_SECONDS * RETRY_GROWTH ** max(attempts - 1, 0), LONGEST_RETRY_SECONDS)
+    return error.retryable, wait
 
 
 async def process_one(
@@ -194,7 +201,7 @@ async def process_one(
     try:
         outcome = await handler.handle(job)
     except EngineError as error:
-        retry, delay = failure_for(error)
+        retry, delay = failure_for(error, job.attempts)
         await queue.fail(job, f"{error.code}: {error.detail}", retryable=retry, delay_seconds=delay)
         return f"failed:{error.code}"
     await queue.succeed(job)
