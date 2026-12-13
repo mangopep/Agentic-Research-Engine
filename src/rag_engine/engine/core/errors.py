@@ -120,6 +120,14 @@ class StorageCapacityError(EngineError):
     title = "Storage capacity exhausted"
 
 
+class StorageQuotaError(EngineError):
+    """The collection has reached the byte quota an operator set for it. Retrying cannot help until
+    content is removed or the quota is raised."""
+
+    code = "storage-quota"
+    title = "Storage quota reached"
+
+
 class StorageNotConfiguredError(EngineError):
     """The collection has not been given access to storage. Only an operator can change that."""
 

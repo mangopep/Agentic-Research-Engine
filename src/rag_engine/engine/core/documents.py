@@ -22,6 +22,7 @@ class NewVersion:
     title: str = ""
     object_key: str | None = None
     source_revision: str | None = None  # the source's own label (v2), which the hash does not tell
+    size_bytes: int = 0  # of the stored object; 0 when not known
 
 
 @dataclass(frozen=True)

@@ -320,6 +320,31 @@ The metrics address (`RAG_S3_CAPACITY_URL`, port 9327) is on the private storage
 
 The memory profile's workload (about 17 GiB) is larger than the default 20 GiB less its overhead, which is why a profile at the default limit fails its no-refusal check. Its limit is raised for the run; the workload is not reduced.
 
+## Byte quotas
+
+Capacity above is about the store's volumes. A quota is about one collection: an operator can limit how many bytes a collection stores, so one collection cannot use all the room.
+
+**Status.** Implemented and unit-tested. The real-service test (`tests/integration/test_quota.py`) is written and runs in the stack suite; its result is recorded in [requirements](../reference/requirements.md) once it has run.
+
+| Part | What it does |
+|---|---|
+| Setting | `docker compose --profile app run --rm quota set COLLECTION 50GiB --actor NAME`; `none` removes the limit; `show` prints use and limit. Each change is written to the storage audit |
+| Counting | Each distinct stored object counts once, for live documents. A deleted document stops counting at once. A version saved before quotas existed has size 0 until reconciliation reads its real size from the store |
+| Before writing | If use has already reached the quota, the save is refused and nothing is written |
+| At recording | If the content would not fit, the record is refused inside the transaction that would have written it, after taking the collection's row lock, so two saves cannot both pass the check and together go over. The object that was just written is removed |
+| Error | `StorageQuotaError`, HTTP 507, code `storage-quota`, **not** retried: waiting does not help |
+| Lowering a quota | Removes nothing. It only refuses new content |
+| Monitoring | Gauge `rag.storage.quota` (`collections`, `ratio_max`, `collections_over_90_percent`) and counter `rag.storage.quota.refused`; alerts `StorageQuotaHigh` and `StorageQuotaRefusing`; [runbook](../production/runbooks.md#storage-quota) |
+
+Why the row lock: counting and recording must be one decision. A collection with no quota takes no lock and does no counting, so the cost is paid only where a quota is set.
+
+Limits and trade-offs:
+
+- The figure is the application's record, not the store's disk use. Objects written but never recorded (a crash between the two steps) are not counted until reconciliation removes them.
+- A save with a quota counts the collection's versions each time, so it slows as the collection grows. It has not been measured; the saves in the benchmark above had no quota.
+- Content of a deleted document is counted again only if the document is restored; during the grace period before reconciliation it occupies the store but not the quota.
+- Quotas apply to saves through the vault. Nothing else writes to the store.
+
 ## Memory under sustained load
 
 `make memory-storage` (`scripts/memory_trend_storage.py`) writes and reads at a steady rate for three phases of 6 minutes, each followed by 3 minutes idle, and reads the container's own counters, so memory the process holds (`anon`) is told apart from page cache (`file`). Load: 4 writers and 2 readers, objects from 10 KB to 9 MB, about 18,500 objects per run. One node, 1 GiB container limit, 8 December 2026.

@@ -1,0 +1,27 @@
+# promtool unit test of the storage quota alerts. Run by test_quota.py against the real rules.
+rule_files: [/t/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'rag_storage_quota{measure="ratio_max"}'
+        values: "0.5 0.9 0.9 0.9 0.9 0.9 0.9 1 1 1"
+      - series: 'rag_storage_quota_refused_total'
+        values: "0 0 0 0 0 0 0 0 0 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12"
+    alert_rule_test:
+      - {eval_time: 3m, alertname: StorageQuotaHigh, exp_alerts: []}
+      - eval_time: 8m
+        alertname: StorageQuotaHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A collection has used at least 90 percent of its storage quota
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-quota
+      - {eval_time: 8m, alertname: StorageQuotaRefusing, exp_alerts: []}
+      - eval_time: 14m
+        alertname: StorageQuotaRefusing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Saves are being refused because a collection reached its storage quota
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-quota

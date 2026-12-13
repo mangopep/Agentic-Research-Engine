@@ -93,6 +93,23 @@ groups:
         annotations:
           summary: Object storage is full and refusing writes
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-capacity
+      - alert: StorageQuotaHigh
+        expr: >-
+          max(rag_storage_quota{measure="ratio_max"}) >= 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A collection has used at least 90 percent of its storage quota
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-quota
+      - alert: StorageQuotaRefusing
+        expr: >-
+          increase(rag_storage_quota_refused_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Saves are being refused because a collection reached its storage quota
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-quota
       - alert: StoredObjectMissing
         expr: >-
           rag_storage_reconcile_last{result="missing"} > 0
