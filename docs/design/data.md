@@ -1,7 +1,7 @@
 # Data, Consistency and Recovery
 
 !!! info "Status: partly implemented"
-    The schema, migrations, document versioning and job queue below are implemented and tested against PostgreSQL. Nothing creates jobs or reads chunks yet. [Object storage](storage.md) and its reconciliation are implemented. The search index, conversations and backups are target design.
+    The schema, migrations, document versioning and job queue below are implemented and tested against PostgreSQL. Ingestion makes versions and jobs, and the processing stage (below) turns stored versions into chunks and vectors; nothing reads them for search yet. [Object storage](storage.md) and its reconciliation are implemented. The search index, conversations and backups are target design.
 
 ## Implemented
 
@@ -54,6 +54,33 @@ No job was lost or claimed twice. Client connections stayed within four pools of
 The first run missed the read target: p95 was 144 ms. Just after bulk loading, stale statistics made PostgreSQL probe `chunks` once per document. The query now starts from the requested chunk IDs.
 
 Not measured: long soak runs, datasets larger than memory, or several API replicas.
+
+## Processing: from a stored version to chunks and vectors
+
+!!! info "Status: implemented and tested with fakes; not yet accepted on real services"
+    Written and tested with fakes (`tests/runtime/test_processing.py`). Its storage methods and the full run with the real object store and a real Ollama model are being tested. The search index does not read the vectors yet.
+
+Ingestion stores a document's bytes and records a version with status `pending`. The processing stage takes it from there, one job per version (kind `process`, key `process:<version id>`, so running it again makes no second job):
+
+1. **Read** the object. The store checks its digest as it reads, and the handler checks it again.
+2. **Find out what it is from its bytes** (a PDF or a JATS article), never from a filename or a claimed type. Anything else is quarantined.
+3. **Extract.** A PDF is read by [pypdf in a separate process with a time limit](../adr/0016-pdf-extraction-with-pypdf-and-ocr-fallback.md); a JATS article by the JATS reader. A document the extractor will not vouch for is **quarantined**: the version is marked `failed` with the reasons, and the job ends, because a retry would read the same bytes.
+4. **Chunk** along sections, never mixing a table with prose and never cutting an equation.
+5. **Embed** with the configured model ([nomic-embed-text](../adr/0017-nomic-embed-text-as-the-default-embedding-model.md) by default). If the model refuses any chunk, the version is marked `failed` with the ordinals and **nothing is saved**, so a version is never ready with part of its text missing.
+6. **Save** chunks and vectors, record the parser and chunker versions, and mark the version `ready`, in **one transaction**; then make it the active version.
+
+| Failure | What happens | Recovery |
+|---|---|---|
+| The embedding server does not answer | Retryable: the job waits 30 s, 2 min, 8 min, then 30 min | Start the server. No operator step |
+| The model or the server's answer is wrong (`dependency-failed`) | The job is dead, and the dead-job alert fires | Fix the model name, then `ingest requeue-dead` |
+| Not a PDF or an article, or the extractor refuses it | Version `failed`, `quarantined: <reasons>` | Fix the cause, then `process requeue-failed` |
+| The model refuses a chunk | Version `failed`, `embedding refused ...; ordinals ...` | Use a smaller chunk limit or another model, then `process requeue-failed` |
+| The process dies after saving, before activating | The next run finds the version `ready` and activates it | None |
+| The same content is stored again after it was processed | The new row is folded into the processed one, and the document points at it | None |
+
+`chunk_embeddings` holds one vector per chunk and per model identity (name and digest), so vectors of different models are never mixed.
+
+Nothing is stored for a chunk that was refused except the count and the ordinals in the version's failure text and in the `embedding_skipped` metric.
 
 ## Target schema
 
