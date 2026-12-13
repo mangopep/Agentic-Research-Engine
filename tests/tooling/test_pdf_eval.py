@@ -4,7 +4,7 @@ from collections import Counter
 
 import pytest
 
-from eval_pdf_extractors import TARGETS, _rss_mib, measure, structure_scores, words
+from eval_pdf_extractors import TARGETS, _rss_mib, measure, structure_scores, table_words, words
 
 
 @pytest.mark.parametrize(
@@ -72,3 +72,22 @@ def test_full_numbers_counts_table_cells_and_captions_as_well_as_text() -> None:
         Block(BlockKind.TABLE, "Table 2", (), span, 1.0, {"rows": [["Dose", "12.4"], ["Placebo", "3.1"]]}),
     ]
     assert dict(full_numbers(blocks)) == {"5": 1, "2": 1, "12.4": 1, "3.1": 1}
+
+
+def test_a_row_is_found_even_when_its_first_word_appears_earlier_in_the_paper() -> None:
+    reference: dict[str, object] = {
+        "headings": [],
+        "rows": [[words("number"), words("754"), words("860")]],
+        "equation_numbers": Counter(),
+    }
+    text = "the number of babies was recorded. number 754 860 in the table"
+    assert structure_scores(text, reference)["table_row_integrity"] == 1.0
+
+
+def test_table_cells_agree_across_hyphens_and_case() -> None:
+    reference: dict[str, object] = {
+        "headings": [],
+        "rows": [[table_words("p value"), table_words("0.001")]],
+        "equation_numbers": Counter(),
+    }
+    assert structure_scores("P-value 0.001", reference)["table_row_integrity"] == 1.0
