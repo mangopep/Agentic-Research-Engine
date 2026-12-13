@@ -129,9 +129,13 @@ def stratified(client: object, count: int) -> list[tuple[dict[str, object], str,
     """Articles chosen so that tables and formulas are really in the set: 40 percent with tables, 30
     percent with formulas, the rest ordinary long articles. The XML is fetched here to classify them."""
     quota = {"tables": -(-count * 4 // 10), "equations": -(-count * 3 // 10)}
+    if os.environ.get("PDF_EVAL_NO_EQUATIONS"):  # formula papers are rare and slow to find
+        quota["equations"] = 0
     quota["general"] = count - quota["tables"] - quota["equations"]
     picked: list[tuple[dict[str, object], str, bytes]] = []
     seen: set[str] = set()
+    for used in Path(os.environ.get("PDF_EVAL_EXCLUDE", "/nonexistent")).glob("*.pdf"):
+        seen.add(used.stem.split(".")[0])  # papers already in another dataset are never taken again
     examined = 0
     for prefix in PREFIXES:
         page = client.list_objects_v2(Bucket=BUCKET, Prefix=f"metadata/{prefix}", MaxKeys=1000)  # type: ignore[attr-defined]
@@ -187,6 +191,21 @@ def reference(xml: bytes) -> tuple[list[str], Counter[str]]:
     return words(body), numeric_tokens(body)
 
 
+def all_titles(xml: bytes) -> list[list[str]]:
+    """Every title the publisher gave: sections, back matter, abstract, and the article's own title."""
+    from defusedxml import ElementTree
+
+    root = ElementTree.fromstring(xml, forbid_dtd=False)
+    found = []
+    for element in root.iter():
+        name = element.tag.rsplit("}", 1)[-1]
+        if name in {"title", "article-title"}:
+            text = table_words("".join(element.itertext()))
+            if text:
+                found.append(text)
+    return found
+
+
 def full_numbers(blocks: Sequence[Block]) -> Counter[str]:
     """Every number anywhere in the article: text, captions, table cells, references."""
     found: Counter[str] = Counter()
@@ -217,6 +236,7 @@ def structure(xml: bytes) -> dict[str, object]:
         "headings": [words(b.text) for b in doc.blocks if b.kind is BlockKind.HEADING and b.text],
         "rows": [r for r in ([table_words(c) for c in row if table_words(c)] for row in rows) if len(r) >= 2],
         "full_numbers": full_numbers(doc.blocks),
+        "all_titles": all_titles(xml),
         "equation_numbers": sum(
             (numeric_tokens(b.text) for b in doc.blocks if b.kind is BlockKind.EQUATION), Counter()
         ),
@@ -457,6 +477,10 @@ def main() -> None:
     if any(directory.iterdir()):
         raise SystemExit("DIR must be empty")
     client = s3()
+    if os.environ.get("PDF_EVAL_SAMPLE_ONLY"):
+        saved = [(pmcid, kind) for pmcid, _, kind, _, _ in papers(client, directory, count)]
+        print("SAMPLED", json.dumps(saved))
+        return
     chosen = os.environ.get("PDF_EVAL_ONLY", ",".join(CANDIDATES)).split(",")
     results: dict[str, list[dict[str, object]]] = {name: [] for name in chosen}
     documents = []

@@ -19,11 +19,13 @@ dependencies = [
     "boto3>=1.40,<2",
     "defusedxml>=0.7.1",
     "fastapi>=0.115,<1",
+    "fonttools>=4.69.1,<5",
     "httpx>=0.29.0",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "opentelemetry-sdk>=1.30,<2",
     "pydantic>=2.11,<3",
     "pydantic-settings>=2.10,<3",
+    "pypdf>=7.3.1,<8",
     "sqlalchemy[asyncio]>=2.0.40,<3",
     "uvicorn>=0.34,<1",
 ]
@@ -33,6 +35,12 @@ classifiers = ["Private :: Do Not Upload"]
 [project.urls]
 Repository = "https://github.com/mangopep/Agentic-Research-Engine"
 Issues = "https://github.com/mangopep/Agentic-Research-Engine/issues"
+
+[project.optional-dependencies]
+ocr = [
+    "pillow>=13.0.0,<14",
+    "pypdfium2>=5.15.2,<6",
+]
 
 [dependency-groups]
 audit = [
@@ -60,6 +68,8 @@ dev = [
     { include-group = "lint" },
     { include-group = "test" },
     "hypothesis>=6.170.33",
+    "pillow>=13.0.0,<14",
+    "pypdfium2>=5.15.2,<6",
     "types-defusedxml>=0.7.0.20260504",
 ]
 

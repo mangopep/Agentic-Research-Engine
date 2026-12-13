@@ -23,7 +23,18 @@ ALIASES = {
     "Python Software Foundation License": "PSF-2.0",
 }
 # {package: why it is acceptable}. Only for cases the maintainer has reviewed.
-EXCEPTIONS: dict[str, str] = {}
+EXCEPTIONS: dict[str, str] = {
+    "pillow": (
+        "MIT-CMU is a permissive notice equal in effect to MIT. Optional OCR extra and tests. "
+        "Reviewed 2026-12-13"
+    ),
+    "pypdfium2": (
+        "BSD-3-Clause and Apache-2.0 for the wrapper. The wheel bundles PDFium and its libraries, all "
+        "permissive (Apache, BSD, MIT, Boost, FreeType, ICU, libpng); the only GPL-family file is the GCC "
+        "runtime library exception, in musl wheels only, which permits use. Optional OCR extra and tests. "
+        "Reviewed 2026-12-13"
+    ),
+}
 
 
 def declared(metadata: PackageMetadata) -> list[str]:
