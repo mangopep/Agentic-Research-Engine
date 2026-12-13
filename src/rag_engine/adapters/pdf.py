@@ -153,6 +153,17 @@ def repair_glyph_names(text: str) -> tuple[str, int, int]:
     return repaired, count, len(_OTHER_GLYPH.findall(repaired))
 
 
+_SPLIT_WORD = re.compile(r"(?<=[^\W\d_])-\n(?=[^\W\d_A-Z])")
+
+
+def join_split_words(text: str) -> str:
+    """Join a word that a line break split with a hyphen (`interac-` and `tions`). Only when a letter comes
+    before the hyphen and a lowercase letter after the break, so `10-` / `12`, `Fig.-` / `A` and a line that
+    really ends in a dash are left alone. A real compound broken at its hyphen (`well-` / `known`) loses the
+    hyphen; that is the lesser harm, because every unjoined word is two wrong words in a search."""
+    return _SPLIT_WORD.sub("", text)
+
+
 def _effective_size(cm: Any, tm: Any, size: Any) -> float:
     """The size text is drawn at. The font size operand is often 1, with the real size in the matrices
     (current transformation and text matrix), so it is the operand times the scale they give together."""
@@ -436,7 +447,7 @@ class PdfExtractor:
             def flush(number: int = number, by_ocr: bool = by_ocr) -> None:
                 nonlocal run, run_chars
                 if run:
-                    text = normalise_text("\n".join(run))
+                    text = normalise_text(join_split_words("\n".join(run)))
                     if text:
                         locator = f"page:{number}" + ("/ocr" if by_ocr else "")
                         confidence = OCR_CONFIDENCE if by_ocr else TEXT_CONFIDENCE
