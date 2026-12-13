@@ -150,8 +150,8 @@ Restore refuses a database that holds collections, checks the dump against the m
 
 | Objective | Value | State |
 |---|---|---|
-| Recovery point (RPO) | The start of the last backup; target 24 hours | Daily schedule script and alerts written and unit-tested; **not yet run for several days against the real stack** |
-| Recovery time (RTO) | Target 1 hour on one host | Tested with 4 objects and 20 MiB (about 11 s); **not measured at scale** |
+| Recovery point (RPO) | The start of the last backup; target 24 hours | Script, alerts and failure handling tested against a real stack (one backup, one restore drill, one killed run, one failed run). **Not yet run on a daily schedule for several days** |
+| Recovery time (RTO) | Target 1 hour on one host | Measured on a real ingestion database: restore of 1,268 objects (180 MiB) and about 11,600 jobs took 37 s, backup 8 s. Larger libraries have **not been measured** |
 | Retention | Keep at least 7 daily backups | `scripts/scheduled_backup.py` keeps the newest 7 (`--keep`, never fewer than 2) and prunes only after a verified success |
 
 If a restore fails, fix the cause and run it again against an empty database; copied objects are skipped over safely.
@@ -174,6 +174,7 @@ The alerts `BackupFailed`, `BackupOverdue` (no success for 26 hours) or `BackupN
 2. Common causes: the stack was down (`dependency` errors from `pg_dump`), the disk is full, or the scheduler did not run. Fix that, then run the script by hand.
 3. If the pushgateway was down, `status.json` still tells the truth; the alert catches up at the next run.
 4. Do not delete older backups by hand until a new one has succeeded.
+5. A run that was killed leaves a half-written directory without a manifest. The next run removes it before it starts. It is never counted as a backup.
 
 ## Rights narrowed or document withdrawn
 
