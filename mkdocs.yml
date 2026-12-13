@@ -106,6 +106,7 @@ nav:
       - "0013. A content rights policy decides what may be done with a document": adr/0013-content-rights-policy.md
       - "0014. PubMed Central Open Access as the first full-text source": adr/0014-pmc-as-the-first-full-text-source.md
       - "0015. Reconciliation deletes under per-object locks": adr/0015-reconciliation-without-pausing-saves.md
+      - "0016. PDF extraction with pypdf, and OCR for pages without text": adr/0016-pdf-extraction-with-pypdf-and-ocr-fallback.md
 
 extra:
   generator: false # no "Made with Material for MkDocs" footer
