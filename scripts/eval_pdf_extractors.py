@@ -98,6 +98,52 @@ def sample(client: object, count: int) -> list[dict[str, object]]:
     return chosen[:count]
 
 
+def classify(xml: bytes) -> str | None:
+    """`tables` (at least two tables and ten rows), `equations` (at least three display formulas) or
+    `general` (long, with at least five headings). None if it is none of these."""
+    doc = JatsExtractor().extract(xml, "application/xml")
+    tables = [b for b in doc.blocks if b.kind is BlockKind.TABLE]
+    rows = sum(len(r) if isinstance(r := b.attributes.get("rows"), list) else 0 for b in tables)
+    equations = sum(1 for b in doc.blocks if b.kind is BlockKind.EQUATION)
+    headings = sum(1 for b in doc.blocks if b.kind is BlockKind.HEADING)
+    if len(tables) >= 2 and rows >= 10:
+        return "tables"
+    if equations >= 3:
+        return "equations"
+    return "general" if headings >= 5 else None
+
+
+def stratified(client: object, count: int) -> list[tuple[dict[str, object], str, bytes]]:
+    """Articles chosen so that tables and formulas are really in the set: 40 percent with tables, 30
+    percent with formulas, the rest ordinary long articles. The XML is fetched here to classify them."""
+    quota = {"tables": -(-count * 4 // 10), "equations": -(-count * 3 // 10)}
+    quota["general"] = count - quota["tables"] - quota["equations"]
+    picked: list[tuple[dict[str, object], str, bytes]] = []
+    seen: set[str] = set()
+    for prefix in PREFIXES:
+        page = client.list_objects_v2(Bucket=BUCKET, Prefix=f"metadata/{prefix}", MaxKeys=1000)  # type: ignore[attr-defined]
+        for item in page.get("Contents", [])[::3]:
+            if all(v <= 0 for v in quota.values()):
+                return picked
+            meta = json.loads(client.get_object(Bucket=BUCKET, Key=item["Key"])["Body"].read())  # type: ignore[attr-defined]
+            if not (
+                meta.get("license_code") in LICENCES
+                and not meta.get("is_historical_ocr")
+                and not meta.get("is_retracted")
+                and meta.get("pdf_url")
+                and meta.get("xml_url")
+                and meta["pmcid"] not in seen
+            ):
+                continue
+            xml = fetch(client, str(meta["xml_url"]))
+            kind = classify(xml)
+            if kind and quota[kind] > 0:
+                quota[kind] -= 1
+                seen.add(str(meta["pmcid"]))
+                picked.append((meta, kind, xml))
+    return picked
+
+
 def fetch(client: object, url: str) -> bytes:
     """`s3://bucket/key?md5=...`: the bytes, checked against the md5 the dataset publishes."""
     key, _, query = url.removeprefix(f"s3://{BUCKET}/").partition("?md5=")
@@ -145,7 +191,7 @@ def _find(haystack: list[str], needle: list[str], start: int = 0) -> int:
     return -1
 
 
-def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float]:
+def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float | None]:
     got = words(text)
     headings: list[list[str]] = ref["headings"]  # type: ignore[assignment]
     found = in_order = 0
@@ -176,13 +222,16 @@ def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float]:
         intact += ok and at - first <= flat_length + 2 + flat_length // 5
     wanted: Counter[str] = ref["equation_numbers"]  # type: ignore[assignment]
     numbers = numeric_tokens(text)
+    cell_total, equation_total = sum(cell_words.values()), sum(wanted.values())
+    # None means the reference has nothing of that kind, so there is nothing to score: not zero.
     return {
-        "heading_recall": found / max(len(headings), 1),
-        "heading_order": in_order / max(len(headings), 1),
-        "table_cell_recall": cells_found / max(sum(cell_words.values()), 1),
-        "table_row_integrity": intact / max(len(rows), 1),
-        "equation_number_recall": sum(min(n, numbers[t]) for t, n in wanted.items())
-        / max(sum(wanted.values()), 1),
+        "heading_recall": found / len(headings) if headings else None,
+        "heading_order": in_order / len(headings) if headings else None,
+        "table_cell_recall": cells_found / cell_total if cell_total else None,
+        "table_row_integrity": intact / len(rows) if rows else None,
+        "equation_number_recall": (
+            sum(min(n, numbers[t]) for t, n in wanted.items()) / equation_total if equation_total else None
+        ),
     }
 
 
@@ -289,7 +338,7 @@ def _measure_isolated(
             "order": round(order_score(truth_words, words(text)), 4),
             "number_recall": round(n_found / max(sum(truth_numbers.values()), 1), 4),
             "number_precision": round(n_found / max(sum(got_numbers.values()), 1), 4),
-            **{k: round(v, 4) for k, v in structure_scores(text, ref).items()},
+            **{k: None if v is None else round(v, 4) for k, v in structure_scores(text, ref).items()},
         }
     )
     connection.close()
@@ -330,15 +379,17 @@ def main() -> None:
     chosen = os.environ.get("PDF_EVAL_ONLY", ",".join(CANDIDATES)).split(",")
     results: dict[str, list[dict[str, object]]] = {name: [] for name in chosen}
     documents = []
-    for meta in sample(client, count):
+    for meta, kind, xml in stratified(client, count):
         pmcid = f"{meta['pmcid']}.{meta['version']}"
-        pdf, xml = fetch(client, str(meta["pdf_url"])), fetch(client, str(meta["xml_url"]))
+        pdf = fetch(client, str(meta["pdf_url"]))
         (directory / f"{pmcid}.pdf").write_bytes(pdf)
         (directory / f"{pmcid}.xml").write_bytes(xml)
         truth_words, truth_numbers = reference(xml)
         if len(truth_words) < 500:
             continue  # too short to say anything
-        documents.append({"id": pmcid, "licence": meta["license_code"], "reference_words": len(truth_words)})
+        documents.append(
+            {"id": pmcid, "kind": kind, "licence": meta["license_code"], "reference_words": len(truth_words)}
+        )
         ref = structure(xml)
         for name in chosen:
             results[name].append({"id": pmcid, **measure(name, pdf, truth_words, truth_numbers, ref)})
@@ -347,11 +398,12 @@ def main() -> None:
         ok = [r for r in rows if "failed" not in r]
         entry: dict[str, object] = {"documents": len(rows), "failed": len(rows) - len(ok)}
         for metric in (*TARGETS, "seconds_per_page", "growth_mib"):
-            values = [float(r[metric]) for r in ok]  # type: ignore[arg-type]
+            values = [float(r[metric]) for r in ok if r.get(metric) is not None]  # type: ignore[arg-type]
             if values:
                 entry[metric] = {
                     "median": round(statistics.median(values), 4),
                     "worst": min(values) if metric in TARGETS else max(values),
+                    "scored": len(values),  # documents that had something of this kind to score
                 }
         summary[name] = entry
     print(
