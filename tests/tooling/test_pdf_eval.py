@@ -41,14 +41,22 @@ def test_a_table_read_down_its_columns_fails_row_integrity_but_keeps_its_cells()
     columns = "Introduction Materials and methods Results Dose Placebo 5 mg 0 mg 12.4 3.1 0.05 2"
     scores = structure_scores(columns, REFERENCE)
     assert scores["table_cell_recall"] == 1.0
+    assert scores["table_row_integrity"] is not None
     assert scores["table_row_integrity"] < TARGETS["table_row_integrity"]
 
 
 def test_headings_out_of_order_lose_order_but_not_recall() -> None:
     scores = structure_scores("Results text. Materials and methods. Introduction.", REFERENCE)
     assert scores["heading_recall"] == 1.0
+    assert scores["heading_order"] is not None
     assert scores["heading_order"] < 1.0
 
 
 def test_missing_formula_numbers_are_counted() -> None:
     assert structure_scores("Introduction", REFERENCE)["equation_number_recall"] == 0.0
+
+
+def test_a_score_with_nothing_to_measure_is_none_not_zero() -> None:
+    empty: dict[str, object] = {"headings": [], "rows": [], "equation_numbers": Counter()}
+    scores = structure_scores("any text at all", empty)
+    assert all(value is None for value in scores.values()), scores
