@@ -37,8 +37,14 @@ SMALL = ChunkingConfig(max_tokens=60, target_tokens=40, overlap_ratio=0.4)  # a 
 QUALITY = QualityReport(1.0, (), False, ())
 
 
+_LOCATORS: dict[tuple[object, ...], int] = {}
+
+
 def block(kind: BlockKind, text: str, path: tuple[str, ...] = ("Methods",), **attributes: object) -> Block:
-    n = abs(hash((kind, text, path))) % 10_000
+    # The same block always has the same locator, and different blocks never share one, as in a real
+    # document where a locator is an element path. (A hash modulo 10,000 collided now and then, and
+    # the random-document test then looked a block up under another block's locator.)
+    n = _LOCATORS.setdefault((kind, text, path), len(_LOCATORS))
     return Block(kind, text, path, SourceSpan("jats", f"/article/body/p[{n}]"), 1.0, attributes)
 
 
@@ -352,3 +358,9 @@ def test_a_very_long_text_of_short_sentences_is_chunked_whole_and_correctly() ->
     assert len(chunks) > 50
     assert not (numeric_tokens(text) - numeric_tokens(" ".join(c.text for c in chunks)))
     assert all(c.token_count <= 512 for c in chunks)
+
+
+def test_the_test_helper_gives_different_blocks_different_locators() -> None:
+    first, second = para("one"), para("two")
+    assert first.span.locator != second.span.locator
+    assert para("one").span.locator == first.span.locator
