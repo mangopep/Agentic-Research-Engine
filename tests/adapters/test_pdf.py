@@ -99,9 +99,9 @@ def test_headings_become_blocks_and_paragraphs_know_their_section_and_page() -> 
     ]
     paragraphs = [b for b in blocks if b.kind is BlockKind.PARAGRAPH]
     assert [(b.section_path, b.span.page, b.span.locator) for b in paragraphs] == [
-        (("Introduction",), 1, "page:1"),
-        (("Introduction", "Aims"), 2, "page:2"),  # the section carries over the page break
-        (("Methods",), 2, "page:2"),
+        (("Introduction",), 1, "page:1/block:2"),
+        (("Introduction", "Aims"), 2, "page:2/block:1"),  # the section carries over the page break
+        (("Methods",), 2, "page:2/block:3"),
     ]
     assert all(b.span.format == "pdf" and 0 < b.confidence < 1 for b in blocks)
 
@@ -331,3 +331,14 @@ def test_a_running_header_on_every_page_is_not_a_heading() -> None:
     headings = [b.text for b in doc.blocks if b.kind is BlockKind.HEADING]  # type: ignore[attr-defined]
     assert "Journal of Examples 2026" not in headings
     assert headings == ["Aims", "Methods", "Results"]
+
+
+def test_every_block_has_its_own_locator_so_a_citation_can_name_the_block() -> None:
+    pages = [
+        [(14.0, True, name), *prose(tag=name), (14.0, True, name + " two"), *prose(tag=name + "x")]
+        for name in ("Aims", "Methods", "Results")
+    ]
+    doc = extract(make_pdf(pages))
+    locators = [b.span.locator for b in doc.blocks]  # type: ignore[attr-defined]
+    assert len(locators) == len(set(locators)) > 6
+    assert all(loc.startswith(f"page:{b.span.page}/") for loc, b in zip(locators, doc.blocks, strict=True))  # type: ignore[attr-defined]

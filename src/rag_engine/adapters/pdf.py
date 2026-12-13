@@ -544,13 +544,19 @@ class PdfExtractor:
         for number, lines, by_ocr in page_lines:
             run: list[str] = []
             run_chars = 0
+            made = 0  # blocks made on this page: each locator names exactly one block
+
+            def next_locator(number: int, by_ocr: bool) -> str:
+                nonlocal made
+                made += 1
+                return f"page:{number}/block:{made}" + ("/ocr" if by_ocr else "")
 
             def flush(number: int = number, by_ocr: bool = by_ocr) -> None:
                 nonlocal run, run_chars
                 if run:
                     text = normalise_text(join_split_words("\n".join(run)))
                     if text:
-                        locator = f"page:{number}" + ("/ocr" if by_ocr else "")
+                        locator = next_locator(number, by_ocr)
                         confidence = OCR_CONFIDENCE if by_ocr else TEXT_CONFIDENCE
                         attributes: dict[str, object] = {"ocr": True} if by_ocr else {}
                         blocks.append(
@@ -572,7 +578,7 @@ class PdfExtractor:
                             BlockKind.HEADING,
                             line.text,
                             path(),
-                            f"page:{number}",
+                            next_locator(number, by_ocr),
                             number,
                             TEXT_CONFIDENCE,
                             font_size=line.size,
