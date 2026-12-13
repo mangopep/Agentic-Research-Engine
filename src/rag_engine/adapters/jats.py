@@ -62,6 +62,10 @@ def _children(element: Element, name: str) -> list[Element]:
     return [c for c in element if _local(c) == name]
 
 
+def _raw_text(element: Element | None) -> str:
+    return "".join(element.itertext()) if element is not None else ""
+
+
 def _first(element: Element, path: list[str]) -> Element | None:
     node: Element | None = element
     for name in path:
@@ -227,7 +231,10 @@ class JatsExtractor:
                     )
                     if t
                 )
-                add(BlockKind.FIGURE_CAPTION, child, text, path, here)
+                # The numbers to check are those of the label and caption that were kept, not of the whole
+                # figure: a credit line or link in it is left out on purpose, and its digits are not "lost".
+                used = [_raw_text(label), _raw_text(caption)]
+                add(BlockKind.FIGURE_CAPTION, child, text, path, here, raw=used)
             elif name == "disp-formula":
                 tex = next((_text(e) for e in child.iter() if _local(e) == "tex-math"), "")
                 mathml = next(

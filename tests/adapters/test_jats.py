@@ -232,3 +232,34 @@ def test_a_number_at_the_end_of_a_sentence_does_not_keep_the_punctuation() -> No
 
     assert dict(numeric_tokens("k = 2. Then 3.1, and p<0.05.")) == {"2": 1, "3.1": 1, "0.05": 1}
     assert dict(numeric_tokens("n=1,234.5 and -4 and 5e-3%")) == {"1,234.5": 1, "-4": 1, "5e-3%": 1}
+
+
+def test_a_figure_credit_line_with_digits_is_left_out_without_failing_the_number_check() -> None:
+    """Found on a real PMC article: a figure's credit line held a link with a long hex identifier. The
+    extractor keeps a figure's label and caption only, but its check collected the numbers of the whole figure
+    and called the credit's digits 'lost', quarantining a good article."""
+    credit = '<attrib>Map: <ext-link ext-link-type="uri" xlink:href="https://m.example/v?id=805046dd7e72460e">https://m.example/v?id=805046dd7e72460e</ext-link></attrib>'
+    xml = ARTICLE.replace(
+        "<caption><p>Survival curve</p></caption></fig>",
+        f"<caption><p>Survival curve</p></caption>{credit}</fig>",
+    ).replace(
+        'xmlns:mml="http://www.w3.org/1998/Math/MathML"',
+        'xmlns:mml="http://www.w3.org/1998/Math/MathML" xmlns:xlink="http://www.w3.org/1999/xlink"',
+    )
+    document = JatsExtractor().extract(xml.encode(), "application/xml")
+    assert not document.quality.quarantine, document.quality.reasons
+    (figure,) = [b for b in document.blocks if b.kind is BlockKind.FIGURE_CAPTION]
+    assert figure.text == "Figure 1 Survival curve"  # the caption, not the credit
+    assert "805046" not in figure.text
+
+
+def test_a_number_that_a_bug_changes_is_still_caught_and_the_article_quarantined(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Simulates a normaliser that alters a digit: the kept text then differs from the source."""
+    from rag_engine.adapters import jats
+
+    monkeypatch.setattr(jats, "normalise_text", lambda text: text.replace("37", "38"))
+    document = JatsExtractor().extract(ARTICLE.encode(), "application/xml")
+    assert document.quality.quarantine
+    assert "a number differs from the source text" in document.quality.reasons
