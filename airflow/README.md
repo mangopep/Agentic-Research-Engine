@@ -32,8 +32,10 @@ docker compose --profile airflow up -d --build --wait \
   airflow-api-server airflow-dag-processor airflow-scheduler
 ```
 
-The profile also starts PostgreSQL, object storage and their application migration prerequisite. It
-does not start the API or general worker. The API server is published at `127.0.0.1:8080` by default;
+The profile also starts PostgreSQL, object storage and their application migration prerequisite, and the
+application's background worker. The worker runs no DAG code and processes no jobs: it publishes the
+operations metrics (open task failures, dead jobs, checkpoint ages, backfill state) and the dependency
+health that the alerts read, so without it those alerts could not fire. It does not start the API. The API server is published at `127.0.0.1:8080` by default;
 its development password is in `.secrets/airflow_admin_password`.
 
 Not built: a cross-deployment shared arXiv request lease, and alert
