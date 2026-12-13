@@ -54,15 +54,24 @@ MAX_NO_TEXT_SHARE_WITHOUT_OCR = 0.30
 MAX_GARBLED_SHARE = 0.01
 MIN_WORDS = 50
 MAX_GLYPH_NAME_SHARE = 0.02
-HEADING_SIZE_RATIO = 1.12
+TITLE_SIZE_RATIO = 1.4
+MIN_STYLE_SIZE = 0.9  # a style set smaller than the body is labels and notes, not headings
+MIN_STYLE_LINES = 2
+MAX_STYLE_SHARE = 0.15
+MAX_STYLE_WORDS = 20.0
+MAX_STYLE_PROSE = 0.35
+MAX_STYLE_NUMERIC = 0.30
+MIN_STYLE_CAPITAL = 0.60
+MIN_RUN_IN_WORDS = 5  # a run-in heading must be followed by this many words of text on its line
+MAX_STYLE_RUN = 2.5  # on average, lines of a heading style come one to three in a row
 MAX_HEADING_LINES = 3  # a heading that wraps over more lines than this is a paragraph
-SHORT_LINE_SHARE = 0.6  # a heading set only by its font is shorter than this share of a typical body line
-MAX_HEADING_CHARS = 120
+MAX_HEADING_CHARS = 200
+MAX_HEADING_WORDS = 28
 OCR_CONFIDENCE = 0.7
 TEXT_CONFIDENCE = 0.95  # reconstructed from layout, so never 1.0
 REPLACEMENT = "�"
 _WORD = re.compile(r"\w+")
-_SENTENCE_END = re.compile(r"[.;,]$|-$")
+_SENTENCE_END = re.compile(r"[;,]$|-$")
 _PROSE = re.compile(r"[.!?]\s+[A-Za-z]|\(\d{1,3}(?:[,\u2013-]\d{1,3})*\)|\b(?:e\.g\.|i\.e\.|et al\.?)")
 
 OcrFunction = Callable[[bytes, int], str]  # (pdf bytes, zero-based page) -> text; may raise OSError
@@ -111,10 +120,14 @@ def _pdf_block(
 
 
 class _Line:
-    __slots__ = ("bold", "font", "size", "text")
+    __slots__ = ("bold", "font", "lead", "raw_length", "size", "text")
 
-    def __init__(self, text: str, size: float, bold: bool, font: str = "") -> None:
+    def __init__(
+        self, text: str, size: float, bold: bool, font: str = "", lead: "_Line | None" = None
+    ) -> None:
         self.text, self.size, self.bold, self.font = text, size, bold, font
+        self.lead = lead  # a run-in heading: the bold words a paragraph starts with, as a line of their own
+        self.raw_length = len(text)  # for a lead: how much of the line it covered, before trimming
 
 
 _BOLD_NAME = re.compile(r"bold|black|heavy|demi|semibold|[-_.]bd\b|[-_.]b(?:i|ol)?$", re.IGNORECASE)
@@ -195,82 +208,179 @@ def _page_lines(page: Any) -> tuple[str, list[tuple[str, float, bool, str]]]:
 
 
 def _label_lines(text: str, pieces: list[tuple[str, float, bool, str]]) -> list[_Line]:
-    """Give each line of the page text the largest font size of the pieces it contains."""
+    """Give each line of the page text the style most of its characters are set in. One italic name or one
+    subscript in a line must not change how the whole line is read."""
     normalised = [(normalise_text(p), size, bold, font) for p, size, bold, font in pieces]
     lines: list[_Line] = []
     for raw in text.split("\n"):
         line = normalise_text(raw)
         if not line:
             continue
-        size, bold, font = 0.0, False, ""
+        weight: Counter[tuple[float, bool, str]] = Counter()
         for piece, piece_size, piece_bold, piece_font in normalised:
-            if piece and (piece in line or line in piece) and piece_size > size:
-                size, bold, font = piece_size, piece_bold, piece_font
-        lines.append(_Line(line, size, bold, font))
+            # A piece belongs to the line if it lies inside it, or if the line is the start or end of a longer
+            # piece. A piece that only mentions the line's words (a sentence containing "Methods") does not.
+            if piece and (piece in line or piece.startswith(line) or piece.endswith(line)):
+                weight[(round(piece_size, 1), piece_bold, piece_font)] += min(len(piece), len(line))
+        if weight:
+            (size, bold, font), _ = max(weight.items(), key=lambda item: (item[1], item[0][0]))
+        else:
+            size, bold, font = 0.0, False, ""
+        lead = None
+        for piece, piece_size, piece_bold, piece_font in normalised:
+            different = (piece_font, round(piece_size, 1), piece_bold) != (font, size, bold)
+            closed = piece.rstrip().endswith(
+                (".", ":")
+            )  # a run-in heading by convention ends like a sentence
+            if (
+                (piece_bold or (different and closed))
+                and len(piece) + 3 <= len(line)
+                and line.startswith(piece)
+            ):
+                lead = _Line(piece.rstrip(" .:\u2013-"), piece_size, piece_bold, piece_font)
+                lead.raw_length = len(piece)  # bold words, then ordinary text, on one line
+                break
+        lines.append(_Line(line, size, bold, font, lead))
     return lines
 
 
+StyleKey = tuple[str, float, bool]  # font, size, bold
+
+
+def _style_key(line: _Line) -> StyleKey:
+    return (line.font, round(line.size, 1), line.bold)
+
+
 class _Style:
-    """What the body of one document looks like, so a heading can be told apart from it."""
+    """What one document looks like: its body style, the styles that behave like headings, and which lines
+    are running headers. Headings are found by style, not line by line, because the headings of a paper share
+    one look (every Methods, Results and Discussion is set the same way), while author names, captions and
+    odd sentences are scattered over many styles."""
 
-    def __init__(self, size: float, font: str, repeated: frozenset[str], line_length: float) -> None:
-        self.size, self.font, self.repeated, self.line_length = size, font, repeated, line_length
+    def __init__(self, body: StyleKey, headings: frozenset[StyleKey], repeated: frozenset[str]) -> None:
+        self.body, self.headings, self.repeated = body, headings, repeated
 
 
-def _looks_like_heading(line: _Line, style: _Style, *, wrapped: bool) -> bool:
-    """General rules for how headings are set, not tuned to one paper: a line larger than the body, a short
-    line in capitals, or a short line in a bold or different font. Never a sentence, a running header, an
-    address, a list of names or a row of numbers."""
-    text, words = line.text, line.text.split()
-    if not 1 <= len(words) <= 16 or len(text) > MAX_HEADING_CHARS or not any(c.isalpha() for c in text):
-        return False
-    if text in style.repeated or _SENTENCE_END.search(text) or "@" in text or "http" in text.lower():
-        return False
-    if _PROSE.search(text):
-        return False  # a sentence break, a citation or "et al." inside the line: running text
-    if not (text[0].isupper() or text[0].isdigit() or wrapped):
-        return False
-    numeric_words = sum(token.replace(".", "").replace(",", "").isdigit() for token in words)
-    if sum(c.isdigit() for c in text) > 0.4 * len(text) or numeric_words >= 2:
-        return False
-    if style.size and line.size >= style.size * HEADING_SIZE_RATIO:
-        return True
-    if len(words) <= 6 and text.isupper() and len(text) >= 4:
-        return True
-    shorter_than_body = not style.line_length or len(text) <= SHORT_LINE_SHARE * style.line_length
-    short = (
-        len(words) <= 10
-        and "," not in text
-        and shorter_than_body
-        and (not style.size or line.size >= style.size * 0.95)
+def _prose_like(text: str) -> bool:
+    return bool(_SENTENCE_END.search(text) or _PROSE.search(text) or "@" in text or "http" in text.lower())
+
+
+_CAPTION_LABEL = re.compile(
+    r"^(?:supplementary\s+)?(?:fig(?:ure)?s?|tables?|scheme|box)\b\.?\s*[\dA-Z]", re.IGNORECASE
+)
+_UNIT_TAIL = re.compile(r"\([^()]{1,12}\)\s*$")
+_AFFILIATION_MARK = re.compile(r"\b[A-Z][a-z]+\d{1,2}(?:,\d{1,2})*[\u2020*,]?(?=\s|$)|[\u2020*]$")
+
+
+def _label_like(text: str) -> bool:
+    """Text that is a label, not a heading: a caption label (`FIGURE 3`), an axis or a table header (a unit
+    in brackets, an equals sign, tiny words), or a name with affiliation numbers (`Mattera3`)."""
+    words = text.split()
+    tiny = len(words) >= 2 and sum(len(w) for w in words) / len(words) < 3.0
+    return bool(
+        _CAPTION_LABEL.match(text)
+        or _UNIT_TAIL.search(text)
+        or _AFFILIATION_MARK.search(text)
+        or "=" in text
+        or "%" in text
+        or tiny
     )
-    different_font = bool(line.font) and line.font != style.font and not line.font.endswith((".I", "Italic"))
-    return short and (line.bold or different_font)
+
+
+def _numeric_row(text: str) -> bool:
+    words = text.split()
+    numbers = sum(token.replace(".", "").replace(",", "").isdigit() for token in words)
+    return sum(c.isdigit() for c in text) > 0.4 * len(text) or numbers >= 2
+
+
+def _heading_styles(
+    pages: list[list[_Line]], body: StyleKey, repeated: frozenset[str]
+) -> frozenset[StyleKey]:
+    """The styles whose lines, taken together, look like headings: rare, short, capitalised at the start of
+    a run, rarely sentences or rows of numbers, and set in short runs of lines, not blocks of text."""
+    flat: list[_Line] = []  # in reading order; a run-in heading comes just before the line it starts
+    for lines in pages:
+        for line in lines:
+            if line.lead and line.lead.text:
+                flat.append(line.lead)
+            flat.append(line)
+    total_chars = sum(len(line.text) for line in flat) or 1
+    stats: dict[StyleKey, dict[str, float]] = {}
+    previous: StyleKey | None = None
+    for line in flat:
+        if line.text in repeated:
+            continue  # a running header is invisible here: no candidate, and not held against its style
+        key = _style_key(line)
+        leader = key != previous  # the first line of a run of lines in one style
+        previous = key
+        if key == body:
+            continue
+        entry = stats.setdefault(
+            key, {"lines": 0, "chars": 0, "words": 0, "prose": 0, "numeric": 0, "runs": 0, "capital": 0}
+        )
+        entry["lines"] += 1
+        entry["chars"] += len(line.text)
+        entry["words"] += len(line.text.split())
+        entry["prose"] += _prose_like(line.text) or _label_like(line.text)
+        entry["numeric"] += _numeric_row(line.text)
+        if leader:
+            entry["runs"] += 1
+            entry["capital"] += line.text[:1].isupper() or line.text[:1].isdigit()
+    found = set()
+    for key, e in stats.items():
+        n, runs = e["lines"], max(e["runs"], 1)
+        title = key[1] >= body[1] * TITLE_SIZE_RATIO  # the paper's own title is set large
+        if (n < MIN_STYLE_LINES and not title) or key[1] < body[1] * MIN_STYLE_SIZE:
+            continue
+        if (
+            e["chars"] / total_chars <= MAX_STYLE_SHARE
+            and e["words"] / n <= MAX_STYLE_WORDS
+            and e["prose"] / n <= MAX_STYLE_PROSE
+            and e["numeric"] / n <= MAX_STYLE_NUMERIC
+            and e["capital"] / runs >= MIN_STYLE_CAPITAL
+            and n / runs <= MAX_STYLE_RUN
+        ):
+            found.add(key)
+    return frozenset(found)
+
+
+def _plausible_heading(line: _Line, style: _Style, *, wrapped: bool) -> bool:
+    """A line in a heading style that is not a running header, an address, a label or a row of numbers."""
+    text, words = line.text, line.text.split()
+    if (
+        _style_key(line) not in style.headings
+        or not 1 <= len(words) <= MAX_HEADING_WORDS
+        or len(text) > MAX_HEADING_CHARS
+    ):
+        return False
+    if text in style.repeated or _prose_like(text) or _label_like(text) or _numeric_row(text):
+        return False
+    return wrapped or text[0].isupper() or text[0].isdigit()
 
 
 def _classified(lines: list[_Line], style: _Style) -> list[tuple[_Line, bool]]:
-    """Each line with whether it is a heading. A heading that wrapped over several lines is one heading, and
-    a font that differs from the body counts only when body text follows it on the page."""
+    """Each line with whether it is a heading. A heading that wrapped over a few lines is one heading."""
     out: list[tuple[_Line, bool]] = []
     joined_lines = 1  # how many lines the heading being built has
-    for index, line in enumerate(lines):
+    for line in lines:
+        lead = line.lead
+        rest = line.text[lead.raw_length :].lstrip(" .:\u2013-") if lead else ""
+        # The start of a paragraph, not a bold row label: the rest of the line must read as text.
+        paragraph_start = len(rest.split()) >= MIN_RUN_IN_WORDS and not _numeric_row(rest)
+        if lead and lead.text and paragraph_start and _plausible_heading(lead, style, wrapped=False):
+            joined_lines = 1  # a run-in heading: its words are a heading, and the rest of the line is text
+            out.append((lead, True))
+            if rest:
+                out.append((_Line(rest, line.size, line.bold, line.font), False))
+            continue
         previous = out[-1] if out else None
         wrapped = bool(
             previous
             and previous[1]
             and joined_lines < MAX_HEADING_LINES
-            and abs(previous[0].size - line.size) < 0.5
-            and previous[0].bold == line.bold
+            and _style_key(previous[0]) == _style_key(line)
         )
-        heading = _looks_like_heading(line, style, wrapped=wrapped)
-        if (
-            heading
-            and not line.bold
-            and line.size < style.size * HEADING_SIZE_RATIO
-            and not line.text.isupper()
-        ):
-            following = lines[index + 1] if index + 1 < len(lines) else None
-            heading = wrapped or bool(following and following.font == style.font)
+        heading = _plausible_heading(line, style, wrapped=wrapped)
         if heading and wrapped and previous:
             joined = f"{previous[0].text} {line.text}"
             if len(joined) <= MAX_HEADING_CHARS:
@@ -389,25 +499,16 @@ class PdfExtractor:
         if len(_WORD.findall(joined)) < MIN_WORDS:
             return quarantined("the document has almost no readable text", tuple(flags))
 
-        sizes, fonts = Counter[float](), Counter[str]()
-        lengths: list[int] = []
         pages_with: Counter[str] = Counter()
-        for _, lines, by_ocr in page_lines:
-            if by_ocr:
-                continue
+        chars_by_style: Counter[StyleKey] = Counter()
+        text_pages = [lines for _, lines, by_ocr in page_lines if not by_ocr]
+        for lines in text_pages:
             pages_with.update({line.text for line in lines})  # the same line on 3+ pages is a running header
             for line in lines:
-                sizes[round(line.size, 1)] += len(line.text)
-                fonts[line.font] += len(line.text)
-                lengths.append(len(line.text))
-        style = _Style(
-            max((v for v in sizes if v > 0), key=lambda v: sizes[v], default=0.0),
-            max(fonts, key=lambda f: fonts[f], default=""),
-            frozenset(text for text, n in pages_with.items() if n >= 3),
-            float(sorted(lengths)[int(len(lengths) * 0.75)])
-            if lengths
-            else 0.0,  # long lines, not paragraph ends
-        )
+                chars_by_style[_style_key(line)] += len(line.text)
+        body = max(chars_by_style, key=lambda k: chars_by_style[k], default=("", 0.0, False))
+        repeated = frozenset(text for text, n in pages_with.items() if n >= 3)
+        style = _Style(body, _heading_styles(text_pages, body, repeated), repeated)
         blocks = self._blocks(page_lines, style)
         if not any(b.kind is BlockKind.HEADING for b in blocks):
             flags.append("no-headings-found")
@@ -462,9 +563,10 @@ class PdfExtractor:
             for line, is_heading in _classified(lines, style) if not by_ocr else [(x, False) for x in lines]:
                 if is_heading:
                     flush()
-                    while stack and stack[-1][0] <= line.size:
+                    rank = line.size + (0.5 if line.bold else 0.0)
+                    while stack and stack[-1][0] <= rank:
                         stack.pop()
-                    stack.append((line.size, line.text))
+                    stack.append((rank, line.text))
                     blocks.append(
                         _pdf_block(
                             BlockKind.HEADING,
