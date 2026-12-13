@@ -18,6 +18,7 @@ import hashlib
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,7 +27,7 @@ from test_storage import services as services
 
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.engine.core.documents import NewVersion
-from rag_engine.engine.core.errors import StorageQuotaError
+from rag_engine.engine.core.errors import DependencyUnavailableError, StorageQuotaError
 from rag_engine.engine.core.storage import ObjectRef, StoreRole
 from rag_engine.engine.services.vault import DocumentVault
 
@@ -103,7 +104,7 @@ def test_a_collection_never_goes_over_its_quota_and_gives_bytes_back_when_docume
             assert b"".join([piece async for piece in store.get(ref)]) == data  # earlier content intact
 
         # The same bytes again are counted once, even at the edge.
-        await save("a-again", first)
+        _, doc_again = await save("a-again", first)
         assert await usage() == 8 * KIB
 
         # Several saves at once cannot pass the limit together: 2 KiB left, five 1 KiB saves, at most 2 fit.
@@ -121,8 +122,11 @@ def test_a_collection_never_goes_over_its_quota_and_gives_bytes_back_when_docume
             await save("d", content(KIB))
         assert len(refused) == before + 1
 
-        # Recovery by deletion: delete a document, its bytes are free at once.
+        # Recovery by deletion. The first content is held by two documents, so deleting one frees nothing;
+        # deleting the second frees the bytes at once.
         await documents.delete(doc1)
+        assert await usage() == 10 * KIB
+        await documents.delete(doc_again)
         assert await usage() == 6 * KIB
         await save("e", content(4 * KIB))
         assert await usage() == 10 * KIB
@@ -155,6 +159,125 @@ def test_a_collection_never_goes_over_its_quota_and_gives_bytes_back_when_docume
         assert (await later.reconcile(collection)).missing == ()
         await stores.close()
         await database.close()
+
+    run(scenario())
+
+
+async def no_fence(ref: ObjectRef) -> None:
+    return None
+
+
+def test_a_save_that_died_before_it_was_recorded_costs_no_quota_and_is_cleaned_up(services: Services) -> None:
+    """The process dies after the object is written and before the version is recorded."""
+
+    async def scenario() -> None:
+        database = Database(**services.database(), timeout=10)
+        await database.open()
+        stores: Any = None
+        try:
+            documents = DocumentStore(database, max_pause_seconds=5.0)
+            stores = services.stores(documents)
+            vault = DocumentVault(stores, documents)
+            collection = await documents.ensure_collection(f"quota-crash-{uuid4()}")
+            await documents.assign_trust_group(collection, "red", "quota-test")
+            await documents.set_quota(collection, 10 * KIB, "quota-test")
+            store = await stores.for_collection(collection, StoreRole.READ_WRITE)
+
+            lost = content(6 * KIB)
+            stored = await store.put(collection, one(lost), no_fence)  # ...and nothing records it
+            assert (
+                await documents.storage_usage(collection)
+            ).used_bytes == 0  # an unrecorded object is not counted
+            assert await store.stat(stored.ref) is not None
+
+            # It does not use up the quota: 10 KiB still fit, and the same bytes can be saved after the crash.
+            ref, _ = await vault.save(collection, one(lost), describe_for(collection, "after-crash"))
+            assert ref == stored.ref  # the same content, the same object
+            assert (await documents.storage_usage(collection)).used_bytes == 6 * KIB
+            await vault.save(collection, one(content(4 * KIB)), describe_for(collection, "fills-the-rest"))
+            assert (await documents.storage_usage(collection)).used_bytes == 10 * KIB
+
+            # A second unrecorded object is removed by reconciliation once its grace period has passed.
+            orphan = await store.put(collection, one(content(2 * KIB)), no_fence)
+            later = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+            result = await later.reconcile(collection)
+            assert orphan.ref.key in result.removed
+            assert await store.stat(orphan.ref) is None
+            assert (
+                await documents.storage_usage(collection)
+            ).used_bytes == 10 * KIB  # recorded content untouched
+            assert result.missing == ()
+        finally:
+            if stores is not None:
+                await stores.close()
+            await database.close()
+
+    run(scenario())
+
+
+class RefusesDeletes:
+    """A read-write store whose deletes fail, as when the object store goes away just after a refusal."""
+
+    def __init__(self, inner: object) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
+
+    async def delete(self, ref: ObjectRef) -> None:
+        raise DependencyUnavailableError("the object store did not answer")
+
+
+class StoresWithBrokenDeletes:
+    def __init__(self, inner: object) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
+
+    async def for_collection(self, collection_id: UUID, role: StoreRole) -> object:
+        store = await self._inner.for_collection(collection_id, role)  # type: ignore[attr-defined]
+        return RefusesDeletes(store) if role is StoreRole.READ_WRITE else store
+
+
+def test_a_refused_save_is_still_a_refusal_when_its_object_cannot_be_removed(services: Services) -> None:
+    async def scenario() -> None:
+        database = Database(**services.database(), timeout=10)
+        await database.open()
+        stores: Any = None
+        try:
+            documents = DocumentStore(database, max_pause_seconds=5.0)
+            stores = services.stores(documents)
+            refused: list[int] = []
+            broken = DocumentVault(
+                StoresWithBrokenDeletes(stores),  # type: ignore[arg-type]
+                documents,
+                quota_refused=lambda: refused.append(1),
+            )
+            collection = await documents.ensure_collection(f"quota-cleanup-{uuid4()}")
+            await documents.assign_trust_group(collection, "red", "quota-test")
+            await documents.set_quota(collection, 10 * KIB, "quota-test")
+            store = await stores.for_collection(collection, StoreRole.READ_WRITE)
+
+            await broken.save(collection, one(content(8 * KIB)), describe_for(collection, "a"))
+            too_big = content(4 * KIB)
+            with pytest.raises(
+                StorageQuotaError
+            ):  # not DependencyUnavailableError, which a job would retry for ever
+                await broken.save(collection, one(too_big), describe_for(collection, "b"))
+            assert refused == [1]
+            orphan = ObjectRef(collection, hashlib.sha256(too_big).hexdigest())
+            assert await store.stat(orphan) is not None  # it could not be removed...
+            assert (await documents.storage_usage(collection)).used_bytes == 8 * KIB  # ...and is not counted
+
+            # Reconciliation removes it once the store answers and the grace period has passed.
+            later = DocumentVault(stores, documents, now=lambda: datetime.now(UTC) + timedelta(days=2))
+            assert orphan.key in (await later.reconcile(collection)).removed
+            assert await store.stat(orphan) is None
+        finally:
+            if stores is not None:
+                await stores.close()
+            await database.close()
 
     run(scenario())
 
