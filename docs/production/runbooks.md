@@ -38,7 +38,7 @@ docker compose --profile app --profile observability up -d --wait
 
 ## Telemetry missing
 
-A process has sent nothing for two minutes.
+The worker has sent nothing for two minutes (`TelemetryMissing`), or an API that was reporting 30 minutes ago has stopped (`ApiTelemetryLost`). A deployment that never ran an API, such as the Airflow profile, does not raise the second.
 
 1. `docker compose ps -a`: is the process or the collector stopped?
 2. `docker compose logs api worker otel-collector`: look for export errors.

@@ -2,13 +2,25 @@ groups:
   - name: rag-engine
     rules:
       - alert: TelemetryMissing
-        expr: >-
-          absent(rag_dependency_up{job="rag-api"}) or absent(rag_dependency_up{job="rag-worker"})
+        # The worker runs in every deployment. The API does not (the airflow profile has none), so it
+        # is not required here; ApiTelemetryLost covers an API that was reporting and stopped.
+        expr: absent(rag_dependency_up{job="rag-worker"})
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: No telemetry from a process
+          summary: No telemetry from the worker
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#telemetry-missing
+      - alert: ApiTelemetryLost
+        # Reported 30 minutes ago and is not reporting now. Fires for up to 30 minutes after the API
+        # disappears; a deployment that never ran an API never fires it.
+        expr: >-
+          rag_dependency_up{job="rag-api"} offset 30m unless on(job) rag_dependency_up{job="rag-api"}
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The API stopped sending telemetry
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#telemetry-missing
       - alert: DependencyDown
         expr: >-

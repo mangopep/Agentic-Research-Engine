@@ -1,0 +1,42 @@
+# promtool unit test of the telemetry alerts. Run by test_alert_rules.py against the real rules.
+rule_files: [/t/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  # A deployment with a worker and no API (the airflow profile): no alert at all.
+  - interval: 1m
+    input_series:
+      - series: 'rag_dependency_up{job="rag-worker",dependency="database"}'
+        values: "1+0x60"
+    alert_rule_test:
+      - {eval_time: 10m, alertname: TelemetryMissing, exp_alerts: []}
+      - {eval_time: 50m, alertname: ApiTelemetryLost, exp_alerts: []}
+  # The worker stops reporting.
+  - interval: 1m
+    input_series:
+      - series: 'rag_dependency_up{job="rag-worker",dependency="database"}'
+        values: "1x5 _x30"
+    alert_rule_test:
+      - {eval_time: 8m, alertname: TelemetryMissing, exp_alerts: []}
+      - eval_time: 20m
+        alertname: TelemetryMissing
+        exp_alerts:
+          - exp_labels: {job: rag-worker, severity: critical}
+            exp_annotations:
+              summary: No telemetry from the worker
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#telemetry-missing
+  # An API that was reporting stops.
+  - interval: 1m
+    input_series:
+      - series: 'rag_dependency_up{job="rag-worker",dependency="database"}'
+        values: "1+0x90"
+      - series: 'rag_dependency_up{job="rag-api",dependency="database"}'
+        values: "1x40 _x50"
+    alert_rule_test:
+      - {eval_time: 30m, alertname: ApiTelemetryLost, exp_alerts: []}
+      - eval_time: 50m
+        alertname: ApiTelemetryLost
+        exp_alerts:
+          - exp_labels: {job: rag-api, dependency: database, severity: critical}
+            exp_annotations:
+              summary: The API stopped sending telemetry
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#telemetry-missing
