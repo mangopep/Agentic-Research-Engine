@@ -22,7 +22,12 @@ from rag_engine.engine.core.backfill import (
     split_windows,
     window_key,
 )
-from rag_engine.engine.core.errors import ConflictError, DependencyUnavailableError, InvalidInputError
+from rag_engine.engine.core.errors import (
+    ConflictError,
+    DependencyUnavailableError,
+    InvalidInputError,
+    RateLimitedError,
+)
 from rag_engine.engine.core.ingestion import Committed, IngestJob
 from rag_engine.engine.core.sources import Checkpoint, Discovery, DiscoveryReport, DocumentRef
 from rag_engine.engine.services.backfill import BackfillRunner
@@ -176,8 +181,16 @@ class FakeSource:
 
     name = "arxiv"
 
-    def __init__(self, total: int, per_pass: int, fail_at_pass: int | None = None, offset: int = 0) -> None:
+    def __init__(
+        self,
+        total: int,
+        per_pass: int,
+        fail_at_pass: int | None = None,
+        offset: int = 0,
+        failure: Exception | None = None,
+    ) -> None:
         self.total, self.per_pass, self.fail_at_pass, self.offset = total, per_pass, fail_at_pass, offset
+        self.failure = failure
         self.runs = 0
         self.seen_checkpoints: list[Checkpoint | None] = []
 
@@ -186,7 +199,7 @@ class FakeSource:
         done = int(checkpoint.value) if checkpoint else 0
         self.runs += 1
         if self.fail_at_pass is not None and self.runs == self.fail_at_pass:
-            raise DependencyUnavailableError("arXiv is not answering")
+            raise self.failure or DependencyUnavailableError("arXiv is not answering")
         batch = range(done, min(done + self.per_pass, self.total))
         truncated = done + self.per_pass < self.total
 
@@ -402,3 +415,48 @@ def test_every_source_the_ingest_command_builds_can_be_closed_by_it() -> None:
         assert isinstance(arguments, argparse.Namespace)
         source = ingest.build_source(arguments, Telemetry())
         asyncio.run(source.aclose())
+
+
+def three_windows(store: Store, runs: Runs, source_for: Callable[..., Any], **options: Any) -> Any:
+    return go(runner(store, runs, source_for, windows=3, **options).run("alice"))
+
+
+def test_cancelling_stops_the_whole_command_and_the_other_windows_are_not_started() -> None:
+    store, runs = Store(), Runs()
+    runs.cancel_after_passes = 1
+    report = three_windows(store, runs, lambda w: FakeSource(30, 10))
+    assert report.stopped == "cancelled" and report.cancelled == 1
+    assert len(runs.rows) == 1  # windows two and three never got a run
+    runs.cancel_after_passes = None
+    assert three_windows(store, runs, lambda w: FakeSource(30, 10)).completed == 3  # a restart continues
+
+
+def test_a_cancel_that_arrives_during_a_windows_last_pass_still_stops_the_command() -> None:
+    store, runs = Store(), Runs()
+    runs.cancel_after_passes = 1  # seen only after the first window's only pass
+    report = three_windows(store, runs, lambda w: FakeSource(10, 10))
+    assert report.stopped == "cancelled" and report.completed == 1 and len(runs.rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "stopped"),
+    [
+        (RateLimitedError("slow down", 60), "rate-limited"),
+        (DependencyUnavailableError("arXiv is down"), "unavailable"),
+    ],
+)
+def test_a_source_that_refuses_or_is_down_stops_the_command_instead_of_failing_every_window(
+    failure: Exception, stopped: str
+) -> None:
+    store, runs = Store(), Runs()
+    calls: list[int] = []
+
+    def source_for(window: Any) -> FakeSource:
+        calls.append(1)
+        return FakeSource(10, 10, fail_at_pass=1, failure=failure)
+
+    report = three_windows(store, runs, source_for)
+    assert report.stopped == stopped and report.failed == 1
+    assert len(calls) == 1  # the source was asked once, not once per window
+    assert report.unfinished  # so the command exits 3 and a later run resumes
+    assert runs.rows[next(iter(runs.rows))].state is RunState.FAILED

@@ -7,7 +7,9 @@ only that window's checkpoint, in one transaction. What this adds:
 * progress per window, kept apart from the incremental checkpoint, and resumable: running the same
   plan again continues each window from its checkpoint and skips the finished ones;
 * a hold when ingestion has too many jobs waiting, so a backfill cannot delay the incremental ones;
-* cancellation between passes, and a failed pass marks only its own window;
+* cancellation between passes, which stops the whole command, not just one window;
+* a failed pass marks only its own window, but a source that is rate-limiting or not answering stops the
+  command, so the other windows do not hit it again and fail the same way;
 * one window at a time per process, passes bounded by count and by time.
 
 Rights, downloads and storage are not here: the jobs a backfill makes are the ordinary ones.
@@ -27,7 +29,12 @@ from rag_engine.engine.core.backfill import (
     checkpoint_key,
     window_key,
 )
-from rag_engine.engine.core.errors import ConflictError, EngineError
+from rag_engine.engine.core.errors import (
+    ConflictError,
+    DependencyUnavailableError,
+    EngineError,
+    RateLimitedError,
+)
 from rag_engine.engine.core.ingestion import IngestionStore
 from rag_engine.engine.core.sources import IncrementalSource
 from rag_engine.engine.services.ingestion import DiscoveryRunner
@@ -46,7 +53,9 @@ class BackfillReport:
     created: int = 0
     existing: int = 0
     rejected: int = 0
-    stopped: str = ""  # "", "budget" or "queue": why the command ended before the plan did
+    stopped: str = (
+        ""  # "", "budget", "queue", "cancelled", "rate-limited" or "unavailable": why it ended early
+    )
     failures: list[str] = field(default_factory=list)
 
     @property
@@ -84,6 +93,13 @@ class BackfillRunner:
                 continue
             if not await self._window(run.id, window, key, report):
                 return report
+            if await self._runs.cancel_requested(run.id):
+                # Asked to stop during that window's last pass: it is done, the rest are not started.
+                report.stopped = "cancelled"
+                log.info(
+                    "backfill cancelled after a window", extra={"source": plan.source, "window_key": key}
+                )
+                return report
         return report
 
     async def _window(self, run_id: UUID, window: Window, key: str, report: BackfillReport) -> bool:
@@ -98,8 +114,9 @@ class BackfillRunner:
             if await self._runs.cancel_requested(run_id):
                 await self._runs.finish(run_id, RunState.CANCELLED)
                 report.cancelled += 1
+                report.stopped = "cancelled"  # the whole command, not only this window
                 log.info("backfill window cancelled", extra=extra)
-                return True
+                return False
             if await self._runs.queue_depth() >= self._max_queued:
                 report.stopped = "queue"
                 log.info("backfill is waiting for ingestion to catch up", extra=extra)
@@ -122,6 +139,11 @@ class BackfillRunner:
                 report.failed += 1
                 report.failures.append(f"{key}: {code}")
                 log.warning("backfill window failed", extra=extra | {"error": code})
+                if isinstance(error, RateLimitedError | DependencyUnavailableError):
+                    # The source, or the database, is not taking requests: going on would only repeat
+                    # the failure on every window. A later run resumes from this window's checkpoint.
+                    report.stopped = "rate-limited" if isinstance(error, RateLimitedError) else "unavailable"
+                    return False
                 return True
             rejected = len(outcome.report.rejected)
             await self._runs.record_pass(run_id, outcome.created, outcome.existing, rejected)
