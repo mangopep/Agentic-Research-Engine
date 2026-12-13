@@ -133,6 +133,9 @@ async def main() -> int:
     parser.add_argument("--query-prefix", default="")
     parser.add_argument("--papers", type=int, default=0)
     parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument(
+        "--format", choices=["pdf", "jats"], default="pdf", help="read each paper's PDF or its XML"
+    )
     arguments = parser.parse_args()
 
     provider = await OllamaEmbeddings.connect(
@@ -165,10 +168,14 @@ async def main() -> int:
     queries: dict[str, tuple[str, list[str]]] = {}
     quarantined: list[str] = []
     crossed = lost_numbers = skipped_blocks = 0
+    mixed_tables = table_chunks = split_tables = equations = cut_equations = 0
     paragraph_chars = chunk_chars = 0
     started = time.perf_counter()
     for pdf in pdfs:
-        doc = extractor.extract(pdf.read_bytes(), "application/pdf")
+        if arguments.format == "jats":
+            doc = JatsExtractor().extract(pdf.with_suffix(".xml").read_bytes(), "application/xml")
+        else:
+            doc = extractor.extract(pdf.read_bytes(), "application/pdf")
         if doc.quality.quarantine:
             quarantined.append(pdf.stem)
             continue
@@ -183,6 +190,15 @@ async def main() -> int:
                 if b.span.locator in used and b.kind is not BlockKind.HEADING
             }
             crossed += len(paths) > 1
+        mixed_tables += sum(
+            BlockKind.TABLE in c.kinds and len(c.kinds) > 1 for c in chunked.chunks
+        )  # a table is never mixed with prose
+        table_chunks += sum(BlockKind.TABLE in c.kinds for c in chunked.chunks)
+        split_tables += sum("table-split" in c.flags for c in chunked.chunks)
+        for block in doc.blocks:
+            if block.kind is BlockKind.EQUATION:
+                equations += 1
+                cut_equations += not any(block.text in c.text for c in chunked.chunks)  # never cut
         kept = Counter[str]()
         for chunk in chunked.chunks:
             kept += numeric_tokens(chunk.text)
@@ -217,6 +233,11 @@ async def main() -> int:
         "numbers_lost": lost_numbers,
         "text_kept_share": round(chunk_chars / max(paragraph_chars, 1), 3),
         "blocks_left_out_on_purpose": skipped_blocks,
+        "table_chunks": table_chunks,
+        "table_chunks_mixed_with_prose": mixed_tables,
+        "tables_split_with_header_repeated": split_tables,
+        "equations": equations,
+        "equations_cut_or_missing": cut_equations,
     }
 
     # --- how good is the token estimate? -------------------------------------------------------
@@ -306,6 +327,8 @@ async def main() -> int:
     report["verdict"] = {
         "no_chunk_crosses_a_section": chunking["crossed_a_section"] == 0,
         "no_number_lost": chunking["numbers_lost"] == 0,
+        "no_table_mixed_with_prose": chunking["table_chunks_mixed_with_prose"] == 0,
+        "no_equation_cut": chunking["equations_cut_or_missing"] == 0,
         "none_refused": not embedded.skipped,
         "vectors_right": not wrong,
         "none_over_context": over_context == 0,
