@@ -74,6 +74,7 @@ nav:
   - Production engineering:
       - Observability: production/observability.md
       - Runbooks: production/runbooks.md
+      - "Airflow acceptance": production/airflow-acceptance.md
       - Security and threat model: production/security.md
       - Application image findings: production/vulnerabilities.md
       - Reliability: production/reliability.md
