@@ -83,7 +83,15 @@ One or more durable jobs are in the `dead` state.
 
 1. Inspect the worker logs and the job's recorded error code and attempt count in PostgreSQL.
 2. Fix the underlying condition before requeueing. Do not reset attempt counts or change the idempotency key.
-3. Keep the job in `dead` until the cause and a safe recovery are established. There is no operator requeue command yet; never edit attempt counts or job state by hand.
+3. Keep the job in `dead` until the cause is fixed. Never edit attempt counts or job state by hand.
+4. Then put them back with the audited command. It only touches dead jobs of one source and collection, can be limited to one kind of error, names who and why in the admin audit, and gives each job one more attempt than it has used, so a job that is still bad dies again instead of looping:
+
+```bash
+docker compose --profile app run --rm worker python -m rag_engine.apps.ingest requeue-dead \
+  --source pmc --collection pmc --error-prefix dependency-unavailable --actor YOUR_NAME --reason "why"
+```
+
+A dependency outage does not usually need this: retries wait 30 seconds, 2 minutes, 8 minutes and then 30 minutes, which carries a job through about 40 minutes.
 
 ## Rights remediation pending
 

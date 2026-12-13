@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from rag_engine.adapters.postgres.database import Database
-from rag_engine.engine.core.errors import ConflictError
+from rag_engine.engine.core.errors import ConflictError, InvalidInputError
 from rag_engine.engine.core.jobs import Job, JobState
 
 _ENQUEUE = """
@@ -46,6 +46,21 @@ WHERE id = (
     FOR UPDATE SKIP LOCKED
 )
 RETURNING id, kind, payload, attempts, max_attempts, lease_token
+"""
+
+_REQUEUE = """
+WITH moved AS (
+    UPDATE jobs SET state = 'queued', run_after = now(), lease_token = NULL, lease_expires_at = NULL,
+        max_attempts = greatest(max_attempts, attempts + 1), updated_at = now()
+    WHERE id IN (
+        SELECT id FROM jobs
+        WHERE state = 'dead' AND kind = ANY($1::text[]) AND payload @> $2::jsonb
+          AND starts_with(coalesce(last_error, ''), $3)
+        ORDER BY created_at LIMIT $4
+        FOR UPDATE SKIP LOCKED
+    )
+    RETURNING 1
+) SELECT count(*) FROM moved
 """
 
 _OWNED = "WHERE id = $1 AND lease_token = $2 AND state = 'running'"
@@ -117,6 +132,34 @@ class JobQueue:
                 _CLAIM, list(kinds), lease_seconds, dict(match) if match else None
             )
         return Job(**dict(row)) if row else None
+
+    async def requeue_dead(
+        self,
+        kinds: Sequence[str],
+        match: Mapping[str, Any],
+        *,
+        error_prefix: str,
+        actor: str,
+        reason: str,
+        limit: int = 10_000,
+    ) -> int:
+        """Put dead jobs back in the queue, for an operator who has fixed what killed them. It never
+        touches a job that is not dead, always names who and why in `admin_audit`, and gives each job
+        one more attempt than it has used, so a job that is still bad dies again instead of looping."""
+        if not actor.strip() or not reason.strip():
+            raise InvalidInputError("a requeue needs who is doing it and why")
+        async with self._database.transaction() as connection:
+            moved = await connection.fetchval(_REQUEUE, list(kinds), dict(match), error_prefix, limit)
+            await connection.execute(
+                "INSERT INTO admin_audit (action, source, collection_id, subject, actor, reason) "
+                "VALUES ('jobs-requeued', $1, $2, $3, $4, $5)",
+                str(match.get("source", "")),
+                UUID(str(match["collection_id"])) if "collection_id" in match else None,
+                f"{moved} jobs, error starting {error_prefix!r}"[:200],
+                actor,
+                reason[:200],
+            )
+        return int(moved)
 
     async def renew(self, job: Job, lease_seconds: float) -> None:
         await self._write(_RENEW, job, lease_seconds)

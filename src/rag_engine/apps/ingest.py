@@ -291,6 +291,24 @@ async def reset_checkpoint(services: Services, arguments: argparse.Namespace) ->
     return 0
 
 
+async def requeue_dead(services: Services, arguments: argparse.Namespace) -> int:
+    if not (arguments.actor and arguments.reason):
+        log.error("a requeue needs --actor and --reason")
+        return 1
+    collection_id = await services.documents.ensure_collection(arguments.collection)
+    mine = {"source": services.source.name, "collection_id": str(collection_id)}
+    moved = await services.queue.requeue_dead(
+        [INGEST_KIND],
+        mine,
+        error_prefix=arguments.error_prefix or "",
+        actor=arguments.actor,
+        reason=arguments.reason,
+        limit=arguments.limit,
+    )
+    log.warning("dead jobs requeued", extra={"jobs": moved, "actor": arguments.actor})
+    return 0
+
+
 COMMANDS = {
     "discover": discover,
     "work": work,
@@ -299,6 +317,7 @@ COMMANDS = {
     "backfill-status": backfill_status,
     "backfill-cancel": backfill_cancel,
     "reset-checkpoint": reset_checkpoint,
+    "requeue-dead": requeue_dead,
 }
 
 
@@ -330,7 +349,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--checkpoint-key", help="reset-checkpoint: the key, for example arxiv or arxiv.backfill.<key>"
     )
-    p.add_argument("--reason", help="reset-checkpoint: why (recorded)")
+    p.add_argument("--reason", help="reset-checkpoint, requeue-dead: why (recorded)")
+    p.add_argument(
+        "--error-prefix",
+        help="requeue-dead: only jobs whose last error starts with this, for example dependency-unavailable",
+    )
     return p
 
 
