@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -131,16 +132,38 @@ def test_revalidate_fails_when_a_document_could_not_be_checked_or_remediation_is
     assert asyncio.run(ingest.revalidate(services, args())) == 1
 
 
+COLLECTION = UUID("11111111-1111-1111-1111-111111111111")
+
+
+class _Documents:
+    async def ensure_collection(self, name: str) -> UUID:
+        return COLLECTION
+
+
+def _services() -> Any:
+    source = type("Source", (), {"name": "pmc"})()
+    return type(
+        "S", (), {"queue": object(), "handler": object(), "documents": _Documents(), "source": source}
+    )()
+
+
 def test_work_stops_at_the_job_limit_or_when_nothing_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
     due = iter(["stored"] * 10)
 
-    async def fake(queue: object, handler: object, kinds: list[str], lease: float) -> str | None:
+    seen: list[object] = []
+
+    async def fake(
+        queue: object, handler: object, kinds: list[str], lease: float, match: object = None
+    ) -> str | None:
+        seen.append(match)
         return next(due, None)
 
     monkeypatch.setattr(ingest, "process_one", fake)
-    services = type("S", (), {"queue": object(), "handler": object()})()
+    services = _services()
     assert asyncio.run(ingest.work(services, args("--max-jobs", "3"))) == 0
     assert len(list(due)) == 7  # it stopped after three
+    # Only this source's jobs for this collection, or one source's worker kills the other's jobs.
+    assert set(map(str, seen)) == {str({"source": "pmc", "collection_id": str(COLLECTION)})}
     monkeypatch.setattr(ingest, "process_one", lambda *a, **k: _none())
     assert asyncio.run(ingest.work(services, args())) == 0
 
@@ -152,14 +175,16 @@ async def _none() -> None:
 def test_work_respects_its_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = 0
 
-    async def slow(queue: object, handler: object, kinds: list[str], lease: float) -> str | None:
+    async def slow(
+        queue: object, handler: object, kinds: list[str], lease: float, match: object = None
+    ) -> str | None:
         nonlocal calls
         calls += 1
         await asyncio.sleep(0.05)
         return "stored"
 
     monkeypatch.setattr(ingest, "process_one", slow)
-    services = type("S", (), {"queue": object(), "handler": object()})()
+    services = _services()
     asyncio.run(ingest.work(services, args("--seconds", "0.2", "--max-jobs", "1000")))
     assert 2 <= calls <= 8
 
