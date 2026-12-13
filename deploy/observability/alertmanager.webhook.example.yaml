@@ -1,0 +1,15 @@
+# Sends every alert to one webhook. The address is yours to choose: a chat tool's incoming
+# webhook, a small service of your own, or anything that accepts Alertmanager's JSON.
+# Keep a real address, and any token in it, out of Git: use a copy that is not committed.
+route:
+  receiver: webhook
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h # an alert that stays firing is sent again this often
+receivers:
+  - name: webhook
+    webhook_configs:
+      - url: https://example.invalid/replace-with-your-address
+        send_resolved: true
+        max_alerts: 20

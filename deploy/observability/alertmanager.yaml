@@ -1,0 +1,11 @@
+# The default: alerts are grouped and de-duplicated and can be read at http://127.0.0.1:9093, but
+# nothing is sent anywhere. To send them, copy alertmanager.webhook.example.yaml, put in your
+# address and set RAG_ALERTMANAGER_CONFIG to the copy. Notifications leave the machine only when you do that.
+route:
+  receiver: none
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+receivers:
+  - name: none

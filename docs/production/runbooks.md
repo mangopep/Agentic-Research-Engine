@@ -1,7 +1,7 @@
 # Runbooks
 
 !!! success "Status: implemented"
-    These match the alerts in `deploy/observability/alerts.yaml`. Alerts appear in Prometheus and on the dashboard; no notification channel is configured.
+    These match the alerts in `deploy/observability/alerts.yaml`. Alerts appear in Prometheus, Alertmanager (`http://127.0.0.1:9093`) and on the dashboard. Alertmanager sends nothing until you give it a receiver; see [observability](observability.md).
 
 ## Start observability
 

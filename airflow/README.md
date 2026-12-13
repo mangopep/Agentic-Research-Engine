@@ -17,7 +17,7 @@ catch-up, one run at a time, bounded retries with backoff, correlation IDs and d
 callbacks. The callbacks log a bounded warning if the application cannot record an outcome; captured
 subprocess output is never logged. Prometheus rules cover unresolved task failures, exhausted jobs,
 pending rights actions, stale source checkpoints and failed reconciliation. They create Prometheus
-alerts only; no notification channel is configured.
+alerts, which Alertmanager can send to a webhook you configure (it sends nothing by default).
 
 The optional Compose profile defines an isolated Airflow deployment with its own metadata database,
 LocalExecutor, API server, DAG processor and scheduler. Only the scheduler has application credentials;
