@@ -103,6 +103,9 @@ commits: ## Check commit messages and sign-off (RANGE=origin/main..HEAD)
 local-secrets: ## Create missing secret files for Docker Compose (never overwrites)
 	$(UV_RUN) python scripts/local_secrets.py
 
+test-models: ## Test the Ollama adapter against a real local server and model (needs ollama and nomic-embed-text)
+	$(UV_RUN) pytest -m model
+
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
 	$(UV_RUN) pytest -m "stack and not benchmark"
 
