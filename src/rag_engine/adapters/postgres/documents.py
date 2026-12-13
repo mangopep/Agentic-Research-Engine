@@ -32,6 +32,7 @@ from rag_engine.engine.core.errors import (
     StorageNotConfiguredError,
     StorageQuotaError,
 )
+from rag_engine.engine.core.processing import ProcessedChunk, VersionToProcess
 from rag_engine.engine.core.storage import CollectionLock, StorageUsage, check_trust_group
 
 # The no-op update locks the row, which serialises concurrent registrations of one document.
@@ -396,6 +397,131 @@ class DocumentStore:
             await connection.execute(
                 "UPDATE document_versions SET status = 'ready', failure = NULL WHERE id = $1", version_id
             )
+
+    # --- the processing stage ----------------------------------------------------------------
+
+    async def version_to_process(self, version_id: UUID) -> VersionToProcess | None:
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "SELECT v.id, v.document_id, d.collection_id, v.object_key, v.status, "
+                "d.deleted_at IS NOT NULL AS deleted "
+                "FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE v.id = $1",
+                version_id,
+            )
+        if row is None:
+            return None
+        return VersionToProcess(
+            row["id"],
+            row["document_id"],
+            row["collection_id"],
+            row["object_key"],
+            row["status"],
+            row["deleted"],
+        )
+
+    async def fail_version(self, version_id: UUID, reason: str) -> None:
+        await self.mark_failed(version_id, reason)
+
+    async def pending_versions(self, collection_id: UUID, limit: int) -> list[UUID]:
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT v.id FROM document_versions v JOIN documents d ON d.id = v.document_id "
+                "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.status = 'pending' "
+                "AND v.object_key IS NOT NULL ORDER BY v.created_at, v.id LIMIT $2",
+                collection_id,
+                limit,
+            )
+        return [row["id"] for row in rows]
+
+    async def save_processed(
+        self,
+        version_id: UUID,
+        chunks: Sequence[ProcessedChunk],
+        *,
+        model: str,
+        parser_version: str,
+        chunker_version: str,
+    ) -> tuple[UUID, bool]:
+        """Record the code that made the chunks, save chunks and vectors, and mark the version ready, in one
+        transaction. If another row of the same document already holds this content under these versions
+        (the same bytes were stored again after being processed), the work goes into that row and this one is
+        removed, so a document never has two copies of the same chunks. Returns the ready version and whether
+        this call made it ready."""
+        if not chunks:
+            raise InvalidInputError("a version must have at least one chunk")
+        dimensions = {len(c.vector) for c in chunks}
+        if len(dimensions) != 1 or 0 in dimensions:
+            raise InvalidInputError("every vector of a version must have the same, non-zero length")
+        (dimension,) = dimensions
+        async with self._database.transaction() as connection:
+            status = await self._lock_version(connection, version_id)
+            if status == "withdrawn":
+                raise ConflictError("the version was withdrawn and must be stored again first")
+            if status == "ready":
+                return version_id, False
+            target = version_id
+            try:
+                async with (
+                    connection.transaction()
+                ):  # a savepoint: the conflict below must not end the outer one
+                    await connection.execute(
+                        "UPDATE document_versions SET parser_version = $2, chunker_version = $3 "
+                        "WHERE id = $1",
+                        version_id,
+                        parser_version,
+                        chunker_version,
+                    )
+            except asyncpg.UniqueViolationError:
+                existing = await connection.fetchrow(
+                    "SELECT o.id, o.status FROM document_versions v JOIN document_versions o "
+                    "ON o.document_id = v.document_id AND o.content_hash = v.content_hash "
+                    "AND o.parser_version = $2 AND o.chunker_version = $3 WHERE v.id = $1",
+                    version_id,
+                    parser_version,
+                    chunker_version,
+                )
+                if existing is None:
+                    raise
+                target = existing["id"]
+                await connection.execute(
+                    "UPDATE documents SET latest_version_id = $2 WHERE latest_version_id = $1",
+                    version_id,
+                    target,
+                )
+                await connection.execute(
+                    "UPDATE documents SET active_version_id = $2 WHERE active_version_id = $1",
+                    version_id,
+                    target,
+                )
+                await connection.execute("DELETE FROM document_versions WHERE id = $1", version_id)
+                if existing["status"] == "ready":
+                    return target, False
+                await self._lock_version(connection, target)
+            await connection.execute("DELETE FROM chunks WHERE version_id = $1", target)
+            await connection.executemany(
+                "INSERT INTO chunks (id, version_id, ordinal, content, section, page_start, page_end) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                [
+                    (
+                        chunk_id(target, c.ordinal),
+                        target,
+                        c.ordinal,
+                        c.content,
+                        c.section,
+                        c.page_start,
+                        c.page_end,
+                    )
+                    for c in chunks
+                ],
+            )
+            await connection.executemany(
+                "INSERT INTO chunk_embeddings (chunk_id, model, dimension, vector) VALUES ($1, $2, $3, $4)",
+                [(chunk_id(target, c.ordinal), model, dimension, list(c.vector)) for c in chunks],
+            )
+            await connection.execute(
+                "UPDATE document_versions SET status = 'ready', failure = NULL WHERE id = $1", target
+            )
+        return target, True
 
     async def mark_failed(self, version_id: UUID, reason: str) -> None:
         """The previously active version stays in use."""
