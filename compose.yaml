@@ -376,6 +376,16 @@ services:
     ports: ["127.0.0.1:${RAG_PROMETHEUS_PUBLISHED_PORT:-9090}:9090"]
     mem_limit: 512m
 
+  alertmanager: # groups and de-duplicates alerts, and sends them where RAG_ALERTMANAGER_CONFIG says
+    <<: *telemetry
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    command: [--config.file=/etc/alertmanager/alertmanager.yaml, --storage.path=/alertmanager]
+    volumes:
+      - ${RAG_ALERTMANAGER_CONFIG:-./deploy/observability/alertmanager.yaml}:/etc/alertmanager/alertmanager.yaml:ro
+      - alertmanager-data:/alertmanager
+    ports: ["127.0.0.1:${RAG_ALERTMANAGER_PUBLISHED_PORT:-9093}:9093"]
+    mem_limit: 128m
+
   grafana: # everything it shows is provisioned from files, so it keeps no data
     <<: *telemetry
     image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
@@ -435,5 +445,6 @@ volumes:
   pgdata:
   objects:
   prometheus-data:
+  alertmanager-data:
   airflow-pgdata:
   airflow-logs:

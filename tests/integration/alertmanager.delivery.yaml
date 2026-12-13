@@ -1,0 +1,12 @@
+# Test receiver: the test process on the host, with short timings so one cycle takes about a minute.
+route:
+  receiver: sink
+  group_by: [alertname]
+  group_wait: 1s
+  group_interval: 3s
+  repeat_interval: 1h
+receivers:
+  - name: sink
+    webhook_configs:
+      - url: http://host.docker.internal:${SINK_PORT}/alert
+        send_resolved: true

@@ -1,0 +1,10 @@
+# Test rules: an alert that fires during the first 25 seconds of every minute and resolves for the rest.
+groups:
+  - name: delivery-test
+    rules:
+      - alert: DeliveryTest
+        expr: vector(time() % 60) < 25
+        labels:
+          severity: warning
+        annotations:
+          summary: Test alert for the delivery path

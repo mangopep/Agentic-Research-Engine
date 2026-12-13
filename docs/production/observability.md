@@ -55,8 +55,12 @@ The worker periodically publishes durable operations state: open Airflow task fa
 job counts by state, oldest due queued-job age, pending rights actions, source checkpoint ages and
 the latest storage reconciliation result. Prometheus alerts cover open task failures, dead jobs,
 pending rights actions, stale checkpoints, failed reconciliation, missing objects and dependency or
-storage failures. Alerts are visible in Prometheus and Grafana; without an Alertmanager receiver they
-do not notify an operator.
+storage failures. Alerts are visible in Prometheus and Grafana. The observability profile also runs
+Alertmanager, which groups and de-duplicates them. By default it sends nothing: set
+`RAG_ALERTMANAGER_CONFIG` to your own copy of `deploy/observability/alertmanager.webhook.example.yaml`
+to send them to a webhook you choose. Delivery is tested against a local receiver
+(`tests/integration/test_alert_delivery.py`): one firing notification while the alert stays active,
+then one resolved notification. Delivery to a real chat tool or pager has not been tested.
 
 Metric labels have bounded values. Never use user, document or request IDs as labels.
 
