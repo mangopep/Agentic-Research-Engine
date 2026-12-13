@@ -158,3 +158,31 @@ def test_the_result_does_not_depend_on_how_the_texts_are_grouped(n: int, items: 
         Embedder(Provider(model()), EmbeddingLimits(max_items=items, max_tokens=tokens)).embed_chunks(chunks)
     )
     assert whole == split
+
+
+class PickyProvider(Provider):
+    """Refuses any call that contains a text with the word 'poison', like a server whose token count
+    for that text is higher than ours."""
+
+    async def embed(self, texts: Sequence[str], kind: InputKind) -> list[list[float]]:
+        if any("poison" in t for t in texts):
+            self.calls.append((list(texts), kind))
+            raise InvalidInputError("a text is longer than the embedding model accepts")
+        return await super().embed(texts, kind)
+
+
+def test_one_text_the_provider_refuses_does_not_lose_the_rest_of_its_batch() -> None:
+    provider = PickyProvider(model(max_input_tokens=500))
+    chunks = [chunk(n) for n in range(6)]
+    chunks[3] = chunk(3, "poison 1 2 3")
+    result = asyncio.run(Embedder(provider).embed_chunks(chunks))
+    assert [e.item_id for e in result.embedded] == ["ch_0", "ch_1", "ch_2", "ch_4", "ch_5"]
+    assert [(s.item_id, s.code) for s in result.skipped] == [("ch_3", "rejected")]
+
+
+def test_a_provider_that_refuses_every_text_skips_each_one_and_stops() -> None:
+    provider = PickyProvider(model(max_input_tokens=500))
+    chunks = [chunk(n, f"poison {n}") for n in range(4)]
+    result = asyncio.run(Embedder(provider).embed_chunks(chunks))
+    assert not result.embedded and len(result.skipped) == 4
+    assert len(provider.calls) <= 2 * len(chunks)  # halving, not retrying without end
