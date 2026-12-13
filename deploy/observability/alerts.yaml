@@ -89,3 +89,29 @@ groups:
         annotations:
           summary: A recorded document has no stored content
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#stored-object-missing
+  - name: rag-backup
+    rules:
+      - alert: BackupFailed
+        expr: rag_backup_last_run_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The latest scheduled backup failed
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - alert: BackupOverdue
+        expr: time() - rag_backup_last_success_timestamp_seconds > 93600
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: No backup has succeeded for more than 26 hours
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - alert: BackupNeverReported
+        expr: absent(rag_backup_last_success_timestamp_seconds)
+        for: 26h
+        labels:
+          severity: warning
+        annotations:
+          summary: No backup has ever reported success to this monitoring stack
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
