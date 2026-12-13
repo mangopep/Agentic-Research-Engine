@@ -266,6 +266,21 @@ def test_an_older_revision_read_later_never_replaces_a_newer_one(connection: dic
         await documents.register_version(revision("e", None))  # nothing to compare: the later reading wins
         assert await latest_revision() is None
 
+        # Repair: v1 was read last and holds `latest`; v2, read earlier, is registered again and wins.
+        other = await documents.ensure_collection(f"c-{uuid4()}")
+        late = replace(version(other, "paper", "1"), source_revision="v1")
+        early = replace(version(other, "paper", "2"), source_revision="v2")
+        early = replace(early, observed_at=late.observed_at.replace(year=late.observed_at.year - 1))
+        await documents.register_version(late)
+        await documents.register_version(early)
+        async with database.transaction() as connection:
+            repaired = await connection.fetchval(
+                "SELECT v.source_revision FROM documents d JOIN document_versions v "
+                "ON v.id = d.latest_version_id WHERE d.collection_id = $1",
+                other,
+            )
+        assert repaired == "v2"
+
     run(connection, scenario)
 
 
