@@ -224,3 +224,11 @@ def test_the_symbols_and_units_a_reader_relies_on_survive(text: str) -> None:
     for symbol in ("<", "−", "≥", "%", "e-4", "mg/kg", "mol/L", "mm"):
         assert (symbol in text) == (symbol in out)
     assert numeric_tokens(out) == numeric_tokens(text)
+
+
+def test_a_number_at_the_end_of_a_sentence_does_not_keep_the_punctuation() -> None:
+    """`2.` and `3.1,` are the numbers 2 and 3.1; keeping the mark made one number two tokens."""
+    from rag_engine.engine.core.extraction import numeric_tokens
+
+    assert dict(numeric_tokens("k = 2. Then 3.1, and p<0.05.")) == {"2": 1, "3.1": 1, "0.05": 1}
+    assert dict(numeric_tokens("n=1,234.5 and -4 and 5e-3%")) == {"1,234.5": 1, "-4": 1, "5e-3%": 1}

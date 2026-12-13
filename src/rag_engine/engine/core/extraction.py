@@ -92,7 +92,7 @@ class Extractor(Protocol):
 _SPACES = re.compile(r"[ \t\r\f\v  -   　]+")
 _NEWLINES = re.compile(r"\s*\n\s*")
 # A number as a reader sees it: sign, digits with group or decimal separators, exponent, percent.
-_NUMBER = re.compile(r"[+\-−]?\d[\d.,  ]*(?:[eE][+\-−]?\d+)?%?")
+_NUMBER = re.compile(r"[+\-−]?\d(?:[\d.,  ]*\d)?(?:[eE][+\-−]?\d+)?%?")
 
 
 _GROUP_SPACES = re.compile("[\u2009\u202f ]")  # thin, narrow no-break and plain space inside a number
