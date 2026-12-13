@@ -61,6 +61,17 @@ def complete_backups(root: Path) -> list[Path]:
     return sorted(path for path in root.iterdir() if NAME.match(path.name) and (path / MANIFEST).is_file())
 
 
+def remove_interrupted(root: Path) -> list[str]:
+    """Delete what an earlier run left half-written because it was killed: a directory this tool names
+    with no manifest. Called only while holding the lock, so no run is writing one now."""
+    removed = []
+    for path in sorted(root.iterdir()):
+        if NAME.match(path.name) and path.is_dir() and not (path / MANIFEST).is_file():
+            shutil.rmtree(path)
+            removed.append(path.name)
+    return removed
+
+
 def prune(root: Path, keep: int) -> list[str]:
     """Remove the oldest complete backups beyond `keep`. Touches nothing else under `root`."""
     removed = []
@@ -114,6 +125,7 @@ def run(
         except BlockingIOError as error:
             raise BusyError from error
         previous = _read_status(root)
+        interrupted = remove_interrupted(root)
         started, clock = now(), time.monotonic()
         directory = root / f"backup-{started:%Y%m%dT%H%M%SZ}"
         error_text = None
@@ -141,6 +153,7 @@ def run(
             "object_bytes": manifest.get("object_bytes", previous.get("object_bytes", 0)),
             "retained": len(complete_backups(root)),
             "error": error_text,
+            "removed_interrupted": interrupted,
         }
         _write(root / STATUS, json.dumps(status, indent=2) + "\n")
         _write(root / METRICS, metrics_text(status))
