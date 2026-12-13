@@ -401,6 +401,7 @@ services:
       - ./deploy/observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/rag.yaml:ro
       - ./deploy/observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/rag.yaml:ro
       - ./deploy/observability/grafana/overview.json:/var/lib/grafana-dashboards/overview.json:ro
+      - ./deploy/observability/grafana/ingestion.json:/var/lib/grafana-dashboards/ingestion.json:ro
     tmpfs: [/var/lib/grafana]
     ports: ["127.0.0.1:${RAG_GRAFANA_PUBLISHED_PORT:-3000}:3000"]
     mem_limit: 512m
