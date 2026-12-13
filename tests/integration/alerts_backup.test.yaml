@@ -1,0 +1,28 @@
+# promtool unit test of the backup alerts. Run by test_backup_alerts.py against the real rules.
+rule_files: [/t/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # last success at t=0 (value 0 here means 1970; time() is the evaluation time, so use a fixed small epoch)
+      - series: 'rag_backup_last_success_timestamp_seconds'
+        values: "0+0x2000"
+      - series: 'rag_backup_last_run_success'
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - {eval_time: 1m, alertname: BackupFailed, exp_alerts: []}
+      - eval_time: 4m
+        alertname: BackupFailed
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The latest scheduled backup failed
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - {eval_time: 1m, alertname: BackupOverdue, exp_alerts: []}
+      - eval_time: 1563m
+        alertname: BackupOverdue
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: No backup has succeeded for more than 26 hours
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue

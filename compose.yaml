@@ -411,6 +411,13 @@ services:
       - alertmanager-data:/alertmanager
     ports: ["127.0.0.1:${RAG_ALERTMANAGER_PUBLISHED_PORT:-9093}:9093"]
     mem_limit: 128m
+  pushgateway: # holds the last result of jobs that run too rarely to be scraped, such as backups
+    <<: *telemetry
+    image: prom/pushgateway:v1.11.1@sha256:03738d278e082ee9821df730c741b3b465c251fc2b68a85883def301a55a6215
+    command: [--persistence.file=/data/metrics, --persistence.interval=1m]
+    volumes: [pushgateway-data:/data]
+    ports: ["127.0.0.1:${RAG_PUSHGATEWAY_PUBLISHED_PORT:-9091}:9091"]
+    mem_limit: 64m
 
   grafana: # everything it shows is provisioned from files, so it keeps no data
     <<: *telemetry
@@ -475,3 +482,4 @@ volumes:
   alertmanager-data:
   airflow-pgdata:
   airflow-logs:
+  pushgateway-data:

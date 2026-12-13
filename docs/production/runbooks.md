@@ -259,11 +259,30 @@ Restore refuses a database that holds collections, checks the dump against the m
 
 | Objective | Value | State |
 |---|---|---|
-| Recovery point (RPO) | The start of the last backup; target 24 hours | Needs a daily schedule, **not built** |
+| Recovery point (RPO) | The start of the last backup; target 24 hours | Daily schedule script and alerts written and unit-tested; **not yet run for several days against the real stack** |
 | Recovery time (RTO) | Target 1 hour on one host | Tested with 4 objects and 20 MiB (about 11 s); **not measured at scale** |
-| Retention | Keep at least 7 daily backups | Manual; nothing deletes or rotates backups |
+| Retention | Keep at least 7 daily backups | `scripts/scheduled_backup.py` keeps the newest 7 (`--keep`, never fewer than 2) and prunes only after a verified success |
 
 If a restore fails, fix the cause and run it again against an empty database; copied objects are skipped over safely.
+
+## Scheduled backups
+
+`scripts/scheduled_backup.py ROOT` makes `ROOT/backup-<UTC time>`, checks the dump and every object against the manifest, then removes the oldest backups beyond `--keep` (default 7). A failed run removes its own partial directory and leaves older backups alone. It writes `ROOT/status.json` and `ROOT/backup.prom`, and with `--pushgateway http://127.0.0.1:9091` it also sends the result to the monitoring stack.
+
+```cron
+15 2 * * *  cd /path/to/repo && python3 scripts/scheduled_backup.py /safe/place --pushgateway http://127.0.0.1:9091
+```
+
+It exits 0 when a backup succeeded, 1 when it failed and 3 when the previous run is still going. The check is not a restore: run the restore drill below from time to time.
+
+## Backup failed or overdue
+
+The alerts `BackupFailed`, `BackupOverdue` (no success for 26 hours) or `BackupNeverReported` fired.
+
+1. Read `ROOT/status.json`: `error` has the last failure and `last_success_at` the last good backup. The older backups are untouched.
+2. Common causes: the stack was down (`dependency` errors from `pg_dump`), the disk is full, or the scheduler did not run. Fix that, then run the script by hand.
+3. If the pushgateway was down, `status.json` still tells the truth; the alert catches up at the next run.
+4. Do not delete older backups by hand until a new one has succeeded.
 
 ## Rights narrowed or document withdrawn
 

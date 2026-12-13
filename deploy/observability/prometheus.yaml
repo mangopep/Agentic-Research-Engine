@@ -11,3 +11,7 @@ scrape_configs:
     honor_labels: true # keep job="rag-api" and job="rag-worker" from the application
     static_configs:
       - targets: ["otel-collector:8889"]
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]
