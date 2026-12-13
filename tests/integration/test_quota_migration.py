@@ -7,7 +7,7 @@ Criteria, fixed before the first run:
 * The columns refuse a quota of 0 or less and a negative size.
 * A quota can then be set, and the usage it reports counts only versions with a known size.
 * Downgrading to 0009 removes the columns and keeps every record; upgrading again works.
-* Alembic has one head and the chain is linear, so two branches cannot both claim the next number.
+* Alembic has one head and the chain is linear with no gaps, so two branches cannot both claim a number.
 
 Run with `make test-stack`.
 """
@@ -68,9 +68,10 @@ async def columns(options: dict[str, Any]) -> set[str]:
 def test_the_chain_has_one_head_and_no_branches() -> None:
     config = _config(None)
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0010"]
     revisions = list(script.walk_revisions())
-    assert [r.revision for r in reversed(revisions)] == [f"{n:04d}" for n in range(1, 11)]
+    numbers = [int(r.revision) for r in reversed(revisions)]
+    assert numbers == list(range(1, len(numbers) + 1))  # no gap, and no number used twice
+    assert script.get_heads() == [revisions[0].revision]  # one head: the last number
     assert all(len(r.nextrev) <= 1 for r in revisions)  # a number is claimed once
 
 
