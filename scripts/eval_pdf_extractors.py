@@ -11,8 +11,10 @@ and the worst over documents are reported separately, never averaged into one sc
 * word recall >= 0.95: the share of the reference's words found in the extracted text
 * order score >= 0.90: the longest common subsequence of the words, over the reference length
 * number recall >= 0.97: the share of the reference's numeric tokens found, with sign and separators
-* number precision >= 0.97: the share of numeric tokens in the PDF text that the reference has
-  (extra numbers are page numbers and headers, so this is reported, and gates only with a margin)
+* number precision (reported, not a target): the share of numeric tokens in the PDF text that the whole
+  reference article has, including tables, captions and references. The first definition compared against
+  body text only, which no extractor can meet (run 2: about 0.3 for all), so it was replaced before any
+  comparison used it. Page numbers and running headers keep it below 1 for every extractor
 * heading recall >= 0.90 and heading order >= 0.90: the reference's section headings found in the
   text, and found in the reference's order
 * table cell recall >= 0.90: the share of the reference's table-cell words found in the text
@@ -47,6 +49,7 @@ import sys
 import time
 import unicodedata
 from collections import Counter
+from collections.abc import Iterator, Sequence
 from multiprocessing.connection import Connection
 from pathlib import Path
 
@@ -56,17 +59,19 @@ from botocore.config import Config
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rag_engine.adapters.jats import JatsExtractor
-from rag_engine.engine.core.extraction import BlockKind, numeric_tokens
+from rag_engine.engine.core.extraction import Block, BlockKind, numeric_tokens
 
 BUCKET = "pmc-oa-opendata"
 TARGETS = {
-    "word_recall": 0.95, "order": 0.90, "number_recall": 0.97, "number_precision": 0.97,
+    "word_recall": 0.95, "order": 0.90, "number_recall": 0.97,
     "heading_recall": 0.90, "heading_order": 0.90, "table_cell_recall": 0.90,
     "table_row_integrity": 0.80, "equation_number_recall": 0.80,
 }  # fmt: skip
 MAX_SECONDS_PER_PAGE, MAX_GROWTH_MIB = 3.0, 512
 MAX_EXTRACT_SECONDS = 300
-MAX_EXAMINED = 400  # candidates read while sampling; a sample that cannot be filled by then is reported short
+MAX_EXAMINED = (
+    1500  # candidates read while sampling; a sample that cannot be filled by then is reported short
+)
 LICENCES = {"CC0", "CC BY"}  # the permissive ones the rights policy prefers
 WORD = re.compile(r"[^\W_]+(?:[-'\u2019][^\W_]+)*", re.UNICODE)
 PREFIXES = ("PMC95", "PMC96", "PMC97", "PMC98")  # recent, so modern two-column layouts
@@ -106,7 +111,7 @@ def sample(client: object, count: int) -> list[dict[str, object]]:
 
 
 def classify(xml: bytes) -> str | None:
-    """`tables` (at least two tables and ten rows), `equations` (at least three display formulas) or
+    """`tables` (at least two tables and ten rows), `equations` (at least two display formulas) or
     `general` (long, with at least five headings). None if it is none of these."""
     doc = JatsExtractor().extract(xml, "application/xml")
     tables = [b for b in doc.blocks if b.kind is BlockKind.TABLE]
@@ -115,7 +120,7 @@ def classify(xml: bytes) -> str | None:
     headings = sum(1 for b in doc.blocks if b.kind is BlockKind.HEADING)
     if len(tables) >= 2 and rows >= 10:
         return "tables"
-    if equations >= 3:
+    if equations >= 2:
         return "equations"
     return "general" if headings >= 5 else None
 
@@ -182,6 +187,19 @@ def reference(xml: bytes) -> tuple[list[str], Counter[str]]:
     return words(body), numeric_tokens(body)
 
 
+def full_numbers(blocks: Sequence[Block]) -> Counter[str]:
+    """Every number anywhere in the article: text, captions, table cells, references."""
+    found: Counter[str] = Counter()
+    for block in blocks:
+        found += numeric_tokens(block.text)
+        rows = block.attributes.get("rows")
+        if isinstance(rows, list):
+            for row in rows:
+                for cell in row:
+                    found += numeric_tokens(str(cell))
+    return found
+
+
 def structure(xml: bytes) -> dict[str, object]:
     """What the reference says about headings, table rows and formulas, to score structure with."""
     doc = JatsExtractor().extract(xml, "application/xml")
@@ -193,6 +211,7 @@ def structure(xml: bytes) -> dict[str, object]:
     return {
         "headings": [words(b.text) for b in doc.blocks if b.kind is BlockKind.HEADING and b.text],
         "rows": [[words(c) for c in row if words(c)] for row in rows],
+        "full_numbers": full_numbers(doc.blocks),
         "equation_numbers": sum(
             (numeric_tokens(b.text) for b in doc.blocks if b.kind is BlockKind.EQUATION), Counter()
         ),
@@ -354,7 +373,11 @@ def _measure_isolated(
             "word_recall": round(found / max(len(truth_words), 1), 4),
             "order": round(order_score(truth_words, words(text)), 4),
             "number_recall": round(n_found / max(sum(truth_numbers.values()), 1), 4),
-            "number_precision": round(n_found / max(sum(got_numbers.values()), 1), 4),
+            "number_precision": round(
+                sum(min(n, ref["full_numbers"][t]) for t, n in got_numbers.items())  # type: ignore[index]
+                / max(sum(got_numbers.values()), 1),
+                4,
+            ),
             **{k: None if v is None else round(v, 4) for k, v in structure_scores(text, ref).items()},
         }
     )
@@ -388,6 +411,34 @@ def measure(
     return result
 
 
+def papers(client: object, directory: Path, count: int) -> Iterator[tuple[str, str, str, bytes, bytes]]:
+    """The papers to measure. With PDF_EVAL_DATASET set, a saved dataset (pairs of NAME.pdf and NAME.xml
+    with a licences.json), so every run measures the same papers. Otherwise a new stratified sample,
+    saved into DIR so it can be kept and reused."""
+    fixed = os.environ.get("PDF_EVAL_DATASET")
+    if fixed:
+        licences = json.loads((Path(fixed) / "licences.json").read_text())
+        for pdf_path in sorted(Path(fixed).glob("*.pdf")):
+            xml = pdf_path.with_suffix(".xml").read_bytes()
+            yield (
+                pdf_path.stem,
+                licences[pdf_path.stem],
+                classify(xml) or "general",
+                pdf_path.read_bytes(),
+                xml,
+            )
+        return
+    saved: dict[str, str] = {}
+    for meta, kind, xml in stratified(client, count):
+        pmcid = f"{meta['pmcid']}.{meta['version']}"
+        pdf = fetch(client, str(meta["pdf_url"]))
+        (directory / f"{pmcid}.pdf").write_bytes(pdf)
+        (directory / f"{pmcid}.xml").write_bytes(xml)
+        saved[pmcid] = str(meta["license_code"])
+        (directory / "licences.json").write_text(json.dumps(saved, indent=1))
+        yield pmcid, str(meta["license_code"]), kind, pdf, xml
+
+
 def main() -> None:
     directory, count = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 12
     if any(directory.iterdir()):
@@ -396,17 +447,11 @@ def main() -> None:
     chosen = os.environ.get("PDF_EVAL_ONLY", ",".join(CANDIDATES)).split(",")
     results: dict[str, list[dict[str, object]]] = {name: [] for name in chosen}
     documents = []
-    for meta, kind, xml in stratified(client, count):
-        pmcid = f"{meta['pmcid']}.{meta['version']}"
-        pdf = fetch(client, str(meta["pdf_url"]))
-        (directory / f"{pmcid}.pdf").write_bytes(pdf)
-        (directory / f"{pmcid}.xml").write_bytes(xml)
+    for pmcid, licence, kind, pdf, xml in papers(client, directory, count):
         truth_words, truth_numbers = reference(xml)
         if len(truth_words) < 500:
             continue  # too short to say anything
-        documents.append(
-            {"id": pmcid, "kind": kind, "licence": meta["license_code"], "reference_words": len(truth_words)}
-        )
+        documents.append({"id": pmcid, "kind": kind, "licence": licence, "reference_words": len(truth_words)})
         ref = structure(xml)
         for name in chosen:
             results[name].append({"id": pmcid, **measure(name, pdf, truth_words, truth_numbers, ref)})
