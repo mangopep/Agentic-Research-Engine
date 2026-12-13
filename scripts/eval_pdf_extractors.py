@@ -200,6 +200,11 @@ def full_numbers(blocks: Sequence[Block]) -> Counter[str]:
     return found
 
 
+def table_words(text: str) -> list[str]:
+    """Words for comparing table cells: letters and digits only, so `P-value` and `p value` agree."""
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).lower())
+
+
 def structure(xml: bytes) -> dict[str, object]:
     """What the reference says about headings, table rows and formulas, to score structure with."""
     doc = JatsExtractor().extract(xml, "application/xml")
@@ -210,7 +215,7 @@ def structure(xml: bytes) -> dict[str, object]:
             rows += [[str(c) for c in row] for row in table if len(row) >= 2]
     return {
         "headings": [words(b.text) for b in doc.blocks if b.kind is BlockKind.HEADING and b.text],
-        "rows": [[words(c) for c in row if words(c)] for row in rows],
+        "rows": [r for r in ([table_words(c) for c in row if table_words(c)] for row in rows) if len(r) >= 2],
         "full_numbers": full_numbers(doc.blocks),
         "equation_numbers": sum(
             (numeric_tokens(b.text) for b in doc.blocks if b.kind is BlockKind.EQUATION), Counter()
@@ -227,6 +232,25 @@ def _find(haystack: list[str], needle: list[str], start: int = 0) -> int:
     return -1
 
 
+def _row_intact(got: list[str], row: list[list[str]]) -> bool:
+    """The row's cells appear in order and close together. The first cell can match many places in a
+    paper (the word "number" does), so every occurrence is tried as the start, not only the first."""
+    length = sum(len(cell) for cell in row)
+    room = length + 2 + length // 5
+    start = 0
+    while (end := _find(got, row[0], start)) >= 0:
+        at = end
+        for cell in row[1:]:
+            hit = _find(got, cell, at)
+            if hit < 0 or hit - (end - len(row[0])) > room:
+                break
+            at = hit
+        else:
+            return True
+        start = end - len(row[0]) + 1
+    return False
+
+
 def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float | None]:
     got = words(text)
     headings: list[list[str]] = ref["headings"]  # type: ignore[assignment]
@@ -240,22 +264,11 @@ def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float | Non
             in_order += 1
             cursor = after
     rows: list[list[list[str]]] = ref["rows"]  # type: ignore[assignment]
+    table_got = table_words(text)
+    table_present = Counter(table_got)
     cell_words = Counter(w for row in rows for cell in row for w in cell)
-    present = Counter(got)
-    cells_found = sum(min(n, present[w]) for w, n in cell_words.items())
-    intact = 0
-    for row in rows:
-        flat_length = sum(len(cell) for cell in row)
-        at, first, ok = 0, -1, True
-        for cell in row:
-            hit = _find(got, cell, at)
-            if hit < 0:
-                ok = False
-                break
-            first = hit - len(cell) if first < 0 else first
-            at = hit
-        # Its cells must also sit together: a row read down its columns spreads over other rows.
-        intact += ok and at - first <= flat_length + 2 + flat_length // 5
+    cells_found = sum(min(n, table_present[w]) for w, n in cell_words.items())
+    intact = sum(_row_intact(table_got, row) for row in rows)
     wanted: Counter[str] = ref["equation_numbers"]  # type: ignore[assignment]
     numbers = numeric_tokens(text)
     cell_total, equation_total = sum(cell_words.values()), sum(wanted.values())
