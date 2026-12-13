@@ -4,7 +4,7 @@ from collections import Counter
 
 import pytest
 
-from eval_pdf_extractors import _rss_mib, measure
+from eval_pdf_extractors import TARGETS, _rss_mib, measure, structure_scores, words
 
 
 @pytest.mark.parametrize(
@@ -16,6 +16,39 @@ def test_ru_maxrss_is_converted_from_bytes_or_kib_to_mib(max_rss: int, platform:
 
 
 def test_a_parser_failure_is_returned_from_the_isolated_process() -> None:
-    result = measure("pypdf", b"not a PDF", [], Counter())
+    result = measure("pypdf", b"not a PDF", [], Counter(), {})
 
     assert set(result) == {"failed"}
+
+
+REFERENCE = {
+    "headings": [words("Introduction"), words("Materials and methods"), words("Results")],
+    "rows": [[words("Dose"), words("5 mg"), words("12.4")], [words("Placebo"), words("0 mg"), words("3.1")]],
+    "equation_numbers": Counter({"0.05": 1, "2": 1}),
+}
+GOOD = """Introduction text. Materials and methods follow.
+Dose 5 mg 12.4
+Placebo 0 mg 3.1
+Results. The p value was 0.05 and k = 2."""
+
+
+def test_structure_scores_are_full_for_text_that_keeps_the_structure() -> None:
+    scores = structure_scores(GOOD, REFERENCE)
+    assert all(scores[name] == 1.0 for name in scores), scores
+
+
+def test_a_table_read_down_its_columns_fails_row_integrity_but_keeps_its_cells() -> None:
+    columns = "Introduction Materials and methods Results Dose Placebo 5 mg 0 mg 12.4 3.1 0.05 2"
+    scores = structure_scores(columns, REFERENCE)
+    assert scores["table_cell_recall"] == 1.0
+    assert scores["table_row_integrity"] < TARGETS["table_row_integrity"]
+
+
+def test_headings_out_of_order_lose_order_but_not_recall() -> None:
+    scores = structure_scores("Results text. Materials and methods. Introduction.", REFERENCE)
+    assert scores["heading_recall"] == 1.0
+    assert scores["heading_order"] < 1.0
+
+
+def test_missing_formula_numbers_are_counted() -> None:
+    assert structure_scores("Introduction", REFERENCE)["equation_number_recall"] == 0.0

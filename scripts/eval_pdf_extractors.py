@@ -13,6 +13,13 @@ and the worst over documents are reported separately, never averaged into one sc
 * number recall >= 0.97: the share of the reference's numeric tokens found, with sign and separators
 * number precision >= 0.97: the share of numeric tokens in the PDF text that the reference has
   (extra numbers are page numbers and headers, so this is reported, and gates only with a margin)
+* heading recall >= 0.90 and heading order >= 0.90: the reference's section headings found in the
+  text, and found in the reference's order
+* table cell recall >= 0.90: the share of the reference's table-cell words found in the text
+* table row integrity >= 0.80: the share of reference rows (two or more cells) whose cells all
+  appear, in order, within a window the length of the row. This is what flattening a table into
+  scrambled columns breaks
+* equation number recall >= 0.80: the share of the numbers inside display formulas that are found
 * time: at most 3 s per page; peak memory growth at most 512 MiB
 
 Candidates are installed only for this run (`uv run --no-project --with ...`), so none becomes a
@@ -32,6 +39,7 @@ import hashlib
 import io
 import json
 import multiprocessing
+import os
 import re
 import resource
 import statistics
@@ -51,7 +59,11 @@ from rag_engine.adapters.jats import JatsExtractor
 from rag_engine.engine.core.extraction import BlockKind, numeric_tokens
 
 BUCKET = "pmc-oa-opendata"
-TARGETS = {"word_recall": 0.95, "order": 0.90, "number_recall": 0.97, "number_precision": 0.97}
+TARGETS = {
+    "word_recall": 0.95, "order": 0.90, "number_recall": 0.97, "number_precision": 0.97,
+    "heading_recall": 0.90, "heading_order": 0.90, "table_cell_recall": 0.90,
+    "table_row_integrity": 0.80, "equation_number_recall": 0.80,
+}  # fmt: skip
 MAX_SECONDS_PER_PAGE, MAX_GROWTH_MIB = 3.0, 512
 MAX_EXTRACT_SECONDS = 300
 LICENCES = {"CC0", "CC BY"}  # the permissive ones the rights policy prefers
@@ -107,6 +119,73 @@ def reference(xml: bytes) -> tuple[list[str], Counter[str]]:
     return words(body), numeric_tokens(body)
 
 
+def structure(xml: bytes) -> dict[str, object]:
+    """What the reference says about headings, table rows and formulas, to score structure with."""
+    doc = JatsExtractor().extract(xml, "application/xml")
+    rows: list[list[str]] = []
+    for b in doc.blocks:
+        table = b.attributes.get("rows")
+        if b.kind is BlockKind.TABLE and isinstance(table, list):
+            rows += [[str(c) for c in row] for row in table if len(row) >= 2]
+    return {
+        "headings": [words(b.text) for b in doc.blocks if b.kind is BlockKind.HEADING and b.text],
+        "rows": [[words(c) for c in row if words(c)] for row in rows],
+        "equation_numbers": sum(
+            (numeric_tokens(b.text) for b in doc.blocks if b.kind is BlockKind.EQUATION), Counter()
+        ),
+    }
+
+
+def _find(haystack: list[str], needle: list[str], start: int = 0) -> int:
+    """Index just after the first in-order occurrence of the needle's words at or after `start`, or -1."""
+    n = len(needle)
+    for i in range(start, len(haystack) - n + 1):
+        if haystack[i : i + n] == needle:
+            return i + n
+    return -1
+
+
+def structure_scores(text: str, ref: dict[str, object]) -> dict[str, float]:
+    got = words(text)
+    headings: list[list[str]] = ref["headings"]  # type: ignore[assignment]
+    found = in_order = 0
+    cursor = 0
+    for heading in headings:
+        if _find(got, heading) >= 0:
+            found += 1
+        after = _find(got, heading, cursor)
+        if after >= 0:
+            in_order += 1
+            cursor = after
+    rows: list[list[list[str]]] = ref["rows"]  # type: ignore[assignment]
+    cell_words = Counter(w for row in rows for cell in row for w in cell)
+    present = Counter(got)
+    cells_found = sum(min(n, present[w]) for w, n in cell_words.items())
+    intact = 0
+    for row in rows:
+        flat_length = sum(len(cell) for cell in row)
+        at, first, ok = 0, -1, True
+        for cell in row:
+            hit = _find(got, cell, at)
+            if hit < 0:
+                ok = False
+                break
+            first = hit - len(cell) if first < 0 else first
+            at = hit
+        # Its cells must also sit together: a row read down its columns spreads over other rows.
+        intact += ok and at - first <= flat_length + 2 + flat_length // 5
+    wanted: Counter[str] = ref["equation_numbers"]  # type: ignore[assignment]
+    numbers = numeric_tokens(text)
+    return {
+        "heading_recall": found / max(len(headings), 1),
+        "heading_order": in_order / max(len(headings), 1),
+        "table_cell_recall": cells_found / max(sum(cell_words.values()), 1),
+        "table_row_integrity": intact / max(len(rows), 1),
+        "equation_number_recall": sum(min(n, numbers[t]) for t, n in wanted.items())
+        / max(sum(wanted.values()), 1),
+    }
+
+
 def pdfminer_text(pdf: bytes) -> tuple[str, int]:
     from pdfminer.high_level import extract_pages, extract_text
 
@@ -128,7 +207,39 @@ def pdfplumber_text(pdf: bytes) -> tuple[str, int]:
         return "\n".join(page.extract_text() or "" for page in document.pages), len(document.pages)
 
 
-CANDIDATES = {"pdfminer.six": pdfminer_text, "pypdf": pypdf_text, "pdfplumber": pdfplumber_text}
+def docling_text(pdf: bytes) -> tuple[str, int]:
+    """Docling (MIT) reading the PDF with its layout and table models, as Markdown."""
+    from docling.datamodel.base_models import DocumentStream
+    from docling.document_converter import DocumentConverter
+
+    result = DocumentConverter().convert(DocumentStream(name="d.pdf", stream=io.BytesIO(pdf)))
+    return result.document.export_to_markdown(), len(result.document.pages)
+
+
+def ocr_text(pdf: bytes) -> tuple[str, int]:
+    """Every page drawn as an image (pypdfium2) and read by Tesseract: what a scanned page would get."""
+    import subprocess
+
+    import pypdfium2
+
+    document = pypdfium2.PdfDocument(pdf)
+    out = []
+    for page in document:
+        image = page.render(scale=300 / 72).to_pil()
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        done = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "eng"],  # noqa: S607
+            input=buffer.getvalue(), capture_output=True, check=True, timeout=120,
+        )  # fmt: skip
+        out.append(done.stdout.decode(errors="replace"))
+    return "\n".join(out), len(document)
+
+
+CANDIDATES = {
+    "pdfminer.six": pdfminer_text, "pypdf": pypdf_text, "pdfplumber": pdfplumber_text,
+    "docling": docling_text, "tesseract-ocr": ocr_text,
+}  # fmt: skip
 
 
 def order_score(truth: list[str], got: list[str]) -> float:
@@ -146,7 +257,12 @@ def _rss_mib(max_rss: int, platform: str = sys.platform) -> float:
 
 
 def _measure_isolated(
-    connection: Connection, name: str, pdf: bytes, truth_words: list[str], truth_numbers: Counter[str]
+    connection: Connection,
+    name: str,
+    pdf: bytes,
+    truth_words: list[str],
+    truth_numbers: Counter[str],
+    ref: dict[str, object],
 ) -> None:
     """Run one untrusted parser in a fresh process so its peak RSS is independent of other runs."""
     started = time.perf_counter()
@@ -173,15 +289,20 @@ def _measure_isolated(
             "order": round(order_score(truth_words, words(text)), 4),
             "number_recall": round(n_found / max(sum(truth_numbers.values()), 1), 4),
             "number_precision": round(n_found / max(sum(got_numbers.values()), 1), 4),
+            **{k: round(v, 4) for k, v in structure_scores(text, ref).items()},
         }
     )
     connection.close()
 
 
-def measure(name: str, pdf: bytes, truth_words: list[str], truth_numbers: Counter[str]) -> dict[str, object]:
+def measure(
+    name: str, pdf: bytes, truth_words: list[str], truth_numbers: Counter[str], ref: dict[str, object]
+) -> dict[str, object]:
     context = multiprocessing.get_context("spawn")
     receive, send = context.Pipe(duplex=False)
-    process = context.Process(target=_measure_isolated, args=(send, name, pdf, truth_words, truth_numbers))
+    process = context.Process(
+        target=_measure_isolated, args=(send, name, pdf, truth_words, truth_numbers, ref)
+    )
     process.start()
     send.close()
     process.join(MAX_EXTRACT_SECONDS)
@@ -206,7 +327,8 @@ def main() -> None:
     if any(directory.iterdir()):
         raise SystemExit("DIR must be empty")
     client = s3()
-    results: dict[str, list[dict[str, object]]] = {name: [] for name in CANDIDATES}
+    chosen = os.environ.get("PDF_EVAL_ONLY", ",".join(CANDIDATES)).split(",")
+    results: dict[str, list[dict[str, object]]] = {name: [] for name in chosen}
     documents = []
     for meta in sample(client, count):
         pmcid = f"{meta['pmcid']}.{meta['version']}"
@@ -217,8 +339,9 @@ def main() -> None:
         if len(truth_words) < 500:
             continue  # too short to say anything
         documents.append({"id": pmcid, "licence": meta["license_code"], "reference_words": len(truth_words)})
-        for name in CANDIDATES:
-            results[name].append({"id": pmcid, **measure(name, pdf, truth_words, truth_numbers)})
+        ref = structure(xml)
+        for name in chosen:
+            results[name].append({"id": pmcid, **measure(name, pdf, truth_words, truth_numbers, ref)})
     summary: dict[str, object] = {}
     for name, rows in results.items():
         ok = [r for r in rows if "failed" not in r]
