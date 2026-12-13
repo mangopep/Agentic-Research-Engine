@@ -157,8 +157,9 @@ services:
       retries: 3
       start_period: 10s
 
-  worker:
+  worker: # publishes the operations and dependency metrics the alerts read; part of the airflow profile for that
     <<: *app
+    profiles: [app, airflow]
     command: [python, -m, rag_engine.apps.worker, --secrets-dir, /run/secrets]
     environment:
       <<: *app-environment
