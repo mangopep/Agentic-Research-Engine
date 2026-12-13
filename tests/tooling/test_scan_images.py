@@ -8,7 +8,12 @@ DIGEST = "@sha256:" + "a" * 64
 def test_finds_every_pinned_image_in_the_compose_file() -> None:
     compose = (scan_images.ROOT / "compose.yaml").read_text()
     names = [image.split(":")[0] for image in scan_images.pinned_images(compose)]
-    assert names == ["otel/opentelemetry-collector", "prom/prometheus", "grafana/grafana"]
+    assert names == [
+        "otel/opentelemetry-collector",
+        "prom/prometheus",
+        "prom/alertmanager",
+        "grafana/grafana",
+    ]
 
 
 def test_accepted_findings_apply_only_to_their_own_image(tmp_path: Path) -> None:
