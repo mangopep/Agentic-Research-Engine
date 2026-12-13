@@ -209,6 +209,21 @@ services:
     restart: "no"
     secrets: [rag_database_password, objectstore_ca]
 
+  process: # chunks and embeds stored documents, and puts failed ones back. Needs an Ollama server
+    <<: *app
+    profiles: [maintenance]
+    entrypoint: [python, -m, rag_engine.apps.process, --secrets-dir, /run/secrets] # arguments given to `run` are added
+    environment:
+      <<: *maintenance-environment
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434}
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+    networks: [default, storage]
+    restart: "no"
+    secrets: [rag_database_password, objectstore_ca]
+
   backup: # export and verify with read-only keys
     <<: *app
     profiles: [maintenance]
@@ -303,6 +318,7 @@ services:
   airflow-scheduler: # schedules, and runs the tasks itself (LocalExecutor): the only one with application keys
     <<: *airflow-service
     command: [airflow, scheduler]
+    extra_hosts: ["host.docker.internal:host-gateway"] # Ollama on the host
     environment:
       <<: *airflow-environment
       RAG_DATABASE_HOST: postgres
@@ -311,6 +327,8 @@ services:
       RAG_S3_GROUP_KEYS_DIR: /run/groups
       RAG_ARXIV_ARRANGEMENT: ${RAG_ARXIV_ARRANGEMENT:-} # empty until an arrangement with arXiv is recorded
       RAG_OTLP_ENDPOINT: ${RAG_OTLP_ENDPOINT:-}
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-} # empty: the processing task is skipped. http://host.docker.internal:11434 for Ollama on this machine
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
     volumes:
       - airflow-logs:/opt/airflow/logs
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
