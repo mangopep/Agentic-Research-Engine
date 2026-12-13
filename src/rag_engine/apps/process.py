@@ -116,6 +116,8 @@ async def build(settings: Settings) -> Services | None:
 async def run(services: Services, arguments: argparse.Namespace) -> int:
     collection = await services.documents.ensure_collection(arguments.collection)
     await services.documents.trust_group(collection)  # refuse early if the collection has no group
+    for document_id, version_id in await services.documents.unactivated_versions(collection):
+        await services.documents.activate(document_id, version_id)  # a crash, or a newest version that failed
     made = 0
     while True:
         batch = await services.documents.pending_versions(collection, ENQUEUE_BATCH)

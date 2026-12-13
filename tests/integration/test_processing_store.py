@@ -15,6 +15,7 @@ Run with `make test-stack`.
 """
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -227,5 +228,53 @@ def test_only_versions_with_content_and_no_chunks_of_live_documents_are_pending(
         later = await documents.register_version(pending(collection, "later", "7"))
         assert await documents.pending_versions(collection, 100) == [later.version_id]
         assert await documents.pending_versions(collection, 0) == []
+
+    run(connection, scenario)
+
+
+def test_a_failed_newest_version_does_not_hide_a_ready_one_nor_replace_what_is_shown(
+    connection: dict[str, Any],
+) -> None:
+    """Found on a real article: v1 was ready, v2 (an empty stub) was registered and failed, and v1 was never
+    shown because a newer version existed."""
+
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"proc-{uuid4()}")
+
+        def version(digit: str, revision: str) -> NewVersion:
+            return NewVersion(
+                collection, "test", "paper", digit * 64, "pending", "pending", datetime.now(UTC),
+                object_key=f"{collection}/{digit * 64}", size_bytes=10, source_revision=revision,
+            )  # fmt: skip
+
+        v1 = await documents.register_version(version("a", "v1"))
+        v2 = await documents.register_version(version("b", "v2"))  # newer, and still pending
+        await documents.save_processed(
+            v1.version_id, chunks(), model=MODEL, parser_version="p", chunker_version="c"
+        )
+        assert not await documents.activate(
+            v1.document_id, v1.version_id
+        )  # a pending newer one may still be shown
+        await documents.fail_version(v2.version_id, "quarantined: no body text")
+        assert await documents.unactivated_versions(collection) == [(v1.document_id, v1.version_id)]
+        assert await documents.activate(
+            v1.document_id, v1.version_id
+        )  # the newest is failed: show the ready one
+        assert await documents.unactivated_versions(collection) == []
+
+        # With something shown, a failed newest version never replaces it, and an older ready one cannot either.
+        v3 = await documents.register_version(version("c", "v3"))
+        await documents.save_processed(
+            v3.version_id, chunks(), model=MODEL, parser_version="p", chunker_version="c"
+        )
+        assert await documents.activate(v3.document_id, v3.version_id)  # v3 is now the latest and ready
+        v4 = await documents.register_version(version("d", "v4"))
+        await documents.fail_version(v4.version_id, "quarantined: no body text")
+        assert not await documents.activate(v1.document_id, v1.version_id)  # v1 must not replace v3
+        async with database.transaction() as connection:
+            active = await connection.fetchval(
+                "SELECT active_version_id FROM documents WHERE id = $1", v1.document_id
+            )
+        assert active == v3.version_id
 
     run(connection, scenario)
