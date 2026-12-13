@@ -66,13 +66,20 @@ TARGETS = {
 }  # fmt: skip
 MAX_SECONDS_PER_PAGE, MAX_GROWTH_MIB = 3.0, 512
 MAX_EXTRACT_SECONDS = 300
+MAX_EXAMINED = 400  # candidates read while sampling; a sample that cannot be filled by then is reported short
 LICENCES = {"CC0", "CC BY"}  # the permissive ones the rights policy prefers
 WORD = re.compile(r"[^\W_]+(?:[-'\u2019][^\W_]+)*", re.UNICODE)
 PREFIXES = ("PMC95", "PMC96", "PMC97", "PMC98")  # recent, so modern two-column layouts
 
 
 def s3() -> object:
-    return boto3.client("s3", region_name="us-east-1", config=Config(signature_version=UNSIGNED))
+    return boto3.client(
+        "s3",
+        region_name="us-east-1",
+        config=Config(
+            signature_version=UNSIGNED, connect_timeout=10, read_timeout=60, retries={"max_attempts": 3}
+        ),
+    )
 
 
 def sample(client: object, count: int) -> list[dict[str, object]]:
@@ -120,6 +127,7 @@ def stratified(client: object, count: int) -> list[tuple[dict[str, object], str,
     quota["general"] = count - quota["tables"] - quota["equations"]
     picked: list[tuple[dict[str, object], str, bytes]] = []
     seen: set[str] = set()
+    examined = 0
     for prefix in PREFIXES:
         page = client.list_objects_v2(Bucket=BUCKET, Prefix=f"metadata/{prefix}", MaxKeys=1000)  # type: ignore[attr-defined]
         for item in page.get("Contents", [])[::3]:
@@ -135,6 +143,15 @@ def stratified(client: object, count: int) -> list[tuple[dict[str, object], str,
                 and meta["pmcid"] not in seen
             ):
                 continue
+            examined += 1
+            if examined % 20 == 0:
+                print(
+                    f"sampling: examined {examined}, picked {len(picked)}, wanted left {quota}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            if examined > MAX_EXAMINED:
+                return picked
             xml = fetch(client, str(meta["xml_url"]))
             kind = classify(xml)
             if kind and quota[kind] > 0:
