@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     # A commercial deployment also needs the commercial right for everything it ingests.
     commercial_deployment: bool = False
     otlp_endpoint: str | None = Field(default=None, pattern=r"^(https?://[^\s@]+)?$")
+    # The Ollama server that makes embeddings. Without it the processing stage does not run. The prefixes
+    # are the model's own convention (nomic-embed-text wants these two); other models want none.
+    ollama_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
+    embedding_model: str = Field(default="nomic-embed-text", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
+    embedding_document_prefix: str = Field(default="search_document: ", max_length=64)
+    embedding_query_prefix: str = Field(default="search_query: ", max_length=64)
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 
