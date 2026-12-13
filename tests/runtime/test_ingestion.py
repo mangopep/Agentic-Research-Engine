@@ -340,6 +340,13 @@ def test_only_what_time_can_fix_is_retried_and_rate_limits_set_the_wait(
     assert failure_for(error) == (retry, delay)
 
 
+def test_waits_grow_with_attempts_and_a_job_outlasts_about_an_hour_of_outage() -> None:
+    error = DependencyUnavailableError("down")
+    waits = [failure_for(error, attempt)[1] for attempt in range(1, 8)]
+    assert waits == [30.0, 120.0, 480.0, 1800.0, 1800.0, 1800.0, 1800.0]
+    assert sum(waits[:4]) >= 40 * 60  # the four waits a job of five attempts spends before it is dead
+
+
 class Queue:
     def __init__(self, job_: Job | None) -> None:
         self.job = job_
