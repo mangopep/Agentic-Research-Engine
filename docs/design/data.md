@@ -23,7 +23,7 @@ erDiagram
 
 | Operation | One transaction does | Protection |
 |---|---|---|
-| Register a version | Upsert document and version; mark it latest unless a later reading exists | Unique keys; the document row is locked; `observed_at` order |
+| Register a version | Upsert document and version; mark it latest unless a later reading exists, or unless its source revision (`v2`) is lower than the latest one's | Unique keys; the document row is locked; `observed_at` order, and revision numbers compared as numbers when both can be |
 | Save chunks | Replace chunks, mark the version ready | Version row lock; ready versions never change |
 | Activate | Switch the active version | Refused if a newer version was registered |
 | Claim a job | Take one runnable job with a lease | `FOR UPDATE SKIP LOCKED` |
