@@ -38,6 +38,7 @@ SET state = 'running', attempts = attempts + 1, lease_token = gen_random_uuid(),
 WHERE id = (
     SELECT id FROM jobs
     WHERE kind = ANY($1::text[])
+      AND ($3::jsonb IS NULL OR payload @> $3::jsonb)
       AND ((state = 'queued' AND run_after <= now())
         OR (state = 'running' AND lease_expires_at <= now() AND attempts < max_attempts))
     ORDER BY run_after, created_at
@@ -105,10 +106,16 @@ class JobQueue:
             raise ConflictError("this idempotency key was used for a different request")
         return existing["id"], False
 
-    async def claim(self, kinds: Sequence[str], lease_seconds: float) -> Job | None:
+    async def claim(
+        self, kinds: Sequence[str], lease_seconds: float, match: Mapping[str, Any] | None = None
+    ) -> Job | None:
+        """The next due job of one of these kinds. `match` limits it to jobs whose payload contains
+        these fields: a worker for one source and collection must never take another's jobs."""
         async with self._database.transaction() as connection:
             await connection.execute(_BURY_EXHAUSTED)
-            row = await connection.fetchrow(_CLAIM, list(kinds), lease_seconds)
+            row = await connection.fetchrow(
+                _CLAIM, list(kinds), lease_seconds, dict(match) if match else None
+            )
         return Job(**dict(row)) if row else None
 
     async def renew(self, job: Job, lease_seconds: float) -> None:

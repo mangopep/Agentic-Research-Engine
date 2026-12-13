@@ -10,10 +10,10 @@ with a reason, never as a success: a document is not ingested until it is stored
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from rag_engine.engine.core.documents import NewVersion, RegisteredVersion
@@ -165,7 +165,9 @@ class IngestionHandler:
 
 
 class Queue(Protocol):
-    async def claim(self, kinds: list[str], lease_seconds: float) -> Job | None: ...
+    async def claim(
+        self, kinds: list[str], lease_seconds: float, match: Mapping[str, Any] | None = None
+    ) -> Job | None: ...
 
     async def succeed(self, job: Job) -> None: ...
 
@@ -192,10 +194,14 @@ def failure_for(error: EngineError, attempts: int = 1) -> tuple[bool, float]:
 
 
 async def process_one(
-    queue: Queue, handler: IngestionHandler, kinds: list[str], lease_seconds: float = 300
+    queue: Queue,
+    handler: IngestionHandler,
+    kinds: list[str],
+    lease_seconds: float = 300,
+    match: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Claim one job, run it and record how it ended. Returns the outcome, or None if none was due."""
-    job = await queue.claim(kinds, lease_seconds)
+    job = await queue.claim(kinds, lease_seconds, match)
     if job is None:
         return None
     try:

@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -352,7 +352,10 @@ class Queue:
         self.job = job_
         self.result: Any = None
 
-    async def claim(self, kinds: list[str], lease_seconds: float) -> Job | None:
+    async def claim(
+        self, kinds: list[str], lease_seconds: float, match: Mapping[str, Any] | None = None
+    ) -> Job | None:
+        self.match = match
         return self.job
 
     async def succeed(self, job_: Job) -> None:
