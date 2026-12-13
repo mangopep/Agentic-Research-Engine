@@ -245,7 +245,9 @@ def test_a_chunk_the_model_refuses_fails_the_whole_version_and_saves_nothing() -
     h, _ = handler(content, records, provider=PickyProvider(model()))
     assert run(h) is Outcome.REJECTED
     assert not records.saved  # never ready with part of its text missing
-    assert "embedding refused 1 chunk(s)" in records.failed[0] and "ordinals" in records.failed[0]
+    # The overlap repeats a few sentences, so a refused sentence can sit in two neighbouring chunks.
+    assert "embedding refused" in records.failed[0] and "(rejected)" in records.failed[0]
+    assert "ordinals [" in records.failed[0] and "nothing was saved" in records.failed[0]
 
 
 def test_a_model_server_that_is_down_is_retryable_and_leaves_the_version_untouched() -> None:
