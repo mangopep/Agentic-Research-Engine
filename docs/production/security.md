@@ -103,7 +103,7 @@ These remain in the newest upstream releases, in components built into their bin
 | Image | Findings | Exposure here |
 |---|---|---|
 | Jaeger | GHSA-vf52-ppm4-c35w: memory exhaustion before authentication in the gRPC receiver | No fixed Jaeger release exists yet. Jaeger runs only with the opt-in `traces` profile, on a network shared with the collector alone, so the application and database containers cannot reach it. The receiver port is not published to the host and memory is limited to 512 MiB. A compromised collector or the host could still reach it. Impact: loss of traces |
-| Jaeger, Prometheus, Grafana | CVE-2026-78661: denial of service parsing crafted HTML | These services are not given untrusted HTML to parse |
+| Jaeger, Prometheus, Alertmanager, Grafana | CVE-2026-78661: denial of service parsing crafted HTML | These services are not given untrusted HTML to parse. Alertmanager (v0.35.1, the newest release, has no fixed version yet) only receives alerts from this project's own Prometheus, its port is on loopback only, and by default it sends nothing |
 | Grafana | CVE-2026-78667, CVE-2026-78669, CVE-2026-97031: denial of service in HTTP and TLS handling | The web port is published on loopback only, without TLS |
 | Grafana | CVE-2026-111943: certificate verification flaw. CVE-2026-137181: authorization flaw in bundled OpenFGA | The only data source is local Prometheus over HTTP, and the only account is the administrator |
 | Grafana | CVE-2026-21728, CVE-2026-28377: flaws in bundled Tempo code | No Tempo server or data source is configured |
