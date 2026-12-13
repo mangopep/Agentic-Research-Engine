@@ -219,6 +219,13 @@ def test_only_versions_with_content_and_no_chunks_of_live_documents_are_pending(
         await documents.delete(deleted.document_id)
         await documents.register_version(pending(elsewhere, "other", "6"))
         assert await documents.pending_versions(collection, 100) == [waiting.version_id]
+        # One that already has a job is not listed again, so a long list of waiting jobs cannot hide the rest.
+        await jobs.enqueue(
+            PROCESS_KIND, f"process:{waiting.version_id}", {"version_id": str(waiting.version_id)}, 5
+        )
+        assert await documents.pending_versions(collection, 100) == []
+        later = await documents.register_version(pending(collection, "later", "7"))
+        assert await documents.pending_versions(collection, 100) == [later.version_id]
         assert await documents.pending_versions(collection, 0) == []
 
     run(connection, scenario)

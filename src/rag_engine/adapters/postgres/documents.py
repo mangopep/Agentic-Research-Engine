@@ -427,7 +427,11 @@ class DocumentStore:
             rows = await connection.fetch(
                 "SELECT v.id FROM document_versions v JOIN documents d ON d.id = v.document_id "
                 "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.status = 'pending' "
-                "AND v.object_key IS NOT NULL ORDER BY v.created_at, v.id LIMIT $2",
+                "AND v.object_key IS NOT NULL "
+                # One that already has a job is waiting for it, or was put back with its job reset.
+                "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'process' "
+                "AND j.idempotency_key = 'process:' || v.id::text) "
+                "ORDER BY v.created_at, v.id LIMIT $2",
                 collection_id,
                 limit,
             )
