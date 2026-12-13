@@ -170,6 +170,24 @@ A collection can be given a byte limit. Alerts: `StorageQuotaHigh` (a collection
 
 What the figure means: bytes of each distinct stored object, counted once, for live documents. Versions saved before quotas existed show size 0 until the next reconciliation reads their real size from the store, so usage can be under-counted until then. This is **not** the store's own disk or volume use; that is [storage capacity](#storage-capacity).
 
+## Processing: failed versions
+
+A version is `failed` when its document could not be turned into chunks and vectors: the extractor refused it, or the embedding model refused a chunk. Nothing of it is searchable, and nothing is half saved.
+
+1. List them: `SELECT d.external_id, v.failure FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE v.status = 'failed' ORDER BY v.created_at DESC LIMIT 50;`
+2. `quarantined: ...` carries the extractor's reasons (encrypted, no text, too many unreadable pages, garbled text, a number that changed). If the file is bad, leave it. If the extractor is wrong, fix it, and then:
+3. `embedding refused ...` names the ordinals. The usual cause is a chunk the model counts as longer than our estimate. Use a model with a longer context, or a smaller `max_tokens` in the chunking settings.
+4. Put them back, with who and why in the audit: `docker compose --profile app run --rm process requeue-failed --collection NAME --failure-prefix quarantined --actor YOUR_NAME --reason "why"`, then run `process run` again.
+
+## Embedding server not answering
+
+The processing jobs retry on their own: 30 seconds, 2 minutes, 8 minutes, then every 30 minutes, for about 40 minutes in all. If the server is back by then, nothing needs doing.
+
+1. Is it running? `curl http://127.0.0.1:11434/api/version`. On the Mac, `ollama serve`.
+2. Is the model there? `ollama list` must show the model in `RAG_EMBEDDING_MODEL`. `ollama pull nomic-embed-text` otherwise.
+3. From a container the address is `http://host.docker.internal:11434`. If `RAG_OLLAMA_URL` is empty, the `process` task is skipped, not failed.
+4. Jobs that used up their attempts are dead and raise the dead-job alert: [recover them](#ingestion-jobs-exhausted) with `ingest requeue-dead` (use `--source`, and `--error-prefix dependency-unavailable`).
+
 ## Stored object missing
 
 A document is recorded but its content is gone. Reconciliation reports the collection and keys in its log.
