@@ -28,6 +28,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from opentelemetry import trace
+
 from rag_engine.adapters.arxiv.client import ArxivClient, ClientConfig
 from rag_engine.adapters.arxiv.source import ArxivConfig, ArxivSource
 from rag_engine.adapters.pmc.source import PmcConfig, PmcSource
@@ -153,9 +155,11 @@ async def work(services: Services, arguments: argparse.Namespace) -> int:
     # refused as invalid and is then dead for good.
     mine = {"source": services.source.name, "collection_id": str(collection_id)}
     while done < arguments.max_jobs and time.monotonic() < deadline:
-        outcome = await process_one(
-            services.queue, services.handler, [INGEST_KIND], arguments.lease_seconds, mine
-        )
+        with services.instruments.span("rag.ingest.job") as span:
+            outcome = await process_one(
+                services.queue, services.handler, [INGEST_KIND], arguments.lease_seconds, mine
+            )
+            span.set_attribute("rag.outcome", outcome or "none-due")
         if outcome is None:
             break
         done += 1
@@ -362,6 +366,22 @@ async def run(settings: Settings, arguments: argparse.Namespace) -> int:
     if services is None:
         return 1
     try:
+        # One trace per command. Storage and source spans nest under it, and the correlation id the
+        # scheduler passed in is on it, so a task's trace can be found from the Airflow run.
+        with services.instruments.span(f"rag.ingest.{arguments.command}") as span:
+            span.set_attribute("rag.source", arguments.source)
+            span.set_attribute("rag.collection", arguments.collection)
+            code = await _guarded(services, arguments)
+            span.set_attribute("rag.exit_code", code)
+            if code == 1:
+                span.set_status(trace.StatusCode.ERROR)
+            return code
+    finally:
+        await services.close()
+
+
+async def _guarded(services: Services, arguments: argparse.Namespace) -> int:
+    try:
         return await COMMANDS[arguments.command](services, arguments)
     except ConflictError as error:
         log.warning("another run holds it", extra={"reason": error.detail})
@@ -369,8 +389,6 @@ async def run(settings: Settings, arguments: argparse.Namespace) -> int:
     except EngineError as error:
         log.error("failed", extra={"reason": error.detail})
         return 1
-    finally:
-        await services.close()
 
 
 def parse(argv: list[str] | None = None) -> argparse.Namespace:

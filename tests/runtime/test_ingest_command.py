@@ -10,6 +10,7 @@ import pytest
 
 from rag_engine.apps import ingest
 from rag_engine.apps.config import Settings
+from rag_engine.apps.telemetry import Telemetry
 from rag_engine.engine.core.errors import ConflictError, DependencyUnavailableError
 from rag_engine.engine.core.rights import EvidenceStatus, LicenceEvidence, Use
 from rag_engine.engine.services.rights import Revalidation
@@ -140,10 +141,19 @@ class _Documents:
         return COLLECTION
 
 
-def _services() -> Any:
+def _services(instruments: Telemetry | None = None) -> Any:
     source = type("Source", (), {"name": "pmc"})()
     return type(
-        "S", (), {"queue": object(), "handler": object(), "documents": _Documents(), "source": source}
+        "S",
+        (),
+        {
+            "queue": object(),
+            "handler": object(),
+            "documents": _Documents(),
+            "source": source,
+            "instruments": instruments or Telemetry(),
+            "close": staticmethod(_none),
+        },
     )()
 
 
@@ -192,11 +202,8 @@ def test_work_respects_its_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_run_that_meets_another_holding_the_checkpoint_asks_to_be_tried_later(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class Closing:
-        async def close(self) -> None: ...
-
-    async def build(settings: Settings, arguments: argparse.Namespace) -> Closing:
-        return Closing()
+    async def build(settings: Settings, arguments: argparse.Namespace) -> Any:
+        return _services()
 
     async def busy(services: object, arguments: argparse.Namespace) -> int:
         raise ConflictError("another discovery moved the checkpoint first")
@@ -211,3 +218,39 @@ def test_a_run_that_meets_another_holding_the_checkpoint_asks_to_be_tried_later(
     assert asyncio.run(ingest.run(settings, parsed)) == 3
     monkeypatch.setitem(ingest.COMMANDS, "discover", broken)
     assert asyncio.run(ingest.run(settings, parsed)) == 1
+
+
+def test_a_command_is_one_trace_with_a_span_per_job_and_its_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    tracers = TracerProvider()
+    tracers.add_span_processor(SimpleSpanProcessor(exporter))
+    instruments = Telemetry(tracers, MeterProvider())
+    due = iter(["stored", "metadata-only", "failed:dependency-unavailable"])
+
+    async def fake(
+        queue: object, handler: object, kinds: list[str], lease: float, match: object = None
+    ) -> str | None:
+        return next(due, None)
+
+    async def build(settings: Settings, arguments: argparse.Namespace) -> Any:
+        return _services(instruments)
+
+    monkeypatch.setattr(ingest, "process_one", fake)
+    monkeypatch.setattr(ingest, "build", build)
+    code = asyncio.run(ingest.run(Settings(environment="test"), args("--max-jobs", "10")))
+    assert code == 0
+    spans = exporter.get_finished_spans()
+    root = next(s for s in spans if s.name == "rag.ingest.work")
+    jobs = [s for s in spans if s.name == "rag.ingest.job"]
+    assert [s.attributes["rag.outcome"] for s in jobs if s.attributes] == [
+        "stored", "metadata-only", "failed:dependency-unavailable", "none-due",
+    ]  # fmt: skip
+    assert {s.context.trace_id for s in spans} == {root.context.trace_id}  # one trace
+    assert all(s.parent is not None and s.parent.span_id == root.context.span_id for s in jobs)
+    assert root.attributes is not None
+    assert (root.attributes["rag.source"], root.attributes["rag.exit_code"]) == ("pmc", 0)
