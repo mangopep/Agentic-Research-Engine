@@ -60,6 +60,8 @@ UPDATE documents SET latest_version_id = $2, latest_observed_at = $3
 WHERE id = $1 AND (latest_observed_at IS NULL OR latest_observed_at <= $3)
 """
 
+_FORCE_LATEST = "UPDATE documents SET latest_version_id = $2, latest_observed_at = $3 WHERE id = $1"
+
 # A source's own revision label, such as v2. Numbers are compared as numbers, so v10 is after v9.
 _REVISION = re.compile(r"^v(\d+)$")
 
@@ -309,9 +311,12 @@ class DocumentStore:
                 document["id"],
             )
             new_number, current_number = revision_number(version.source_revision), revision_number(current)
-            older = new_number is not None and current_number is not None and new_number < current_number
-            if not older:
+            if new_number is None or current_number is None or new_number == current_number:
                 await connection.execute(_SET_LATEST, document["id"], row["id"], version.observed_at)
+            elif new_number > current_number:
+                # A higher revision wins whenever it is read, which also repairs a document that an
+                # older revision, read later, had taken over. A lower one changes nothing.
+                await connection.execute(_FORCE_LATEST, document["id"], row["id"], version.observed_at)
         return RegisteredVersion(document["id"], row["id"], row["status"] == "ready")
 
     async def save_chunks(self, version_id: UUID, chunks: Sequence[Chunk]) -> None:
