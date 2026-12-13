@@ -255,3 +255,25 @@ def test_a_page_whose_digits_were_glyph_names_is_repaired_and_flagged() -> None:
     assert "0.05" in text and "n = 12" in text and ".tnum" not in text
     assert "glyph-names-repaired:4" in doc.quality.flags  # type: ignore[attr-defined]
     assert not doc.quality.quarantine  # type: ignore[attr-defined]
+
+
+def test_words_split_by_a_hyphen_at_a_line_end_are_joined_and_nothing_else_is() -> None:
+    from rag_engine.adapters.pdf import join_split_words
+
+    assert join_split_words("hydrophobic interac-\ntions between") == "hydrophobic interactions between"
+    assert join_split_words("range 10-\n12 mg") == "range 10-\n12 mg"  # a digit follows: not a split word
+    assert join_split_words("see Fig.-\nA") == "see Fig.-\nA"  # an uppercase letter follows
+    assert join_split_words("dose -\nresponse") == "dose -\nresponse"  # a spaced dash is not a split word
+    assert join_split_words("end-\n") == "end-\n"  # nothing follows
+
+
+def test_a_split_word_is_joined_in_the_blocks_and_the_numbers_still_agree() -> None:
+    lines = [
+        *prose(),
+        (10.0, False, "The binding was seen in the interac-"),
+        (10.0, False, "tions at 12.5 and 3.4"),
+    ]
+    doc = extract(make_pdf([lines]))
+    text = "\n".join(b.text for b in doc.blocks)  # type: ignore[attr-defined]
+    assert "interactions at 12.5 and 3.4" in text
+    assert not doc.quality.quarantine  # type: ignore[attr-defined]

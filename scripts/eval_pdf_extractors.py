@@ -134,8 +134,9 @@ def stratified(client: object, count: int) -> list[tuple[dict[str, object], str,
     quota["general"] = count - quota["tables"] - quota["equations"]
     picked: list[tuple[dict[str, object], str, bytes]] = []
     seen: set[str] = set()
-    for used in Path(os.environ.get("PDF_EVAL_EXCLUDE", "/nonexistent")).glob("*.pdf"):
-        seen.add(used.stem.split(".")[0])  # papers already in another dataset are never taken again
+    for folder in os.environ.get("PDF_EVAL_EXCLUDE", "/nonexistent").split(":"):
+        for used in Path(folder).glob("*.pdf"):
+            seen.add(used.stem.split(".")[0])  # papers already in another dataset are never taken again
     examined = 0
     for prefix in PREFIXES:
         page = client.list_objects_v2(Bucket=BUCKET, Prefix=f"metadata/{prefix}", MaxKeys=1000)  # type: ignore[attr-defined]
