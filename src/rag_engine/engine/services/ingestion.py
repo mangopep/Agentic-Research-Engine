@@ -193,9 +193,15 @@ def failure_for(error: EngineError, attempts: int = 1) -> tuple[bool, float]:
     return error.retryable, wait
 
 
+class JobHandler(Protocol):
+    """Anything that does one job and says how it ended, as one of a fixed set of names."""
+
+    async def handle(self, job: Job) -> StrEnum: ...
+
+
 async def process_one(
     queue: Queue,
-    handler: IngestionHandler,
+    handler: JobHandler,
     kinds: list[str],
     lease_seconds: float = 300,
     match: Mapping[str, Any] | None = None,

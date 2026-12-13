@@ -70,6 +70,10 @@ class Telemetry:
         self._embed_texts = meter.create_counter("rag.embedding.texts")
         self._embed_tokens = meter.create_counter("rag.embedding.tokens")  # as the model's tokenizer counts
         self._embed_skipped = meter.create_counter("rag.embedding.skipped")
+        self._process_jobs = meter.create_counter("rag.processing.jobs")
+        self._process_seconds = meter.create_histogram(
+            "rag.processing.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
         self._chunk_documents = meter.create_counter("rag.chunking.documents")
         self._chunk_seconds = meter.create_histogram(
             "rag.chunking.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
@@ -191,6 +195,11 @@ class Telemetry:
         if outcome == "ok":
             self._embed_texts.add(texts, {"model": model, "kind": kind})
             self._embed_tokens.add(tokens, {"model": model})
+
+    def processing_job(self, outcome: str, seconds: float) -> None:
+        """One version processed. `outcome` is a fixed set (see `Outcome`), plus `retry` and `error`."""
+        self._process_jobs.add(1, {"outcome": outcome})
+        self._process_seconds.record(seconds, {"outcome": outcome})
 
     def embedding_skipped(self, model: str, code: str, count: int) -> None:
         if count:
