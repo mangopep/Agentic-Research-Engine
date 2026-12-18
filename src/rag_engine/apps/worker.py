@@ -59,10 +59,13 @@ async def run(
     healthy: bool | None = None
     try:
         while not stop.is_set():
+            # The reports read the database and report on their own, so they come first and go on while a
+            # dependency is down or hanging: a backup that failed because the object store was stopped must
+            # be reported then, not after a slow check has timed out.
+            if report:
+                await _try(report)
             # Every dependency is checked, so each one's up/down figure is current even when an earlier one
-            # is down. The reports read the database and report on their own, so they go on while a
-            # dependency is down: a backup that failed because the object store was stopped must be
-            # reported then, not after.
+            # is down.
             unavailable: list[DependencyUnavailableError] = []
             for dependency in dependencies:
                 try:
@@ -77,8 +80,6 @@ async def run(
                 if healthy is not True:
                     log.info("ready")
                 healthy = True
-            if report:
-                await _try(report)
             beat(heartbeat, healthy)
             try:
                 async with asyncio.timeout(interval):
