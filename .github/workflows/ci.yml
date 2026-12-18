@@ -70,10 +70,24 @@ jobs:
         if: matrix.runner == 'ubuntu-24.04'
         run: make diagrams
 
+      - name: Audit the diagram tooling's dependencies
+        if: matrix.runner == 'ubuntu-24.04'
+        run: make audit-node # high and critical advisories fail; lower ones are listed in the log
+
       - name: Run all gates
         env:
           RANGE: ${{ steps.commits.outputs.range }}
         run: make check RANGE="$RANGE"
+
+      - name: Summarise test coverage
+        if: matrix.runner == 'ubuntu-24.04' && !cancelled()
+        run: |
+          # A report for the reader, from the run above; there is no minimum yet.
+          {
+            echo "### Test coverage (tests without Docker or network)"
+            echo
+            make --no-print-directory coverage-summary || echo "No coverage data: the tests did not run."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   container:
     name: container (${{ matrix.runner }})
