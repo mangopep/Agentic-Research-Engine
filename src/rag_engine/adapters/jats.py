@@ -9,6 +9,7 @@ to text is `normalise_text`, and a check proves no number, sign or unit differs 
 """
 
 import hashlib
+import re
 from collections.abc import Callable
 from xml.etree import ElementTree as StdElementTree
 from xml.etree.ElementTree import Element
@@ -53,9 +54,38 @@ def _local(element: Element) -> str:
     return element.tag.rsplit("}", 1)[-1]
 
 
+_LATEX_BODY = re.compile(r"\\begin\{document\}(.*?)\\end\{document\}", re.DOTALL)
+
+
+def _latex_formula(source: str) -> str:
+    """The formula of a TeX block. PubMed Central wraps each one in a page set-up (`\\documentclass`,
+    `\\usepackage`, ...) that is not part of the formula and would read as words in the text."""
+    found = _LATEX_BODY.search(source)
+    return (found.group(1) if found else source).strip().strip("$").strip()
+
+
+def _plain(element: Element) -> str:
+    """The text under an element, in order, without the second copy of a formula.
+
+    JATS gives an inline formula as `<alternatives>` holding its MathML, its TeX and a picture. Reading all
+    of it twice puts the TeX set-up lines and the formula, twice, into the text. One copy is kept: the MathML
+    when there is one, else the TeX."""
+    name = _local(element)
+    if name == "alternatives":
+        children = list(element)
+        chosen = next((c for c in children if _local(c) == "math"), None)
+        chosen = (
+            chosen if chosen is not None else next((c for c in children if _local(c) == "tex-math"), None)
+        )
+        return _plain(chosen) if chosen is not None else ""
+    if name == "tex-math":
+        return _latex_formula("".join(element.itertext()))
+    return (element.text or "") + "".join(_plain(c) + (c.tail or "") for c in element)
+
+
 def _text(element: Element) -> str:
     """All the text under an element, in order. Inline math keeps its text; nothing is dropped."""
-    return normalise_text("".join(element.itertext()))
+    return normalise_text(_plain(element))
 
 
 def _children(element: Element, name: str) -> list[Element]:
@@ -63,7 +93,7 @@ def _children(element: Element, name: str) -> list[Element]:
 
 
 def _raw_text(element: Element | None) -> str:
-    return "".join(element.itertext()) if element is not None else ""
+    return _plain(element) if element is not None else ""
 
 
 def _first(element: Element, path: list[str]) -> Element | None:
@@ -81,7 +111,7 @@ def _has_cells(block: Block) -> bool:
 
 class JatsExtractor:
     name = "jats"
-    version = "1"
+    version = "2"  # 2: a formula is read once, without its TeX page set-up
 
     def extract(self, content: bytes, media_type: str) -> ExtractedDocument:
         if media_type.split(";")[0].strip().lower() not in MEDIA_TYPES:
@@ -129,7 +159,7 @@ class JatsExtractor:
             blocks.append(Block(kind, text, path, SourceSpan("jats", locator), 1.0, attrs))
             # The numbers of exactly the source text this block was made from, to be compared later
             # with the numbers in what was kept.
-            for piece in raw if raw is not None else ["".join(element.itertext())]:
+            for piece in raw if raw is not None else [_plain(element)]:
                 for token, count in numeric_tokens(piece).items():
                     raw_numbers[token] = raw_numbers.get(token, 0) + count
 
@@ -174,7 +204,7 @@ class JatsExtractor:
                     _text(citation),
                     ("references",),
                     f"/article/back/ref-list/ref[{number}]",
-                    raw=["".join(citation.itertext())],
+                    raw=[_plain(citation)],
                     ids=ids,
                 )
         return self._finish(digest, blocks, raw_numbers, metadata)
@@ -208,9 +238,9 @@ class JatsExtractor:
                     for row in child.iter()
                     if _local(row) == "tr"
                 ]
-                raw = ["".join(x.itertext()) for x in (caption, label) if x is not None]
+                raw = [_plain(x) for x in (caption, label) if x is not None]
                 raw += [
-                    "".join(cell.itertext())
+                    _plain(cell)
                     for row in child.iter()
                     if _local(row) == "tr"
                     for cell in row
@@ -252,7 +282,7 @@ class JatsExtractor:
                     tex or _text(child),
                     path,
                     here,
-                    raw=["".join(e.itertext()) for e in source],
+                    raw=[_plain(e) for e in source],
                     tex=tex,
                     mathml=mathml,
                 )
