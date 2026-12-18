@@ -179,6 +179,15 @@ A version is `failed` when its document could not be turned into chunks and vect
 3. `embedding refused ...` names the ordinals. The usual cause is a chunk the model counts as longer than our estimate. Use a model with a longer context, or a smaller `max_tokens` in the chunking settings.
 4. Put them back, with who and why in the audit: `docker compose --profile app run --rm process requeue-failed --collection NAME --failure-prefix quarantined --actor YOUR_NAME --reason "why"`, then run `process run` again.
 
+## Processing: documents made by older code
+
+When the extractor or the chunker is changed so that its output changes (the extractor's version number goes up), what was processed before still carries the old text. Documents made before the formula fix, for example, held TeX set-up lines in some paragraphs.
+
+1. See what is out of date, by the code that made it: `docker compose --profile app run --rm process reprocess --collection NAME --dry-run`. It changes nothing.
+2. Redo them: the same command without `--dry-run`. Each document's stored bytes are stored again as a new version and processed. **The old version stays the one that is shown, and keeps its chunks, until the new one is ready.** If the new one fails, the old one keeps showing. A document with a newer revision is left to that revision.
+3. A second run finds nothing to do. Old versions are kept as history; they are not shown or searched.
+4. A version that failed (`quarantined: ...`) is not tried again until [an operator puts it back](#processing-failed-versions).
+
 ## Embedding server not answering
 
 The processing jobs retry on their own: 30 seconds, 2 minutes, 8 minutes, then every 30 minutes, for about 40 minutes in all. If the server is back by then, nothing needs doing.
