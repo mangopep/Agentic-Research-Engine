@@ -18,6 +18,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DUMP, MANIFEST, OBJECTS = "database.dump", "manifest.json", "objects"
+# Tables whose rows are only ever added, so the number in a restored database lies between the number counted
+# just before the dump and the number counted just after it.
+COUNTED = (
+    "collections", "documents", "document_versions", "chunks", "chunk_embeddings", "document_rights",
+    "admin_audit", "backup_runs",
+)  # fmt: skip
 
 
 class BackupError(Exception):
@@ -56,21 +62,40 @@ class Stack:
         return self.run(*psql, stdout=subprocess.PIPE).stdout.decode().strip()
 
 
+def row_counts(stack: Stack) -> dict[str, int]:
+    # The names are the constants above, never input.
+    union = " UNION ALL ".join(f"SELECT '{name}', count(*) FROM {name}" for name in COUNTED)  # noqa: S608
+    counts = {}
+    for line in stack.query(union).splitlines():
+        name, _, number = line.partition("|")
+        counts[name] = int(number)
+    return counts
+
+
 def backup(stack: Stack, directory: Path) -> dict[str, object]:
     directory = directory.resolve()
     directory.mkdir(mode=0o700, parents=True)  # never into an existing backup
     started = datetime.now(UTC)
+    rows_before = row_counts(stack)
+    groups = sorted(filter(None, stack.query("SELECT DISTINCT trust_group FROM collections").splitlines()))
+    revision = stack.query("SELECT version_num FROM alembic_version")
     with (directory / DUMP).open("wb") as dump:
         stack.run("exec", "-T", "postgres", "pg_dump", "-U", "rag", "-Fc", "rag", stdout=dump)
     (directory / OBJECTS).mkdir(mode=0o700)
     stack.objects("export", directory / OBJECTS)
     files = [path for path in (directory / OBJECTS).glob("*/*") if not path.name.startswith(".")]
+    rows_after = row_counts(stack)
     manifest = {
         "started_at": started.isoformat(),  # the point the database can be recovered to
         "finished_at": datetime.now(UTC).isoformat(),
         "database_sha256": hashlib.sha256((directory / DUMP).read_bytes()).hexdigest(),
         "objects": len(files),
         "object_bytes": sum(path.stat().st_size for path in files),
+        "dump_bytes": (directory / DUMP).stat().st_size,
+        "schema_revision": revision,
+        "trust_groups": groups,  # a restore needs a key for each of them
+        "rows_before": rows_before,
+        "rows_after": rows_after,
     }
     (directory / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
@@ -92,6 +117,11 @@ def restore(stack: Stack, directory: Path) -> None:
             "--clean", "--if-exists", "--exit-on-error", "--single-transaction", stdin=dump,
         )  # fmt: skip
     stack.objects("import", directory / OBJECTS)
+    # A run that was going when the dump was taken is in the restored ledger as running, and is not alive.
+    stack.query(
+        "UPDATE backup_runs SET state = 'interrupted', finished_at = now(), "
+        "error = 'it was running when the backup was taken' WHERE state = 'running'"
+    )
 
 
 def main(argv: list[str]) -> int:

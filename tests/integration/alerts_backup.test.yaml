@@ -1,28 +1,84 @@
-# promtool unit test of the backup alerts. Run by test_backup_alerts.py against the real rules.
+# promtool unit test of the backup alerts, against the real rules file. Run by test_alert_rules.py.
+# Series are those the worker exports from the backup ledger in the database.
 rule_files: [/t/alerts.yaml]
 evaluation_interval: 1m
 tests:
-  - interval: 1m
+  - name: a failed latest run, an overdue success, a stalled run and an unverified backup
+    interval: 1m
     input_series:
-      # last success at t=0 (value 0 here means 1970; time() is the evaluation time, so use a fixed small epoch)
-      - series: 'rag_backup_last_success_timestamp_seconds'
-        values: "0+0x2000"
-      - series: 'rag_backup_last_run_success'
-        values: "1 1 0 0 0 0"
+      - series: 'rag_backup_last_success_timestamp_seconds{kind="backup"}'
+        values: "100000+0x4000"
+      - series: 'rag_backup_last_run{kind="backup", state="succeeded"}'
+        values: "1 1 0x40"
+      - series: 'rag_backup_last_run{kind="backup", state="failed"}'
+        values: "0 0 1x40"
+      - series: 'rag_backup_running_heartbeat_age_seconds{kind="backup"}'
+        values: "0x5 8000x40"
+      - series: 'rag_backup_last_verified{kind="backup"}'
+        values: "1x3 0x40"
     alert_rule_test:
       - {eval_time: 1m, alertname: BackupFailed, exp_alerts: []}
       - eval_time: 4m
         alertname: BackupFailed
         exp_alerts:
-          - exp_labels: {severity: critical}
+          - exp_labels: {severity: critical, kind: backup, state: failed}
             exp_annotations:
-              summary: The latest scheduled backup failed
+              summary: The latest scheduled backup failed or was interrupted
               runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - {eval_time: 6m, alertname: BackupNotVerified, exp_alerts: []}
+      - eval_time: 12m
+        alertname: BackupNotVerified
+        exp_alerts:
+          - exp_labels: {severity: critical, kind: backup}
+            exp_annotations:
+              summary: The latest successful backup was not verified against its manifest
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - eval_time: 12m
+        alertname: BackupStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, kind: backup}
+            exp_annotations:
+              summary: A backup is marked running but has not reported for two hours
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      # success at 100000 s: overdue once time() passes 193600 s, which is 3227 minutes
       - {eval_time: 1m, alertname: BackupOverdue, exp_alerts: []}
-      - eval_time: 1563m
+      - {eval_time: 1000m, alertname: BackupOverdue, exp_alerts: []}
+      - eval_time: 3300m
         alertname: BackupOverdue
         exp_alerts:
-          - exp_labels: {severity: critical}
+          - exp_labels: {severity: critical, kind: backup}
             exp_annotations:
               summary: No backup has succeeded for more than 26 hours
               runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+  - name: a stack that never took a backup, and a restore drill that never ran
+    interval: 1m
+    input_series:
+      - series: 'rag_backup_last_success_timestamp_seconds{kind="backup"}'
+        values: "0+0x2000"
+      - series: 'rag_backup_last_success_timestamp_seconds{kind="restore-drill"}'
+        values: "0+0x2000"
+      - series: 'rag_backup_last_run{kind="restore-drill", state="failed"}'
+        values: "0x120 1x2000"
+    alert_rule_test:
+      - {eval_time: 600m, alertname: BackupNeverSucceeded, exp_alerts: []}
+      - eval_time: 1680m
+        alertname: BackupNeverSucceeded
+        exp_alerts:
+          - exp_labels: {severity: warning, kind: backup}
+            exp_annotations:
+              summary: No backup has ever succeeded on this stack
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - eval_time: 300m
+        alertname: RestoreDrillFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, kind: restore-drill, state: failed}
+            exp_annotations:
+              summary: The latest restore drill failed, so the backups are not known to be restorable
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#restore-drill
+      - eval_time: 180m
+        alertname: RestoreDrillOverdue
+        exp_alerts:
+          - exp_labels: {severity: warning, kind: restore-drill}
+            exp_annotations:
+              summary: No restore drill has succeeded for 35 days
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#restore-drill

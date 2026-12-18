@@ -16,6 +16,7 @@ from pathlib import Path
 
 from rag_engine.adapters.postgres import DocumentStore
 from rag_engine.adapters.postgres.backfill import BackfillStore
+from rag_engine.adapters.postgres.backup_runs import BackupRuns
 from rag_engine.adapters.postgres.operations import OperationsStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.storage import GroupStores, ObservedStore
@@ -121,6 +122,13 @@ def backfill_report(store: BackfillStore, instruments: telemetry.Telemetry) -> C
     return report
 
 
+def backup_report(runs: BackupRuns, instruments: telemetry.Telemetry) -> Callable[[], Awaitable[None]]:
+    async def report() -> None:
+        instruments.backups(await runs.snapshot())
+
+    return report
+
+
 def together(*reports: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
     """Run each report even if an earlier one fails."""
 
@@ -164,6 +172,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     reports = [
         operations_report(OperationsStore(database), instruments),
         backfill_report(BackfillStore(database), instruments),
+        backup_report(BackupRuns(database), instruments),
         quota_report(documents, instruments),  # from the database alone, so it needs no object store
     ]
     if stores := GroupStores.from_settings(

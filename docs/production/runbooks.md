@@ -267,23 +267,39 @@ If a restore fails, fix the cause and run it again against an empty database; co
 
 ## Scheduled backups
 
-`scripts/scheduled_backup.py ROOT` makes `ROOT/backup-<UTC time>`, checks the dump and every object against the manifest, then removes the oldest backups beyond `--keep` (default 7). A failed run removes its own partial directory and leaves older backups alone. It writes `ROOT/status.json` and `ROOT/backup.prom`, and with `--pushgateway http://127.0.0.1:9091` it also sends the result to the monitoring stack.
+`scripts/scheduled_backup.py ROOT` makes `ROOT/backup-<UTC time>`, checks the dump and every object against the manifest, then removes the oldest backups beyond `--keep` (default 7). A failed run removes its own partial directory and leaves older backups alone.
 
 ```cron
-15 2 * * *  cd /path/to/repo && python3 scripts/scheduled_backup.py /safe/place --pushgateway http://127.0.0.1:9091
+15 2 * * *  cd /path/to/repo && uv run python scripts/scheduled_backup.py /safe/place
 ```
 
-It exits 0 when a backup succeeded, 1 when it failed and 3 when the previous run is still going. The check is not a restore: run the restore drill below from time to time.
+It exits 0 when a backup succeeded, 1 when it failed and 3 when the previous run is still going. It writes `ROOT/status.json`, and it records every run in the stack's database (the `backup_runs` table), so nothing has to be running when the backup does and a restart of any process loses nothing. A run is written when it starts and its heartbeat is kept fresh while it works; the next run marks one that was killed as `interrupted`. The worker turns the table into metrics (`rag_backup_*`, one set for `backup` and one for `restore-drill`): the last success time, the latest state, size, object count, duration, whether it was verified, and the age of the heartbeat of a run still going. The check against the manifest is not a restore: run the restore drill below from time to time.
+
+If the database cannot be reached, the backup cannot be taken either: the run fails, `status.json` says why, and `BackupOverdue` fires when no backup has succeeded for 26 hours (while the worker cannot reach the database `DependencyDown` fires at once).
+
+| Alert | Means |
+|---|---|
+| `BackupFailed` | the latest run failed or was interrupted |
+| `BackupOverdue` | no backup has succeeded for more than 26 hours |
+| `BackupNeverSucceeded` | none has ever succeeded on this stack (after 26 hours) |
+| `BackupStalled` | a run is marked running but has not reported for two hours |
+| `BackupNotVerified` | the latest success was not checked against its manifest |
+| `RestoreDrillFailed`, `RestoreDrillOverdue` | see [restore drill](#restore-drill) |
 
 ## Backup failed or overdue
 
-The alerts `BackupFailed`, `BackupOverdue` (no success for 26 hours) or `BackupNeverReported` fired.
-
 1. Read `ROOT/status.json`: `error` has the last failure and `last_success_at` the last good backup. The older backups are untouched.
-2. Common causes: the stack was down (`dependency` errors from `pg_dump`), the disk is full, or the scheduler did not run. Fix that, then run the script by hand.
-3. If the pushgateway was down, `status.json` still tells the truth; the alert catches up at the next run.
+2. `SELECT kind, state, backup_name, started_at, finished_at, error FROM backup_runs ORDER BY started_at DESC LIMIT 10;` shows the history, including interrupted runs.
+3. Common causes: the stack was down (`dependency` errors from `pg_dump`), the object store was stopped, the disk is full, or the scheduler did not run. Fix that, then run the script by hand.
 4. Do not delete older backups by hand until a new one has succeeded.
-5. A run that was killed leaves a half-written directory without a manifest. The next run removes it before it starts. It is never counted as a backup.
+5. A run that was killed leaves a half-written directory without a manifest. The next run removes it before it starts, and records the dead run as `interrupted`. It is never counted as a backup.
+6. After a restore from backup, a run that was going when the dump was taken is recorded as interrupted by the restore itself; the next backup clears any alert it raised.
+
+## Restore drill
+
+`uv run python scripts/restore_drill.py ROOT` restores the newest backup into a separate, empty stack with its own volumes, ports and fresh secrets, so it cannot reach the real one, and checks it: the backup still matches its manifest; every object a document refers to is present and intact, read back with the read-only keys; the schema revision is the manifest's; each counted table holds between the rows counted just before and just after the dump; no ready version lacks chunks and no chunk lacks a vector; the store holds exactly the objects the manifest lists. It removes its volumes at the end and records the result in `backup_runs` as a `restore-drill`. Run it monthly and after changing the backup or storage layout.
+
+`RestoreDrillFailed` means the latest drill failed, so the backups are not known to be restorable: read its output, fix the cause (a missing key for a trust group, a damaged dump, a schema change that the restore does not handle) and run it again. `RestoreDrillOverdue` means none has succeeded for 35 days.
 
 ## Rights narrowed or document withdrawn
 

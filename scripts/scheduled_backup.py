@@ -1,35 +1,49 @@
-"""Take a backup on a schedule, check it, keep the newest few and report the outcome.
+"""Take a backup on a schedule, check it, keep the newest few and record the outcome in the database.
 
-    python scripts/scheduled_backup.py ROOT [--keep 7] [--pushgateway http://localhost:9091]
+    python scripts/scheduled_backup.py ROOT [--keep 7]
 
 Run it from cron or launchd once a day. Each run makes `ROOT/backup-<UTC time>` with
-`scripts/backup.py`, checks the result, and only then removes the oldest backups beyond `--keep`.
-A failed run leaves the older backups alone and removes its own partial directory. The outcome is
-written to `ROOT/status.json` and `ROOT/backup.prom` and, when asked, pushed to a Pushgateway, so
-Prometheus can alert when a backup failed or none has succeeded for 26 hours.
+`scripts/backup.py`, checks the result against its manifest, and only then removes the oldest backups
+beyond `--keep`. A failed run leaves the older backups alone and removes its own partial directory.
+
+The outcome goes to the `backup_runs` table of the stack's database (a row is written when the run
+starts and kept fresh while it works, so a killed run is found and recorded as interrupted by the next
+one). The worker exports it as metrics and Prometheus alerts on a failed, interrupted, stalled, unverified
+or overdue backup. Nothing has to be running when the backup does, and a restart of any process loses
+nothing. The outcome is also written to `ROOT/status.json`.
+
+If the database cannot be reached the backup cannot be taken either; the run fails, `status.json` says
+why, and the overdue alert fires when no backup has succeeded for 26 hours.
 
 Exit status: 0 backed up, 1 failed, 3 another run is still going.
 """
 
 import argparse
+import asyncio
+import contextlib
 import fcntl
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
+import threading
 import time
-import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Protocol
+from uuid import UUID
 
-from backup import DUMP, MANIFEST, OBJECTS, BackupError, Stack, backup
+from backup import DUMP, MANIFEST, OBJECTS, ROOT, BackupError, Stack, backup
+from rag_engine.adapters.postgres import Database
+from rag_engine.adapters.postgres.backup_runs import BackupRuns, Kind
 
 NAME = re.compile(r"^backup-\d{8}T\d{6}Z$")
 MINIMUM_KEEP = 2  # one good backup must always survive the one being written
-STATUS, METRICS, LOCK = "status.json", "backup.prom", ".lock"
-JOB = "rag_backup"
+STATUS, LOCK = "status.json", ".lock"
+HEARTBEAT_SECONDS = 60
 
 
 class BusyError(Exception):
@@ -81,30 +95,82 @@ def prune(root: Path, keep: int) -> list[str]:
     return removed
 
 
-def metrics_text(status: dict[str, object]) -> str:
-    lines = [
-        ("rag_backup_last_run_success", "1 if the latest backup run succeeded, else 0",
-         1 if status["last_run_ok"] else 0),
-        ("rag_backup_last_run_timestamp_seconds", "When the latest run finished",
-         status["last_run_at"]),
-        ("rag_backup_last_success_timestamp_seconds", "When a backup last succeeded",
-         status["last_success_at"]),
-        ("rag_backup_duration_seconds", "How long the latest run took", status["duration_seconds"]),
-        ("rag_backup_objects", "Objects in the newest good backup", status["objects"]),
-        ("rag_backup_bytes", "Object bytes in the newest good backup", status["object_bytes"]),
-        ("rag_backup_retained", "Complete backups kept", status["retained"]),
-    ]  # fmt: skip
-    out = []
-    for name, help_text, value in lines:
-        out += [f"# HELP {name} {help_text}", f"# TYPE {name} gauge", f"{name} {value}"]
-    return "\n".join(out) + "\n"
+class Ledger(Protocol):
+    """Where outcomes are recorded. Every call may raise; a run does not fail because of it."""
+
+    def start(self, kind: Kind, name: str) -> UUID: ...
+    def heartbeat(self, run_id: UUID) -> None: ...
+    def finish(
+        self,
+        run_id: UUID,
+        *,
+        ok: bool,
+        objects: int = 0,
+        object_bytes: int = 0,
+        dump_bytes: int = 0,
+        verified: bool = False,
+        error: str = "",
+    ) -> None: ...
 
 
-def push(url: str, body: str) -> None:
-    request = urllib.request.Request(  # noqa: S310  an address the operator chose
-        f"{url.rstrip('/')}/metrics/job/{JOB}", data=body.encode(), method="PUT"
-    )
-    urllib.request.urlopen(request, timeout=10).close()  # noqa: S310
+class PostgresLedger:
+    """The `backup_runs` table of the stack's database, reached on its published port. Each call opens a
+    short connection, so none is held for the length of a backup."""
+
+    def __init__(self, host: str = "127.0.0.1", port: int | None = None, secrets: Path | None = None) -> None:
+        self._host = host
+        self._port = port or int(os.environ.get("RAG_POSTGRES_PUBLISHED_PORT", "5432"))
+        directory = secrets or Path(os.environ.get("COMPOSE_SECRETS_DIR", ROOT / ".secrets"))
+        self._password = (directory / "rag_database_password").read_text()
+
+    def _call(self, work: Callable[[BackupRuns], object]) -> object:
+        async def go() -> object:
+            database = Database(
+                host=self._host,
+                port=self._port,
+                database="rag",
+                user="rag",
+                password=self._password,
+                timeout=10,
+            )
+            await database.open()
+            try:
+                return await work(BackupRuns(database))  # type: ignore[misc]
+            finally:
+                await database.close()
+
+        return asyncio.run(go())
+
+    def start(self, kind: Kind, name: str) -> UUID:
+        return self._call(lambda runs: runs.start(kind, name))  # type: ignore[return-value]
+
+    def heartbeat(self, run_id: UUID) -> None:
+        self._call(lambda runs: runs.heartbeat(run_id))
+
+    def finish(self, run_id: UUID, **outcome: object) -> None:
+        self._call(lambda runs: runs.finish(run_id, **outcome))  # type: ignore[arg-type]
+
+
+class Heartbeat:
+    """Keeps a run's heartbeat fresh while it works, so a run that died is told from one that is slow."""
+
+    def __init__(self, ledger: Ledger | None, run_id: UUID | None, every: float = HEARTBEAT_SECONDS) -> None:
+        self._ledger, self._run_id, self._every = ledger, run_id, every
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._beat, daemon=True)
+
+    def _beat(self) -> None:
+        while self._ledger and self._run_id and not self._stop.wait(self._every):
+            with contextlib.suppress(Exception):  # a missed beat is not worth ending the backup for
+                self._ledger.heartbeat(self._run_id)
+
+    def __enter__(self) -> "Heartbeat":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
 
 
 def run(
@@ -113,7 +179,8 @@ def run(
     *,
     take: Callable[[Path], dict[str, object]],
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
-    pushgateway: str | None = None,
+    ledger: Ledger | None = None,
+    heartbeat_seconds: float = HEARTBEAT_SECONDS,
 ) -> dict[str, object]:
     """One scheduled run. Raises `BusyError` if another is going; returns the status it recorded."""
     if keep < MINIMUM_KEEP:
@@ -128,15 +195,32 @@ def run(
         interrupted = remove_interrupted(root)
         started, clock = now(), time.monotonic()
         directory = root / f"backup-{started:%Y%m%dT%H%M%SZ}"
+        ledger_errors: list[str] = []
+
+        def record(work: Callable[[], object]) -> object:
+            if ledger is None:
+                return None
+            try:
+                return work()
+            except Exception as error:  # the ledger is a report, not a part of the backup
+                ledger_errors.append(f"{type(error).__name__}: {str(error)[:200]}")
+                return None
+
+        run_id = record(lambda: ledger.start("backup", directory.name) if ledger else None)
         error_text = None
         manifest: dict[str, object] = {}
+        dump_bytes = 0
         created = False
         try:
             if directory.exists():  # never remove a backup this run did not make
                 raise BackupError(f"{directory.name} already exists")
             created = True
-            take(directory)
-            manifest = verify(directory)
+            with Heartbeat(
+                ledger if run_id else None, run_id if isinstance(run_id, UUID) else None, heartbeat_seconds
+            ):
+                take(directory)
+                manifest = verify(directory)  # raises unless the dump and every object match the manifest
+            dump_bytes = (directory / DUMP).stat().st_size
             prune(root, keep)  # only after this one is known to be good
         except (BackupError, OSError, ValueError) as error:
             error_text = str(error)[-500:]
@@ -155,13 +239,21 @@ def run(
             "error": error_text,
             "removed_interrupted": interrupted,
         }
+        if isinstance(run_id, UUID):
+            record(
+                lambda: ledger.finish(  # type: ignore[union-attr]
+                    run_id,
+                    ok=ok,
+                    objects=int(manifest.get("objects", 0)),  # type: ignore[call-overload]
+                    object_bytes=int(manifest.get("object_bytes", 0)),  # type: ignore[call-overload]
+                    dump_bytes=dump_bytes,
+                    verified=ok,
+                    error=error_text or "",
+                )
+            )
+        if ledger_errors:
+            status["ledger_error"] = ledger_errors[-1]
         _write(root / STATUS, json.dumps(status, indent=2) + "\n")
-        _write(root / METRICS, metrics_text(status))
-        if pushgateway:
-            try:
-                push(pushgateway, metrics_text(status))
-            except OSError as error:  # the files above still tell the story
-                status["push_error"] = str(error)
         return status
 
 
@@ -182,14 +274,18 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("root", type=Path)
     parser.add_argument("--keep", type=int, default=7)
-    parser.add_argument("--pushgateway")
     arguments = parser.parse_args(argv)
+    try:
+        ledger: Ledger | None = PostgresLedger()
+    except OSError as error:  # no secrets file: the backup itself needs them, so this will fail below
+        print(f"scheduled-backup: no ledger: {error}", file=sys.stderr)
+        ledger = None
     try:
         status = run(
             arguments.root,
             arguments.keep,
             take=lambda directory: backup(Stack(), directory),
-            pushgateway=arguments.pushgateway,
+            ledger=ledger,
         )
     except BusyError:
         print("scheduled-backup: another run is still going", file=sys.stderr)
