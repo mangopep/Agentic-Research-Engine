@@ -59,19 +59,26 @@ async def run(
     healthy: bool | None = None
     try:
         while not stop.is_set():
-            try:
-                for dependency in dependencies:
+            # Every dependency is checked, so each one's up/down figure is current even when an earlier one
+            # is down. The reports read the database and report on their own, so they go on while a
+            # dependency is down: a backup that failed because the object store was stopped must be
+            # reported then, not after.
+            unavailable: list[DependencyUnavailableError] = []
+            for dependency in dependencies:
+                try:
                     await instruments.check(dependency)
-            except DependencyUnavailableError as error:
+                except DependencyUnavailableError as error:
+                    unavailable.append(error)
+            if unavailable:
                 if healthy is not False:  # log changes, not every attempt
-                    log.warning("waiting for a dependency", extra={"reason": error.detail})
+                    log.warning("waiting for a dependency", extra={"reason": unavailable[0].detail})
                 healthy = False
             else:
                 if healthy is not True:
                     log.info("ready")
                 healthy = True
-                if report:
-                    await _try(report)
+            if report:
+                await _try(report)
             beat(heartbeat, healthy)
             try:
                 async with asyncio.timeout(interval):
@@ -86,11 +93,19 @@ async def run(
         log.info("shutdown complete")
 
 
+_failing: dict[Callable[[], Awaitable[None]], str] = {}
+
+
 async def _try(report: Callable[[], Awaitable[None]]) -> None:
     try:
         await report()
     except Exception as error:  # reporting is best effort and must not stop the worker
-        log.warning("could not report", extra={"reason": type(error).__name__})
+        reason = type(error).__name__
+        if _failing.get(report) != reason:  # log a change, not every attempt
+            log.warning("could not report", extra={"reason": reason})
+        _failing[report] = reason
+    else:
+        _failing.pop(report, None)
 
 
 def reconciliation_report(
