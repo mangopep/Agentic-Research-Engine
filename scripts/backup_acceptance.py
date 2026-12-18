@@ -198,6 +198,8 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
         time.sleep(1.1)  # each backup is named by the second
         rig.run_scheduled(keep=2)
     checks["retention_keeps_two"] = len(rig.complete()) == 2 and not rig.partial()
+    last_good = json.loads((rig.backups / "status.json").read_text())["last_success_at"]
+    eventually(lambda: abs((value(success) or 0) - last_good) < 5, 90, "the latest success in Prometheus")
     before_failure = value(success)
 
     # 4. a failure, then recovery
@@ -219,28 +221,42 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
     checks["recovered_after_the_store_came_back"] = code == 0 and again["last_run_ok"] is True
     checks["success_moved_forward"] = (value(success) or 0) > (before_failure or 0)
 
-    # 5. a run killed in the middle
+    # 5. a run killed in the middle. The store is paused so that the export hangs and the run stays running.
     time.sleep(1.1)
+    rig.stack.run("pause", "objectstore")
     process = rig.scheduled(keep=2, start_new_session=True)
-    eventually(
-        lambda: rig.sql("SELECT count(*) FROM backup_runs WHERE state = 'running'") == "1",
-        60,
-        "a running row",
-    )
+    deadline = time.monotonic() + 60
+    while rig.sql("SELECT count(*) FROM backup_runs WHERE state = 'running'") != "1":
+        if time.monotonic() > deadline:
+            raise AssertionError("no running row appeared")
+        time.sleep(0.3)
     running_seen = eventually(
         lambda: value('rag_backup_last_run{kind="backup",state="running"}') == 1.0,
-        60,
+        90,
         "running in Prometheus",
     )
+    time.sleep(8)  # the dump is taken and the export is stuck: the run is half written
+    half_written = rig.partial()
+    heartbeat_age = value('rag_backup_running_heartbeat_age_seconds{kind="backup"}')
     os.killpg(process.pid, signal.SIGKILL)
     process.communicate()
+    stray = subprocess.run(  # noqa: S603  fixed command
+        ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}",  # noqa: S607
+         "--filter", "label=com.docker.compose.oneoff=True"],
+        capture_output=True, text=True, check=False,
+    ).stdout.split()  # fmt: skip
+    for container in stray:  # the killed run's container, which nothing owns now
+        subprocess.run(["docker", "rm", "-f", container], check=False, capture_output=True)  # noqa: S603, S607
+    rig.stack.run("unpause", "objectstore")
     time.sleep(1.1)
     checks["running_run_reported"] = bool(running_seen)
-    checks["killed_run_left_a_partial_directory_or_nothing"] = True  # either is handled by the next run
+    checks["killed_run_left_a_half_written_directory"] = half_written != []
+    checks["heartbeat_was_fresh_while_it_ran"] = heartbeat_age is not None and heartbeat_age < 130
     code, after_kill = rig.run_scheduled(keep=2)
     log["after_kill"] = {k: after_kill.get(k) for k in ("last_run_ok", "removed_interrupted")}
     interrupted = rig.sql("SELECT count(*) FROM backup_runs WHERE state = 'interrupted'")
     checks["killed_run_found_as_interrupted"] = code == 0 and int(interrupted) >= 1
+    checks["half_written_directory_removed_by_the_next_run"] = bool(after_kill.get("removed_interrupted"))
     checks["no_partial_backup_remains"] = not rig.partial() and len(rig.complete()) == 2
 
     # 6. restarts
