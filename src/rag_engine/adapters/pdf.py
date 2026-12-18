@@ -76,6 +76,8 @@ _SENTENCE_END = re.compile(r"[;,]$|-$")
 _PROSE = re.compile(r"[.!?]\s+[A-Za-z]|\(\d{1,3}(?:[,\u2013-]\d{1,3})*\)|\b(?:e\.g\.|i\.e\.|et al\.?)")
 
 OCR_MIN_CONFIDENCE = 0.60  # a page Tesseract itself is this unsure of is not indexed: it counts as unreadable
+OCR_MIN_NUMBER_CONFIDENCE = 0.70  # the same for the words that hold digits, which matter most in a paper
+MIN_NUMBERS_TO_JUDGE = 5  # fewer numeric words than this say too little about a page's numbers
 OCR_MAX_CONFIDENCE = 0.85  # a block read from an image is never as sure as one read from a text layer
 
 
@@ -85,6 +87,10 @@ class OcrPage:
 
     text: str
     confidence: float
+    number_confidence: float | None = (
+        None  # the mean over the words that hold digits; None when there are none
+    )
+    number_words: int = 0
 
 
 OcrFunction = Callable[
@@ -128,6 +134,7 @@ def parse_tesseract_tsv(tsv: str) -> OcrPage:
     lines: list[str] = []
     words: list[str] = []
     confidences: list[float] = []
+    number_confidences: list[float] = []
     place: tuple[str, str, str] | None = None
     for row in tsv.splitlines()[1:]:
         cells = row.split("\t", 11)
@@ -148,9 +155,16 @@ def parse_tesseract_tsv(tsv: str) -> OcrPage:
         place = here
         words.append(cells[11].strip())
         confidences.append(confidence / 100)
+        if any(c.isdigit() for c in cells[11]):
+            number_confidences.append(confidence / 100)
     if words:
         lines.append(" ".join(words))
-    return OcrPage("\n".join(lines), sum(confidences) / len(confidences) if confidences else 0.0)
+    return OcrPage(
+        "\n".join(lines),
+        sum(confidences) / len(confidences) if confidences else 0.0,
+        sum(number_confidences) / len(number_confidences) if number_confidences else None,
+        len(number_confidences),
+    )
 
 
 def _pdf_block(
@@ -503,6 +517,7 @@ class PdfExtractor:
         ocr_pages: list[int] = []
         ocr_confidence: dict[int, float] = {}  # page -> how sure the OCR engine was
         unsure: list[int] = []
+        number_doubt: list[int] = []
         raw_texts: list[str] = []
         repaired_total = leftover_total = 0
         for number, page in enumerate(reader.pages, start=1):
@@ -531,6 +546,17 @@ class PdfExtractor:
                     unsure.append(number)  # the engine doubts its own reading: do not index it
                     failed.append(number)
                     continue
+                if (
+                    not isinstance(read, str)
+                    and read.number_confidence is not None
+                    and read.number_words >= MIN_NUMBERS_TO_JUDGE
+                    and read.number_confidence < OCR_MIN_NUMBER_CONFIDENCE
+                ):
+                    number_doubt.append(
+                        number
+                    )  # its numbers are not trusted, and a wrong number looks like data
+                    failed.append(number)
+                    continue
                 ocr_pages.append(number)
                 ocr_confidence[number] = min(sure, OCR_MAX_CONFIDENCE)
             raw_texts.append(text)
@@ -541,6 +567,8 @@ class PdfExtractor:
             flags.append(f"unreadable-pages:{len(failed)}")
         if unsure:
             flags.append(f"ocr-low-confidence:{len(unsure)}")
+        if number_doubt:
+            flags.append(f"ocr-numbers-unreliable:{len(number_doubt)}")
         if len(failed) / pages > MAX_FAILED_PAGE_SHARE:
             return quarantined(f"{len(failed)} of {pages} pages could not be read", tuple(flags))
         needs_ocr = [n for n in empty if n not in ocr_pages and n not in failed and self._ocr is None]
@@ -630,6 +658,8 @@ class PdfExtractor:
                         locator = next_locator(number, by_ocr)
                         confidence = ocr_confidence.get(number, OCR_CONFIDENCE) if by_ocr else TEXT_CONFIDENCE
                         attributes: dict[str, object] = {"ocr": True} if by_ocr else {}
+                        if by_ocr and any(c.isdigit() for c in text):
+                            attributes["numbers_unverified"] = True  # OCR digits are never certified
                         blocks.append(
                             _pdf_block(
                                 BlockKind.PARAGRAPH, text, path(), locator, number, confidence, **attributes
