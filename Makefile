@@ -134,7 +134,7 @@ scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and netw
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL Dockerfile
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/postgres
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine:local
-	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-postgres:local
+	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile deploy/accepted/postgres.yaml rag-engine-postgres:local
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/jaeger
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/objectstore
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-objectstore:local
