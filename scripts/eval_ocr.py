@@ -295,6 +295,72 @@ def measure(pages: list[tuple[str, bytes, int, str]], scenario: str, variant: st
     }  # fmt: skip
 
 
+def read_page(pdf: bytes, page: int, scenario: str, variant: str, n: int) -> str:
+    dpi, damage = SCENARIOS[scenario]
+    redraw, step, arguments = VARIANTS[variant]
+    image = damage(render(pdf, page, dpi), n * 10 + page)
+    if redraw and redraw != dpi:
+        factor = redraw / dpi
+        image = image.resize(
+            (round(image.width * factor), round(image.height * factor)), Image.Resampling.LANCZOS
+        )
+    return tesseract(step(image), *arguments)[0]
+
+
+def agreement(
+    pages: list[tuple[str, bytes, int, str]], scenario: str, first: str, second: str
+) -> list[dict[str, object]]:
+    """For each page: how far two different readings of it agree on the numbers, and how right the numbers are
+    that both readings gave (the agreed ones) and that the first gave. The reference is only used to score."""
+    rows = []
+    for n, (name, pdf, page, truth) in enumerate(pages):
+        a, b = (
+            numbers_of(read_page(pdf, page, scenario, first, n)),
+            numbers_of(read_page(pdf, page, scenario, second, n)),
+        )
+        wn = numbers_of(truth)
+        both = a & b
+        biggest = max(sum(a.values()), sum(b.values()))
+        rows.append({
+            "paper": name, "page": page, "numbers_read": sum(a.values()), "numbers_agreed": sum(both.values()),
+            "agreement": round(sum(both.values()) / biggest, 4) if biggest else 1.0,
+            "agreed_correct": sum(min(c, wn[t]) for t, c in both.items()),
+            "read_correct": sum(min(c, wn[t]) for t, c in a.items()),
+            "reference_numbers": sum(wn.values()),
+        })  # fmt: skip
+    return rows
+
+
+IMPLAUSIBLE = re.compile(
+    r"^[-+]?\d*\.\d*\.\d*"  # two decimal points: two numbers run together (47.349.7)
+    r"|^[-+]?0\d"  # a leading zero then a digit (008, 09): a mis-read axis or a split number
+    r"|\d{9,}"  # a very long run of digits
+    r"|^\d+,\d{1,2}$"  # a decimal comma (4,3) where the paper writes a point; ambiguous with a list
+)
+
+
+def implausible_share(text: str) -> tuple[int, int]:
+    """(implausible numbers, numbers) among the words of an OCR text that hold digits."""
+    words = [w.strip("()[];:%") for w in text.split() if any(c.isdigit() for c in w)]
+    return sum(bool(IMPLAUSIBLE.search(w)) for w in words), len(words)
+
+
+def suspicion(
+    pages: list[tuple[str, bytes, int, str]], scenario: str, variant: str
+) -> list[dict[str, object]]:
+    rows = []
+    for n, (name, pdf, page, truth) in enumerate(pages):
+        text = read_page(pdf, page, scenario, variant, n)
+        bad, total = implausible_share(text)
+        wn, gn = numbers_of(truth), numbers_of(text)
+        rows.append({
+            "paper": name, "page": page, "implausible": bad, "numeric_words": total,
+            "numbers_read": sum(gn.values()), "read_correct": sum(min(c, wn[t]) for t, c in gn.items()),
+            "reference_numbers": sum(wn.values()),
+        })  # fmt: skip
+    return rows
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("directories")
@@ -302,8 +368,21 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--variant", default="baseline")
     parser.add_argument("--papers", type=int)
     parser.add_argument("--step", type=int, default=1, help="take every STEP-th paper")
+    parser.add_argument("--suspicion", help="VARIANT: per page, how many numbers look impossible")
+    parser.add_argument("--agreement", help="FIRST,SECOND variants: per page, how far two readings agree")
     arguments = parser.parse_args(argv)
     pages = pages_of([Path(d) for d in arguments.directories.split(",")], arguments.papers, arguments.step)
+    if arguments.suspicion:
+        for scenario in arguments.scenario.split(","):
+            for row in suspicion(pages, scenario, arguments.suspicion):
+                print("OCR_PAGE", json.dumps({"scenario": scenario, **row}), flush=True)
+        return 0
+    if arguments.agreement:
+        first, second = arguments.agreement.split(",")
+        for scenario in arguments.scenario.split(","):
+            for row in agreement(pages, scenario, first, second):
+                print("OCR_PAGE", json.dumps({"scenario": scenario, **row}), flush=True)
+        return 0
     for scenario in arguments.scenario.split(","):
         for variant in arguments.variant.split(","):
             print("OCR_EVAL", json.dumps(measure(pages, scenario, variant)), flush=True)
