@@ -65,7 +65,7 @@ def numbers_of(text: str) -> Counter[str]:
     return found
 
 
-PAPER_STEP = 3  # every third paper
+PAPER_STEP = int(os.environ.get("RAG_PDF_STEP", "3"))  # every third paper unless told otherwise
 PAGES = (1, 2, 3)  # zero-based: pages 2 to 4 of each paper, which hold body text, tables and numbers
 
 
