@@ -1,0 +1,14 @@
+# Accepted until the date shown. Reasons: docs/production/security.md#accepted-image-findings
+vulnerabilities:
+  - id: CVE-2026-97044
+    expired_at: 2027-01-15
+  - id: CVE-2026-97047
+    expired_at: 2027-01-15
+  - id: CVE-2026-97048
+    expired_at: 2027-01-15
+  - id: CVE-2026-97049
+    expired_at: 2027-01-15
+  - id: CVE-2026-97050
+    expired_at: 2027-01-15
+  - id: CVE-2026-97053
+    expired_at: 2027-01-15
