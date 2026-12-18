@@ -150,7 +150,12 @@ def test_ocr_reads_pages_without_text_and_marks_what_it_read() -> None:
     assert asked == [1, 2]  # zero-based, only the pages that had no text
     scanned = [b for b in doc.blocks if b.span.locator.endswith("/ocr")]
     assert [b.span.page for b in scanned] == [2, 3]
-    assert all(b.confidence == 0.7 and b.attributes == {"ocr": True} for b in scanned)
+    assert all(b.confidence == 0.7 for b in scanned)
+    assert all(
+        b.attributes == {"ocr": True, "numbers_unverified": True}
+        for b in scanned
+        if any(c.isdigit() for c in b.text)
+    )
     assert "ocr-pages:2" in doc.quality.flags and doc.metadata["ocr_pages"] == [2, 3]
     assert not doc.quality.quarantine
     assert "Dose 7 mg 8.5" in scanned[0].text
@@ -426,3 +431,41 @@ def test_the_tesseract_table_becomes_lines_paragraphs_and_a_mean_confidence() ->
     assert page.text == "Dose was\n12.5\n\nNext"
     assert page.confidence == pytest.approx((0.96 + 0.90 + 0.80 + 0.70) / 4)
     assert parse_tesseract_tsv(head) == OcrPage("", 0.0)
+
+
+def test_a_block_read_by_ocr_that_holds_numbers_is_marked_as_not_verified() -> None:
+    text = "Scanned results\n" + "\n".join(f"{FILLER} scan {i}." for i in range(3)) + "\nDose 7 mg 8.5"
+    doc = scanned_pdf(OcrPage(text, 0.9))
+    flagged = [b for b in doc.blocks if b.attributes.get("ocr") and any(c.isdigit() for c in b.text)]
+    assert flagged
+    assert all(b.attributes.get("numbers_unverified") is True for b in flagged)
+    assert not [b for b in doc.blocks if not b.attributes.get("ocr") and "numbers_unverified" in b.attributes]
+
+
+def test_a_page_whose_numbers_the_engine_doubts_is_refused_even_when_its_words_are_sure() -> None:
+    text = "Scanned results\n" + "\n".join(f"{FILLER} scan {i}." for i in range(3))
+    unsure_numbers = OcrPage(text, 0.92, number_confidence=0.55, number_words=12)
+    doc = scanned_pdf(unsure_numbers, blank=1)  # 1 of 2 pages
+    assert doc.quality.quarantine
+    assert "ocr-numbers-unreliable:1" in doc.quality.flags
+    assert doc.blocks == ()
+
+
+def test_few_numbers_or_sure_numbers_do_not_refuse_a_page() -> None:
+    text = "Scanned results\n" + "\n".join(f"{FILLER} scan {i}." for i in range(3))
+    few = scanned_pdf(OcrPage(text, 0.9, number_confidence=0.3, number_words=2))  # too few to judge
+    sure = scanned_pdf(OcrPage(text, 0.9, number_confidence=0.95, number_words=40))
+    assert not few.quality.quarantine
+    assert not sure.quality.quarantine
+
+
+def test_the_tesseract_table_gives_the_confidence_of_the_words_that_hold_digits() -> None:
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+    def row(word: int, conf: float, text: str) -> str:
+        return f"5\t1\t1\t1\t1\t{word}\t0\t0\t10\t10\t{conf}\t{text}"
+
+    page = parse_tesseract_tsv("\n".join([head, row(1, 99, "Dose"), row(2, 80, "12.5"), row(3, 60, "mg2")]))
+    assert page.number_words == 2
+    assert page.number_confidence == pytest.approx(0.70)
+    assert parse_tesseract_tsv("\n".join([head, row(1, 90, "word")])).number_confidence is None
