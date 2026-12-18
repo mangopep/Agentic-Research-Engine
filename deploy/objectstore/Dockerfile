@@ -8,7 +8,11 @@
 # Return to the upstream image when a release has x/net 0.64.0 or later.
 FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS upstream
 RUN apk add --no-cache git
-RUN git clone --quiet --depth 1 --branch 4.58 https://github.com/seaweedfs/seaweedfs /src \
+# GitHub sometimes resets a connection (seen in CI): try three times, then fail. The commit is checked either way.
+RUN for attempt in 1 2 3; do \
+        rm -rf /src && git clone --quiet --depth 1 --branch 4.58 https://github.com/seaweedfs/seaweedfs /src && break; \
+        [ "$attempt" -lt 3 ] && sleep $((attempt * 5)); \
+    done \
     && test "$(git -C /src rev-parse HEAD)" = de24ffb097c85e6db7facb198439db38c8952b3a
 WORKDIR /src
 RUN go get golang.org/x/net@v0.64.0 \
