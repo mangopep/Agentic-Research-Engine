@@ -221,19 +221,29 @@ async def run(rig: li.Rig, limit: int, ollama_url: str, model: str) -> dict[str,
     gaps = sum([c["ordinal"] for c in chunks] != list(range(len(chunks))) for chunks in by_version.values())
 
     numbers_lost = 0
+    lost_examples: list[str] = []
+    bodyless = 0  # quarantined for having no body text, and really having none
     titles: dict[str, str] = {}
     sentences: dict[str, tuple[str, str]] = {}  # version -> (sentence, chunk id that holds it)
-    for version in ready:
+    for version in versions:
         key = str(version["id"])
         extracted = JatsExtractor().extract(articles[key], "application/xml")
+        if version["status"] == "failed":
+            has_text = any(b.kind is BlockKind.PARAGRAPH for b in extracted.blocks)
+            bodyless += "no body text" in (version["failure"] or "") and not has_text
+            continue
         chunks = by_version.get(key, [])
         have: Counter[str] = Counter()
-        for c in chunks:
-            have.update(numeric_tokens(c["content"]).keys())
+        for c in chunks:  # a heading is not chunk text; it is the chunk's section name
+            have.update(numeric_tokens(c["content"] + " " + c["section"]).keys())
         wanted: Counter[str] = Counter()
         for block in extracted.blocks:
             if block.kind in {BlockKind.PARAGRAPH, BlockKind.HEADING, BlockKind.LIST_ITEM, BlockKind.TITLE}:
-                wanted.update(numeric_tokens(block.text).keys())
+                for token in numeric_tokens(block.text):
+                    wanted[token] += 1
+                    if token not in have and len(lost_examples) < 8:
+                        where = f"{version['external_id']} {block.kind.value}"
+                        lost_examples.append(f"{where}: {token!r} in {block.text[:80]!r}")
         numbers_lost += sum(1 for token in wanted if token not in have)
         title = next((b.text for b in extracted.blocks if b.kind is BlockKind.TITLE), "")
         if title:
@@ -294,6 +304,8 @@ async def run(rig: li.Rig, limit: int, ollama_url: str, model: str) -> dict[str,
         "chunks_over_the_limit": too_long,
         "chunk_ordinal_gaps": gaps,
         "numbers_in_text_but_in_no_chunk": numbers_lost,
+        "number_examples": lost_examples,
+        "quarantined_for_no_body_text_and_truly_without": bodyless,
         "vectors_missing": missing_vectors,
         "vectors_from_another_model": wrong_model,
         "vectors_of_the_wrong_size": wrong_size,
@@ -312,7 +324,9 @@ async def run(rig: li.Rig, limit: int, ollama_url: str, model: str) -> dict[str,
     checks = {
         "process_run_exited_0": first_exit == 0 and second_exit == 0,
         "something_was_stored": len(stored) > 0 and intact == len(stored),
-        "every_stored_article_was_processed": len(ready) == len(stored) and not failed,
+        "every_stored_article_is_ready_or_truly_without_text": len(ready) + bodyless == len(stored)
+        and len(failed) == bodyless,
+        "something_was_made_ready": len(ready) > 0,
         "every_process_job_succeeded": set(process_jobs) == {"succeeded"},
         "no_bad_text_in_chunks": bad_text == 0,
         "no_chunk_over_the_limit": too_long == 0,
