@@ -15,10 +15,10 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 # The application needs no package manager at run time; removing it removes its advisories.
 # libzstd1 is upgraded until a base image includes the fix for CVE-2026-124851, and OpenSSL until
 # one includes the fixes for CVE-2026-107494 and CVE-2026-124709 (3.5.10-1~deb13u1). The C library is
-# upgraded for CVE-2026-136270 (2.41-12+deb13u6).
+# upgraded for CVE-2026-136270 (2.41-12+deb13u6), and shadow-utils for CVE-2026-150246 (1:4.17.5-0+deb13u1).
 # Nothing here needs to change user, so no program keeps its set-user-ID or set-group-ID bit.
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends --only-upgrade libc-bin libc6 libzstd1 libssl3t64 openssl openssl-provider-legacy \
+    && apt-get install --yes --no-install-recommends --only-upgrade libc-bin libc6 libzstd1 libssl3t64 openssl openssl-provider-legacy login.defs passwd \
     && apt-get clean && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes pip \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
