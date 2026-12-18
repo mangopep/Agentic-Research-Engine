@@ -2,9 +2,9 @@
 
 **Status:** Accepted
 
-The decision is accepted for text, reading order, numbers and tables. Heading detection is **not** accepted: it misses its targets (see below).
+The decision is accepted for text, reading order, numbers, tables and headings, measured on real papers. Scanned documents are **not** accepted yet (see the end).
 
-**Implementation:** `rag_engine.adapters.pdf` (`PdfExtractor`, `IsolatedPdfExtractor`) is implemented and tested on generated PDFs and on 15 real papers. It is not yet wired into ingestion. Real scanned documents have not been tested.
+**Implementation:** `rag_engine.adapters.pdf` (`PdfExtractor`, `IsolatedPdfExtractor`) is implemented, tested on generated PDFs and on 36 real papers, and used by the processing stage.
 
 ## Context
 
@@ -35,7 +35,7 @@ pdfplumber was rejected in the first run (word recall 0.58, 1.4 GiB on one paper
 
 ## What is not accepted or not tested
 
-* **Headings.** Headings are inferred from font size, boldness and font changes. On the 15 papers used while writing the rules, 90 percent of real headings were found, but only about 40 percent of the blocks marked as headings are real headings (target 70 percent). Sentences in unusual fonts and front matter are the main false ones. A false heading puts a wrong section name in a chunk's context. The test for this is kept with its targets and is an expected failure (`xfail`, strict). Until fixed, the section path of PDF chunks must be treated as a hint.
+* **Headings are a good hint, not the source's own structure.** They are inferred from font size, boldness and font changes. On 36 real papers (the 15 used for the rules and 21 more that were not) 81 percent of real body headings are found (median, target 70) and 86 percent of the blocks marked as headings are real titles (target 70). The worst papers are not explained: one finds no heading at all, three find only 10 to 20 percent of theirs, and the worst paper has only 38 percent of its marked headings right. The 21 later papers were not used to write the rules, but the running-header fix came from looking at them, so they no longer count as untouched. A false heading puts a wrong section name in a chunk's context, so a citation shows the page for certain and the section as a best guess. Two defects found on the way: a running header with a page number (`Journal | 2022 13:5560 3`) differed on every page and was taken for a heading on every page (precision 0.82 to 0.86 once numbers are ignored when comparing); a heading with a ligature (`Identiﬁcation`) can be cut at the ligature. The second is not fixed.
 * **Formulas.** Only one of the 15 papers has display formulas, and formulas are not recognised as a block kind in PDF text. Their numbers are kept as text.
 * **Real scanned documents.** OCR was measured only on pages drawn from born-digital papers, which is the best case for OCR. No scan, no skewed page and no photographed page has been measured.
 * **A reference made by a machine.** The XML in PubMed Central is not checked by a person, and every paper in the test set is born digital.
