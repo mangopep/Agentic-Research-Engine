@@ -278,3 +278,100 @@ def test_a_failed_newest_version_does_not_hide_a_ready_one_nor_replace_what_is_s
         assert active == v3.version_id
 
     run(connection, scenario)
+
+
+OLD = ("pypdf+jats/jats-1", "chunker-1")
+NEW = ("pypdf+jats/jats-2", "chunker-1")
+
+
+async def processed_and_active(
+    documents: DocumentStore, collection: UUID, name: str, code: tuple[str, str], digit: str = "a"
+) -> Any:
+    registered = await documents.register_version(pending(collection, name, digit))
+    ready, _ = await documents.save_processed(
+        registered.version_id, chunks(), model=MODEL, parser_version=code[0], chunker_version=code[1]
+    )
+    assert await documents.activate(registered.document_id, ready)
+    return registered.document_id, ready
+
+
+async def active_of(database: Database, document_id: UUID) -> tuple[UUID, UUID]:
+    async with database.transaction() as connection:
+        row = await connection.fetchrow(
+            "SELECT latest_version_id, active_version_id FROM documents WHERE id = $1", document_id
+        )
+    assert row is not None
+    return row["latest_version_id"], row["active_version_id"]
+
+
+def test_a_document_made_by_older_code_is_found_and_redone_without_hiding_the_old_version(
+    connection: dict[str, Any],
+) -> None:
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"proc-{uuid4()}")
+        old_doc, old = await processed_and_active(documents, collection, "old", OLD, "a")
+        _, fresh = await processed_and_active(documents, collection, "fresh", NEW, "b")
+        parsers = [NEW[0], "pypdf+jats/pypdf-2"]
+
+        stale = await documents.stale_versions(collection, parsers, NEW[1], 100)
+        assert [(s.external_id, s.parser_version) for s in stale] == [("old", OLD[0])]  # not the current one
+        found = stale[0]
+        assert (found.content_hash, found.object_key) == ("a" * 64, f"{collection}/{'a' * 64}")
+
+        again = await documents.register_version(
+            pending(collection, "old", "a")
+        )  # the same bytes, stored again
+        assert again.document_id == old_doc
+        assert again.version_id != old
+        latest, active = await active_of(database, old_doc)
+        assert (latest, active) == (again.version_id, old)  # the old one is still what is shown
+        assert (
+            await documents.stale_versions(collection, parsers, NEW[1], 100) == []
+        )  # being redone, not stale
+
+        ready, made = await documents.save_processed(
+            again.version_id, chunks(2), model=MODEL, parser_version=NEW[0], chunker_version=NEW[1]
+        )
+        assert made
+        assert await documents.activate(old_doc, ready)
+        assert await active_of(database, old_doc) == (ready, ready)
+        assert await state(database, old) == ("ready", 3, 3)  # kept as history, not deleted
+        assert await state(database, ready) == ("ready", 2, 2)
+        assert await documents.stale_versions(collection, parsers, NEW[1], 100) == []
+        assert (
+            await active_of(
+                database, (await documents.register_version(pending(collection, "fresh", "b"))).document_id
+            )
+        )[1] == fresh
+
+    run(connection, scenario)
+
+
+def test_a_redone_version_that_fails_leaves_the_old_one_showing(connection: dict) -> None:  # type: ignore[type-arg]
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"proc-{uuid4()}")
+        doc, old = await processed_and_active(documents, collection, "old", OLD)
+        again = await documents.register_version(pending(collection, "old"))
+        await documents.fail_version(again.version_id, "quarantined: the extractor refused it")
+        assert (await active_of(database, doc))[1] == old
+        assert await state(database, old) == ("ready", 3, 3)
+        # Nothing is offered for another try until the operator puts it back: the failed one is the latest.
+        assert await documents.stale_versions(collection, [NEW[0]], NEW[1], 100) == []
+
+    run(connection, scenario)
+
+
+def test_a_document_with_a_newer_version_is_not_redone_from_its_old_bytes(connection: dict) -> None:  # type: ignore[type-arg]
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"proc-{uuid4()}")
+        doc, old = await processed_and_active(documents, collection, "paper", OLD, "a")
+        newer = await documents.register_version(
+            pending(collection, "paper", "c")
+        )  # a new revision, not processed yet
+        assert newer.document_id == doc
+        assert (
+            await documents.stale_versions(collection, [NEW[0]], NEW[1], 100) == []
+        )  # the newer one will be processed
+        assert (await active_of(database, doc))[1] == old
+
+    run(connection, scenario)

@@ -37,6 +37,22 @@ class ProcessedChunk:
     vector: tuple[float, ...]
 
 
+@dataclass(frozen=True)
+class StaleVersion:
+    """The active version of a document, processed by older code than is running now."""
+
+    collection_id: UUID
+    source: str
+    external_id: str
+    content_hash: str
+    title: str
+    object_key: str
+    source_revision: str | None
+    size_bytes: int
+    parser_version: str  # what processed it
+    chunker_version: str
+
+
 class ProcessingRecords(Protocol):
     """What the stage needs from the record of documents."""
 

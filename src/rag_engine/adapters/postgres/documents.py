@@ -32,7 +32,7 @@ from rag_engine.engine.core.errors import (
     StorageNotConfiguredError,
     StorageQuotaError,
 )
-from rag_engine.engine.core.processing import ProcessedChunk, VersionToProcess
+from rag_engine.engine.core.processing import ProcessedChunk, StaleVersion, VersionToProcess
 from rag_engine.engine.core.storage import CollectionLock, StorageUsage, check_trust_group
 
 # The no-op update locks the row, which serialises concurrent registrations of one document.
@@ -436,6 +436,42 @@ class DocumentStore:
                 limit,
             )
         return [row["id"] for row in rows]
+
+    async def stale_versions(
+        self, collection_id: UUID, parsers: Sequence[str], chunker_version: str, limit: int
+    ) -> list[StaleVersion]:
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT d.source, d.external_id, v.content_hash, v.title, v.object_key, v.source_revision, "
+                "v.size_bytes, v.parser_version, v.chunker_version "
+                "FROM documents d JOIN document_versions v ON v.id = d.active_version_id "
+                "WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.status = 'ready' "
+                "AND d.latest_version_id = v.id AND v.object_key IS NOT NULL "
+                "AND NOT (v.parser_version = ANY($2::text[]) AND v.chunker_version = $3) "
+                "AND NOT EXISTS (SELECT 1 FROM document_versions o WHERE o.document_id = d.id "
+                "AND o.content_hash = v.content_hash AND o.parser_version = ANY($2::text[]) "
+                "AND o.chunker_version = $3) "
+                "ORDER BY d.id LIMIT $4",
+                collection_id,
+                list(parsers),
+                chunker_version,
+                limit,
+            )
+        return [
+            StaleVersion(
+                collection_id,
+                row["source"],
+                row["external_id"],
+                row["content_hash"],
+                row["title"],
+                row["object_key"],
+                row["source_revision"],
+                row["size_bytes"],
+                row["parser_version"],
+                row["chunker_version"],
+            )
+            for row in rows
+        ]
 
     async def save_processed(
         self,
