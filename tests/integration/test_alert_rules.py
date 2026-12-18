@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROMETHEUS = re.search(r"image: (prom/prometheus:\S+)", (ROOT / "compose.yaml").read_text())
 
 
-@pytest.mark.parametrize("name", ["telemetry"])
+@pytest.mark.parametrize("name", ["telemetry", "backup"])
 def test_the_alert_rules_pass_their_promtool_unit_tests(name: str) -> None:
     assert PROMETHEUS is not None
     rules = ROOT / "deploy/observability/alerts.yaml"

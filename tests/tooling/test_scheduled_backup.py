@@ -3,8 +3,10 @@
 import fcntl
 import hashlib
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -51,7 +53,7 @@ def test_a_run_keeps_only_the_newest_and_reports_success(tmp_path: Path) -> None
         "backup-20261203T020000Z", "backup-20261204T020000Z", "backup-20261205T020000Z"
     ]  # fmt: skip
     assert status["retained"] == 3
-    assert "rag_backup_last_run_success 1" in (tmp_path / sb.METRICS).read_text()
+    assert json.loads((tmp_path / sb.STATUS).read_text())["last_run_ok"] is True
 
 
 def test_a_failed_run_removes_its_partial_directory_and_keeps_older_backups(tmp_path: Path) -> None:
@@ -71,9 +73,7 @@ def test_a_failed_run_removes_its_partial_directory_and_keeps_older_backups(tmp_
     assert status["last_run_ok"] is False
     assert "connection refused" in str(status["error"])
     assert names(tmp_path) == first
-    text = (tmp_path / sb.METRICS).read_text()
-    assert "rag_backup_last_run_success 0" in text
-    assert f"rag_backup_last_success_timestamp_seconds {status['last_success_at']}" in text
+    assert json.loads((tmp_path / sb.STATUS).read_text())["last_run_ok"] is False
     assert status["last_success_at"] == int(datetime(2026, 12, 1, 2, 0, tzinfo=UTC).timestamp())
 
 
@@ -136,10 +136,89 @@ def test_keep_below_the_minimum_is_refused(tmp_path: Path) -> None:
         sb.run(tmp_path, 1, take=good_backup)
 
 
-def test_an_unreachable_pushgateway_does_not_fail_the_backup(tmp_path: Path) -> None:
-    status = sb.run(tmp_path, 2, take=good_backup, now=Clock(), pushgateway="http://127.0.0.1:9")
+class FakeLedger:
+    """What the database ledger records, in memory."""
+
+    def __init__(self, *, down: bool = False) -> None:
+        self.down = down
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.id = UUID(int=7)
+
+    def start(self, kind: str, name: str) -> UUID:
+        if self.down:
+            raise ConnectionRefusedError("the database is not reachable")
+        self.calls.append(("start", {"kind": kind, "name": name}))
+        return self.id
+
+    def heartbeat(self, run_id: UUID) -> None:
+        self.calls.append(("heartbeat", {}))
+
+    def finish(self, run_id: UUID, **outcome: object) -> None:
+        self.calls.append(("finish", outcome))
+
+
+def test_the_outcome_of_a_good_run_is_recorded_with_its_size_and_that_it_was_verified(tmp_path: Path) -> None:
+    ledger = FakeLedger()
+    status = sb.run(tmp_path, 2, take=good_backup, now=Clock(), ledger=ledger)
     assert status["last_run_ok"] is True
-    assert "push_error" in status
+    assert [name for name, _ in ledger.calls] == ["start", "finish"]
+    assert ledger.calls[0][1] == {"kind": "backup", "name": "backup-20261201T020000Z"}
+    finish = ledger.calls[1][1]
+    assert finish == {
+        "ok": True,
+        "objects": 1,
+        "object_bytes": 5,
+        "dump_bytes": 4,
+        "verified": True,
+        "error": "",
+    }
+
+
+def test_a_failed_run_is_recorded_as_failed_and_not_verified(tmp_path: Path) -> None:
+    ledger = FakeLedger()
+
+    def failing(directory: Path) -> dict[str, object]:
+        directory.mkdir()
+        raise BackupError("pg_dump failed: connection refused")
+
+    status = sb.run(tmp_path, 2, take=failing, now=Clock(), ledger=ledger)
+    assert status["last_run_ok"] is False
+    finish = ledger.calls[-1][1]
+    assert finish["ok"] is False
+    assert finish["verified"] is False
+    assert "connection refused" in str(finish["error"])
+
+
+def test_a_backup_that_does_not_match_its_manifest_is_recorded_as_failed(tmp_path: Path) -> None:
+    ledger = FakeLedger()
+
+    def damaged(directory: Path) -> dict[str, object]:
+        manifest = good_backup(directory)
+        (directory / DUMP).write_bytes(b"changed after the manifest was written")
+        return manifest
+
+    status = sb.run(tmp_path, 2, take=damaged, now=Clock(), ledger=ledger)
+    assert status["last_run_ok"] is False
+    assert ledger.calls[-1][1]["ok"] is False
+    assert names(tmp_path) == []  # the bad backup is not kept
+
+
+def test_the_heartbeat_is_kept_fresh_while_a_slow_backup_runs(tmp_path: Path) -> None:
+    ledger = FakeLedger()
+
+    def slow(directory: Path) -> dict[str, object]:
+        time.sleep(0.5)
+        return good_backup(directory)
+
+    sb.run(tmp_path, 2, take=slow, now=Clock(), ledger=ledger, heartbeat_seconds=0.1)
+    assert [name for name, _ in ledger.calls].count("heartbeat") >= 3
+
+
+def test_an_unreachable_database_does_not_stop_the_backup_and_the_status_says_so(tmp_path: Path) -> None:
+    status = sb.run(tmp_path, 2, take=good_backup, now=Clock(), ledger=FakeLedger(down=True))
+    assert status["last_run_ok"] is True
+    assert "ConnectionRefusedError" in str(status["ledger_error"])
+    assert names(tmp_path) == ["backup-20261201T020000Z"]
 
 
 def test_a_backup_left_half_written_by_a_killed_run_is_removed_by_the_next_run(tmp_path: Path) -> None:

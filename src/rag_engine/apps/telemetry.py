@@ -17,6 +17,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+from rag_engine.adapters.postgres.backup_runs import STATES, BackupSnapshot
 from rag_engine.adapters.postgres.operations import OperationsSnapshot
 from rag_engine.apps import runtime
 from rag_engine.engine.core.context import current_context
@@ -90,6 +91,15 @@ class Telemetry:
         self._jobs = meter.create_gauge("rag.operations.jobs")
         self._oldest_queued = meter.create_gauge("rag.operations.jobs.oldest_queued_age", unit="s")
         self._rights_backlog = meter.create_gauge("rag.operations.rights.pending_actions")
+        # Backups and restore drills, read from their ledger in the database, so they hold between runs.
+        self._backup_success = meter.create_gauge("rag.backup.last_success.timestamp", unit="s")
+        self._backup_state = meter.create_gauge("rag.backup.last_run")
+        self._backup_duration = meter.create_gauge("rag.backup.last_duration", unit="s")
+        self._backup_size = meter.create_gauge("rag.backup.last_size", unit="By")
+        self._backup_dump_size = meter.create_gauge("rag.backup.last_dump_size", unit="By")
+        self._backup_objects = meter.create_gauge("rag.backup.last_objects")
+        self._backup_verified = meter.create_gauge("rag.backup.last_verified")
+        self._backup_stalled = meter.create_gauge("rag.backup.running_heartbeat_age", unit="s")
 
     def start_span(self, name: str) -> trace.Span:
         """A span the caller ends. It is not made current."""
@@ -161,6 +171,20 @@ class Telemetry:
         self._rights_backlog.set(snapshot.pending_rights_actions)
         for source, age in snapshot.checkpoint_ages.items():
             self._source_checkpoint_age.set(age, {"source": source})
+
+    def backups(self, snapshot: BackupSnapshot) -> None:
+        """Last success, latest outcome, size, duration and verification of each kind of run."""
+        for kind, status in snapshot.kinds.items():
+            labels = {"kind": kind}
+            self._backup_success.set(status.last_success_epoch, labels)
+            for state in (*STATES, "none"):  # every state, so one that no longer holds reads 0
+                self._backup_state.set(int(status.last_state == state), {**labels, "state": state})
+            self._backup_duration.set(status.last_duration_seconds, labels)
+            self._backup_size.set(status.last_object_bytes, labels)
+            self._backup_dump_size.set(status.last_dump_bytes, labels)
+            self._backup_objects.set(status.last_objects, labels)
+            self._backup_verified.set(int(status.last_verified), labels)
+            self._backup_stalled.set(status.running_heartbeat_age_seconds, labels)
 
     # Sources. Labels are the source name and a few fixed words, never identifiers or URLs.
     def source_request(self, source: str, kind: str, status_class: str, seconds: float) -> None:

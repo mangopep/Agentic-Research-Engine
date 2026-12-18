@@ -180,26 +180,64 @@ groups:
   - name: rag-backup
     rules:
       - alert: BackupFailed
-        expr: rag_backup_last_run_success == 0
+        expr: rag_backup_last_run{kind="backup", state=~"failed|interrupted"} == 1
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: The latest scheduled backup failed
+          summary: The latest scheduled backup failed or was interrupted
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
       - alert: BackupOverdue
-        expr: time() - rag_backup_last_success_timestamp_seconds > 93600
+        expr: >-
+          rag_backup_last_success_timestamp_seconds{kind="backup"} > 0
+          and time() - rag_backup_last_success_timestamp_seconds{kind="backup"} > 93600
         for: 1m
         labels:
           severity: critical
         annotations:
           summary: No backup has succeeded for more than 26 hours
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
-      - alert: BackupNeverReported
-        expr: absent(rag_backup_last_success_timestamp_seconds)
+      - alert: BackupNeverSucceeded
+        expr: rag_backup_last_success_timestamp_seconds{kind="backup"} == 0
         for: 26h
         labels:
           severity: warning
         annotations:
-          summary: No backup has ever reported success to this monitoring stack
+          summary: No backup has ever succeeded on this stack
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - alert: BackupStalled
+        expr: rag_backup_running_heartbeat_age_seconds{kind="backup"} > 7200
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A backup is marked running but has not reported for two hours
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - alert: BackupNotVerified
+        expr: >-
+          rag_backup_last_verified{kind="backup"} == 0
+          and rag_backup_last_success_timestamp_seconds{kind="backup"} > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The latest successful backup was not verified against its manifest
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#backup-failed-or-overdue
+      - alert: RestoreDrillFailed
+        expr: rag_backup_last_run{kind="restore-drill", state=~"failed|interrupted"} == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: The latest restore drill failed, so the backups are not known to be restorable
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#restore-drill
+      - alert: RestoreDrillOverdue
+        expr: >-
+          rag_backup_last_success_timestamp_seconds{kind="restore-drill"} == 0
+          or time() - rag_backup_last_success_timestamp_seconds{kind="restore-drill"} > 3024000
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: No restore drill has succeeded for 35 days
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#restore-drill
