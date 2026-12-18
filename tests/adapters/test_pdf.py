@@ -333,6 +333,22 @@ def test_a_running_header_on_every_page_is_not_a_heading() -> None:
     assert headings == ["Aims", "Methods", "Results"]
 
 
+def test_a_running_header_that_carries_the_page_number_is_not_a_heading() -> None:
+    """Journals print `Nature Communications | (2022) 13:5560 3`; only the page number changes."""
+    pages = [
+        [
+            (12.0, True, f"Journal of Examples | (2026) 13:5560 {n}"),
+            (12.0, True, f"Journal of Examples {n:02d} examples.org"),
+            (12.0, True, name),
+            *prose(tag=name),
+        ]
+        for n, name in enumerate(("Aims", "Methods", "Results", "Discussion"), start=1)
+    ]
+    doc = extract(make_pdf(pages))
+    headings = [b.text for b in doc.blocks if b.kind is BlockKind.HEADING]  # type: ignore[attr-defined]
+    assert headings == ["Aims", "Methods", "Results", "Discussion"]
+
+
 def test_every_block_has_its_own_locator_so_a_citation_can_name_the_block() -> None:
     pages = [
         [(14.0, True, name), *prose(tag=name), (14.0, True, name + " two"), *prose(tag=name + "x")]
