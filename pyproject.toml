@@ -61,6 +61,7 @@ lint = [
 test = [
     "httpx>=0.28,<1",
     "pytest>=8.3",
+    "pytest-cov>=6.0",
 ]
 dev = [
     { include-group = "audit" },
@@ -145,6 +146,16 @@ markers = [
 ]
 xfail_strict = true
 filterwarnings = ["error"]
+
+# Measured by `make test`, which runs the tests that need no network and no Docker. The integration tests that
+# start the stack are not counted, so a line only they reach shows as missed. A report, not a threshold.
+[tool.coverage.run]
+source = ["src/rag_engine"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
 
 # Dependency direction. Rationale: docs/architecture/modules.md
 [tool.importlinter]

@@ -17,6 +17,8 @@ Workflows call the same `make` targets that contributors run, so a failure can b
 
 `make check` covers formatting, linting, types, architecture rules, tests, secret scanning of the full history, vulnerability and license checks, workflow linting, the documentation build, distribution build and install, commit messages and sign-off, and the pre-commit hooks.
 
+`make test` also measures which lines the tests leave unrun (`pytest-cov`, branch coverage of `src/rag_engine`) and prints the files that are not fully covered with their missing lines. On the Linux x86_64 runner the same data is written to the job summary as a Markdown table (`make coverage-summary`). **It is a report, not a gate: there is no minimum.** It counts only the tests that need no Docker and no network, so lines that only the stack tests reach appear as missed. A threshold will be set from what the numbers show over time. That runner also audits the lockfile of the diagram tooling with `npm audit` (`make audit-node`); high and critical advisories fail the job, lower ones are listed in its log. Python dependencies are audited by `make audit`.
+
 A container job on native Linux x86_64 and ARM64 runners builds the image (`make image`), scans it and the Dockerfile with a checksum-pinned Trivy (`make scan`), starts it and checks its version (`make smoke`), and tests the running stack (`make test-stack`). The scan fails on high or critical findings that have a fix.
 
 On Linux x86_64, CI also runs `make diagrams`, which audits the diagram tool's npm packages and parses every Mermaid block.

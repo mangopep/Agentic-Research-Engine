@@ -14,7 +14,7 @@ REQUIRE_UV := command -v uv >/dev/null || \
 RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test test-network architecture \
+.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test coverage-summary audit-node test-network architecture \
 	audit licenses workflows dist smoke bench-database docs-assets docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
@@ -70,8 +70,11 @@ typecheck: ## Run MyPy in strict mode
 architecture: ## Check dependency direction between packages
 	$(UV_RUN) lint-imports --no-cache
 
-test: ## Run tests that need no network
-	$(UV_RUN) pytest -m "not network and not stack"
+test: ## Run tests that need no network, and report which lines they leave unrun
+	$(UV_RUN) pytest -m "not network and not stack" --cov --cov-report=term:skip-covered
+
+coverage-summary: ## The coverage of the last `make test`, as a Markdown table (for the CI job summary)
+	$(UV_RUN) coverage report --format=markdown --skip-covered
 
 test-network: ## Run tests that need the package index
 	$(UV_RUN) pytest -m network
@@ -81,6 +84,9 @@ audit: ## Check locked dependencies for known vulnerabilities (needs network)
 	@mkdir -p .tools
 	uv export --locked --all-groups --no-emit-project --quiet -o .tools/audit-requirements.txt
 	$(UV_RUN) pip-audit --require-hashes --disable-pip -r .tools/audit-requirements.txt
+
+audit-node: ## Check the Mermaid tooling's lockfile for known vulnerabilities (needs npm and network)
+	cd tools/mermaid && npm audit --package-lock-only --audit-level=high
 
 licenses: ## Check dependency licenses against the policy
 	$(UV_RUN) python scripts/check_licenses.py
