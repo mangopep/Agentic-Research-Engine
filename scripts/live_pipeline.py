@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """One run through the whole pipeline, on real documents with a real model, checking every stage's output.
 
     python scripts/live_pipeline.py [MAX_DOCUMENTS]      # default 24; make live-pipeline
@@ -74,6 +75,28 @@ SECTION_SHARE_TARGET = 0.9
 BAD_TEXT = re.compile(
     r"\\documentclass|\\usepackage|\\begin\{document\}|�|/[a-z]+\.(?:tnum|lnum|onum|sups|subs)"
 )
+
+
+INTEGRITY = {
+    "chunks_without_a_version": "SELECT count(*) FROM chunks c LEFT JOIN document_versions v ON v.id = c.version_id WHERE v.id IS NULL",
+    "vectors_without_a_chunk": "SELECT count(*) FROM chunk_embeddings e LEFT JOIN chunks c ON c.id = e.chunk_id WHERE c.id IS NULL",
+    "chunks_without_a_vector": "SELECT count(*) FROM chunks c LEFT JOIN chunk_embeddings e ON e.chunk_id = c.id WHERE e.chunk_id IS NULL",
+    "ready_versions_without_chunks": "SELECT count(*) FROM document_versions v WHERE v.status = 'ready' AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.version_id = v.id)",
+    "not_ready_versions_with_chunks": "SELECT count(*) FROM document_versions v WHERE v.status <> 'ready' AND EXISTS (SELECT 1 FROM chunks c WHERE c.version_id = v.id)",
+    "active_version_not_ready": "SELECT count(*) FROM documents d JOIN document_versions v ON v.id = d.active_version_id WHERE v.status <> 'ready'",
+    "active_version_of_another_document": "SELECT count(*) FROM documents d JOIN document_versions v ON v.id = d.active_version_id WHERE v.document_id <> d.id",
+    "ready_documents_with_nothing_active": "SELECT count(*) FROM documents d WHERE d.active_version_id IS NULL AND EXISTS (SELECT 1 FROM document_versions v WHERE v.document_id = d.id AND v.status = 'ready')",
+    "dead_jobs": "SELECT count(*) FROM jobs WHERE state = 'dead'",
+    "unfinished_jobs": "SELECT count(*) FROM jobs WHERE state IN ('queued', 'running')",
+}  # fmt: skip
+
+
+async def integrity(database: Database) -> dict[str, int]:
+    found: dict[str, int] = {}
+    async with database.transaction() as connection:
+        for name, sql in INTEGRITY.items():
+            found[name] = await connection.fetchval(sql)
+    return found
 
 
 def unit_length(vector: Sequence[float]) -> float:
@@ -285,6 +308,75 @@ async def run(rig: li.Rig, limit: int, ollama_url: str, model: str) -> dict[str,
         str(collection),
     ))[0]["n"]  # fmt: skip
 
+    first_integrity = await integrity(database)
+
+    # 5. code that changed since these were processed: find the documents, redo them, lose nothing.
+    # The earlier processing is made to look like the extractor before the formula fix (version 1).
+    async with database.transaction() as connection:
+        await connection.execute(
+            "UPDATE document_versions SET parser_version = 'pypdf+jats/jats-1' WHERE status = 'ready' "
+            "AND document_id IN (SELECT id FROM documents WHERE collection_id = $1)",
+            collection,
+        )
+    old_texts = {
+        str(r["document_id"]): sorted(c["content"] for c in chunk_rows if str(c["version_id"]) == str(r["id"]))
+        for r in await rows(
+            "SELECT v.id, v.document_id FROM document_versions v JOIN documents d ON d.id = v.document_id "
+            "WHERE d.collection_id = $1 AND v.status = 'ready'",
+            collection,
+        )
+    }  # fmt: skip
+    old_active = {
+        str(r["id"]): str(r["active_version_id"])
+        for r in await rows(
+            "SELECT id, active_version_id FROM documents WHERE collection_id = $1", collection
+        )
+    }
+    dry = argparse.Namespace(**vars(arguments), dry_run=True)
+    live = argparse.Namespace(**vars(arguments), dry_run=False)
+    stale_before = len(await services.documents.stale_versions(
+        collection, process.current_parsers(), services.chunker_version, 1000
+    ))  # fmt: skip
+    dry_exit = await process.reprocess(services, dry)
+    still_active_after_dry = {
+        str(r["id"]): str(r["active_version_id"])
+        for r in await rows(
+            "SELECT id, active_version_id FROM documents WHERE collection_id = $1", collection
+        )
+    }
+    started = time.monotonic()
+    redo_exit = await process.reprocess(services, live)
+    stage["reprocess_seconds"] = round(time.monotonic() - started, 1)
+    new_active = {
+        str(r["id"]): str(r["active_version_id"])
+        for r in await rows(
+            "SELECT id, active_version_id FROM documents WHERE collection_id = $1", collection
+        )
+    }
+    moved = [d for d, v in old_active.items() if v != "None" and new_active[d] != v]
+    new_texts: dict[str, list[str]] = {}
+    for row in await rows(
+        "SELECT v.document_id, c.content FROM documents d JOIN document_versions v ON v.id = d.active_version_id "
+        "JOIN chunks c ON c.version_id = v.id WHERE d.collection_id = $1",
+        collection,
+    ):
+        new_texts.setdefault(str(row["document_id"]), []).append(row["content"])
+    old_still_there = (await rows(
+        "SELECT count(*) AS n FROM document_versions v JOIN documents d ON d.id = v.document_id "
+        "WHERE d.collection_id = $1 AND v.parser_version = 'pypdf+jats/jats-1' AND v.status = 'ready' "
+        "AND EXISTS (SELECT 1 FROM chunks c WHERE c.version_id = v.id)", collection,
+    ))[0]["n"]  # fmt: skip
+    stale_after = len(await services.documents.stale_versions(
+        collection, process.current_parsers(), services.chunker_version, 1000
+    ))  # fmt: skip
+    second_redo = await process.reprocess(services, live)
+    chunks_after_redo = (await rows(
+        "SELECT count(*) AS n FROM chunks WHERE version_id IN (SELECT v.id FROM document_versions v "
+        "JOIN documents d ON d.id = v.document_id WHERE d.collection_id = $1)", collection,
+    ))[0]["n"]  # fmt: skip
+    final_integrity = await integrity(database)
+    same_text = all(sorted(new_texts.get(d, [])) == old_texts[d] for d in old_texts if old_texts[d])
+
     seconds = max(stage["process_seconds"], 0.001)
     result = {
         "model": model_identity,
@@ -320,6 +412,17 @@ async def run(rig: li.Rig, limit: int, ollama_url: str, model: str) -> dict[str,
         "second_run_exit": second_exit,
         "second_run_new_chunks": after_chunks - before[0],
         "second_run_new_jobs": after_jobs - before[1],
+        "integrity_after_first_run": first_integrity,
+        "reprocess": {
+            "stale_found": stale_before,
+            "dry_run_changed_what_is_shown": still_active_after_dry != old_active,
+            "documents_moved_to_a_new_version": len(moved),
+            "old_versions_kept_with_their_chunks": old_still_there,
+            "stale_left": stale_after,
+            "chunks_after_second_reprocess": chunks_after_redo,
+            "same_chunk_text_as_before": same_text,
+        },
+        "integrity_after_reprocess": final_integrity,
     }
     checks = {
         "process_run_exited_0": first_exit == 0 and second_exit == 0,
@@ -339,6 +442,15 @@ async def run(rig: li.Rig, limit: int, ollama_url: str, model: str) -> dict[str,
         ),
         "titles_find_their_paper": bool(titles) and title_hits / len(titles) >= RETRIEVAL_TARGET,
         "sentences_find_their_paper": bool(sentences) and sentence_hits / len(sentences) >= RETRIEVAL_TARGET,
+        "no_orphans_or_dead_jobs": not any(first_integrity.values())
+        and not any(final_integrity.values()),
+        "stale_documents_found": stale_before == len(ready) > 0,
+        "dry_run_changes_nothing": dry_exit == 0 and still_active_after_dry == old_active,
+        "every_stale_document_moved_to_a_new_version": redo_exit == 0 and len(moved) == len(ready),
+        "old_versions_kept_until_retired": old_still_there == len(ready),
+        "nothing_stale_afterwards": stale_after == 0 and second_redo == 0,
+        "reprocessing_twice_adds_nothing": chunks_after_redo == 2 * len(chunk_rows),
+        "redone_text_is_the_same": same_text,
         "second_run_changes_nothing": not (result["second_run_new_chunks"] or result["second_run_new_jobs"]),
     }  # fmt: skip
     await services.close()

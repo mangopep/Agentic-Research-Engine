@@ -5,6 +5,11 @@ the version, so running it again makes no second job), and works those jobs: rea
 embed, save.
 It is one bounded pass, safe to repeat, so a scheduler only calls it.
 
+`reprocess` finds documents whose active version was made by older extraction or chunking code than is
+running now, and stores each one's bytes again as a new version, which `run` then processes. The old version
+stays active until the new one is ready, so nothing disappears while it is redone, and a version that fails
+leaves the old one showing. `--dry-run` only reports how many documents, by the code that made them.
+
 `requeue-failed` puts failed versions back, for an operator who has fixed what failed them (a smaller chunk
 size, a model that is back, an extractor fixed). It names who and why in the admin audit.
 
@@ -16,12 +21,14 @@ import asyncio
 import logging
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from rag_engine.adapters.jats import JatsExtractor
 from rag_engine.adapters.ollama import OllamaEmbeddings
-from rag_engine.adapters.pdf import IsolatedPdfExtractor
+from rag_engine.adapters.pdf import IsolatedPdfExtractor, PdfExtractor
 from rag_engine.adapters.postgres import Database, DocumentStore, JobQueue
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
@@ -29,13 +36,14 @@ from rag_engine.apps.embedding import ObservedChunker, ObservedProvider
 from rag_engine.apps.storage import GroupStores, ObservedStore
 from rag_engine.engine.core.chunking import ChunkingConfig
 from rag_engine.engine.core.context import request_context
+from rag_engine.engine.core.documents import NewVersion
 from rag_engine.engine.core.embedding import EmbeddingLimits
 from rag_engine.engine.core.errors import ConflictError, EngineError
 from rag_engine.engine.core.extraction import ExtractedDocument
 from rag_engine.engine.core.processing import PROCESS_KIND
 from rag_engine.engine.services.chunker import Chunker
 from rag_engine.engine.services.embedder import Embedder
-from rag_engine.engine.services.ingestion import process_one
+from rag_engine.engine.services.ingestion import PARSER_PENDING, process_one
 from rag_engine.engine.services.processing import ProcessingHandler
 
 log = logging.getLogger("rag_engine.process")
@@ -45,6 +53,14 @@ MAX_ATTEMPTS = 5
 ENQUEUE_BATCH = 500
 
 
+def current_parsers() -> tuple[str, ...]:
+    """What `parser_version` holds for a version made by the code that is running now."""
+    return (
+        f"{PARSERS}/{JatsExtractor.name}-{JatsExtractor.version}",
+        f"{PARSERS}/{PdfExtractor.name}-{PdfExtractor.version}",
+    )
+
+
 @dataclass
 class Services:
     database: Database
@@ -52,6 +68,7 @@ class Services:
     stores: GroupStores
     queue: JobQueue
     handler: ProcessingHandler
+    chunker_version: str
     provider: OllamaEmbeddings
     instruments: telemetry.Telemetry
 
@@ -101,16 +118,19 @@ async def build(settings: Settings) -> Services | None:
     embedder = Embedder(
         ObservedProvider(provider, instruments), EmbeddingLimits(max_items=16, max_tokens=8192)
     )
+    chunker = ObservedChunker(Chunker(model.tokenizer, config), instruments)
     handler = ProcessingHandler(
         stores,
         documents,
         extract,
-        ObservedChunker(Chunker(model.tokenizer, config), instruments),
+        chunker,
         embedder,
         model.identity,
         PARSERS,
     )
-    return Services(database, documents, stores, JobQueue(database), handler, provider, instruments)
+    return Services(
+        database, documents, stores, JobQueue(database), handler, chunker.version, provider, instruments
+    )
 
 
 async def run(services: Services, arguments: argparse.Namespace) -> int:
@@ -173,7 +193,57 @@ async def requeue_failed(services: Services, arguments: argparse.Namespace) -> i
     return 0
 
 
-COMMANDS = {"run": run, "requeue-failed": requeue_failed}
+async def reprocess(services: Services, arguments: argparse.Namespace) -> int:
+    collection = await services.documents.ensure_collection(arguments.collection)
+    await services.documents.trust_group(collection)
+    parsers = current_parsers()
+    by_code: Counter[str] = Counter()
+    stored = 0
+    seen: set[tuple[str, str]] = set()
+    while True:
+        batch = await services.documents.stale_versions(
+            collection, parsers, services.chunker_version, ENQUEUE_BATCH
+        )
+        batch = [b for b in batch if (b.source, b.external_id) not in seen]
+        if not batch:
+            break
+        for stale in batch:
+            seen.add((stale.source, stale.external_id))
+            by_code[f"{stale.parser_version} + {stale.chunker_version}"] += 1
+        if arguments.dry_run:
+            if len(batch) < ENQUEUE_BATCH:
+                break
+            log.warning("a dry run stops after the first batch", extra={"batch": len(batch)})
+            break
+        for stale in batch:
+            await services.documents.register_version(  # the same bytes again: a new, pending version
+                NewVersion(
+                    stale.collection_id,
+                    stale.source,
+                    stale.external_id,
+                    stale.content_hash,
+                    PARSER_PENDING,
+                    PARSER_PENDING,
+                    datetime.now(UTC),
+                    title=stale.title,
+                    object_key=stale.object_key,
+                    source_revision=stale.source_revision,
+                    size_bytes=stale.size_bytes,
+                )
+            )
+            stored += 1
+    log.info(
+        "stale documents",
+        extra={"count": sum(by_code.values()), "stored_again": stored, "dry_run": arguments.dry_run},
+    )
+    for code, count in sorted(by_code.items()):
+        log.info("stale by code", extra={"code": code, "documents": count})
+    if arguments.dry_run:
+        return 0
+    return await run(services, arguments)
+
+
+COMMANDS = {"run": run, "reprocess": reprocess, "requeue-failed": requeue_failed}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -183,6 +253,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--max-versions", type=int, default=1000)
     p.add_argument("--seconds", type=float, default=600)
     p.add_argument("--lease-seconds", type=float, default=900)
+    p.add_argument("--dry-run", action="store_true", help="reprocess: only report what is out of date")
     p.add_argument("--actor", help="requeue-failed: who (recorded)")
     p.add_argument("--reason", help="requeue-failed: why (recorded)")
     p.add_argument("--failure-prefix", help="requeue-failed: only versions whose failure starts with this")
