@@ -247,6 +247,14 @@ def _label_lines(text: str, pieces: list[tuple[str, float, bool, str]]) -> list[
 StyleKey = tuple[str, float, bool]  # font, size, bold
 
 
+_DIGITS = re.compile(r"\d+")
+
+
+def _repeat_key(text: str) -> str:
+    """A line with its numbers blanked: `Journal | 13:5560 3` and `... 4` are one running header."""
+    return _DIGITS.sub("#", text)
+
+
 def _style_key(line: _Line) -> StyleKey:
     return (line.font, round(line.size, 1), line.bold)
 
@@ -308,7 +316,7 @@ def _heading_styles(
     stats: dict[StyleKey, dict[str, float]] = {}
     previous: StyleKey | None = None
     for line in flat:
-        if line.text in repeated:
+        if _repeat_key(line.text) in repeated:
             continue  # a running header is invisible here: no candidate, and not held against its style
         key = _style_key(line)
         leader = key != previous  # the first line of a run of lines in one style
@@ -353,7 +361,7 @@ def _plausible_heading(line: _Line, style: _Style, *, wrapped: bool) -> bool:
         or len(text) > MAX_HEADING_CHARS
     ):
         return False
-    if text in style.repeated or _prose_like(text) or _label_like(text) or _numeric_row(text):
+    if _repeat_key(text) in style.repeated or _prose_like(text) or _label_like(text) or _numeric_row(text):
         return False
     return wrapped or text[0].isupper() or text[0].isdigit()
 
@@ -401,7 +409,7 @@ def _garbled_share(text: str) -> float:
 
 class PdfExtractor:
     name = "pypdf"
-    version = "1"
+    version = "2"  # 2: a running header with a page number is not a heading
 
     def __init__(self, ocr: OcrFunction | None = None, *, use_tesseract: bool = True) -> None:
         """`ocr` reads one page that has no text. Without one, tesseract is used when it is installed."""
@@ -503,7 +511,8 @@ class PdfExtractor:
         chars_by_style: Counter[StyleKey] = Counter()
         text_pages = [lines for _, lines, by_ocr in page_lines if not by_ocr]
         for lines in text_pages:
-            pages_with.update({line.text for line in lines})  # the same line on 3+ pages is a running header
+            # the same line on 3+ pages, apart from its numbers, is a running header
+            pages_with.update({_repeat_key(line.text) for line in lines})
             for line in lines:
                 chars_by_style[_style_key(line)] += len(line.text)
         body = max(chars_by_style, key=lambda k: chars_by_style[k], default=("", 0.0, False))
