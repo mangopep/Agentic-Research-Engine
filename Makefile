@@ -123,6 +123,9 @@ memory-storage: ## Measure the object store's memory over repeating load (needs 
 live-ingest: ## Ingest real PMC articles into the real stack (needs Docker and network)
 	$(UV_RUN) python scripts/live_ingest.py $(MAX)
 
+live-pipeline: ## One run of the whole pipeline on real PMC articles with a real Ollama model (needs Docker, network, ollama)
+	$(UV_RUN) python scripts/live_pipeline.py $(MAX)
+
 image: ## Build the project images for this machine
 	docker build --build-arg BUILD_COMMIT=$$(git rev-parse HEAD) --tag rag-engine:local .
 	docker build --pull --tag rag-engine-postgres:local deploy/postgres
