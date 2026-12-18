@@ -1,4 +1,4 @@
-# ruff: noqa: E501, ASYNC240
+# ruff: noqa: E501, ASYNC240, S607
 """Acceptance of scheduled backups on a real stack with real papers: schedule, retention, failure, restart, drill.
 
     python scripts/backup_acceptance.py DATASET_DIR [--papers 12]
@@ -40,7 +40,7 @@ from typing import Any
 from uuid import uuid4
 
 import trust_groups
-from backup import ROOT, Stack
+from backup import ROOT, BackupError, Stack
 from local_secrets import create
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.migrate import migrate
@@ -235,7 +235,7 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
     # 5. a run killed in the middle. The store is paused so that the export hangs and the run stays running.
     time.sleep(1.1)
     rig.stack.run("pause", "objectstore")
-    process = rig.scheduled(keep=2, start_new_session=True)
+    process = rig.scheduled(keep=2)
     deadline = time.monotonic() + 60
     while rig.sql("SELECT count(*) FROM backup_runs WHERE state = 'running'") != "1":
         if time.monotonic() > deadline:
@@ -249,15 +249,16 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
     time.sleep(8)  # the dump is taken and the export is stuck: the run is half written
     half_written = rig.partial()
     heartbeat_age = value('rag_backup_running_heartbeat_age_seconds{kind="backup"}')
-    os.killpg(process.pid, signal.SIGKILL)
+    subprocess.run(["pkill", "-KILL", "-P", str(process.pid)], check=False)  # noqa: S603  its docker clients
+    process.send_signal(signal.SIGKILL)
     process.communicate()
     stray = subprocess.run(  # noqa: S603  fixed command
-        ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}",  # noqa: S607
+        ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}",
          "--filter", "label=com.docker.compose.oneoff=True"],
         capture_output=True, text=True, check=False,
     ).stdout.split()  # fmt: skip
     for container in stray:  # the killed run's container, which nothing owns now
-        subprocess.run(["docker", "rm", "-f", container], check=False, capture_output=True)  # noqa: S603, S607
+        subprocess.run(["docker", "rm", "-f", container], check=False, capture_output=True)  # noqa: S603
     rig.stack.run("unpause", "objectstore")
     time.sleep(1.1)
     checks["running_run_reported"] = bool(running_seen)
@@ -270,7 +271,17 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
     checks["half_written_directory_removed_by_the_next_run"] = bool(after_kill.get("removed_interrupted"))
     checks["no_partial_backup_remains"] = not rig.partial() and len(rig.complete()) == 2
 
-    # 6. restarts
+    # 6. restarts. After a minute's freeze the store takes a while to register its volumes again.
+    def store_healthy() -> bool:
+        health = subprocess.run(  # noqa: S603  fixed command
+            ["docker", "inspect", "-f", "{{.State.Health.Status}}", f"{PROJECT}-objectstore-1"],
+            capture_output=True, text=True, check=False,
+        ).stdout.strip()  # fmt: skip
+        return health == "healthy"
+
+    started_waiting = time.monotonic()
+    eventually(store_healthy, 180, "the store to be healthy again after the freeze")
+    log["store_seconds_to_recover_after_the_freeze"] = round(time.monotonic() - started_waiting, 1)
     figures = {name: value(name) for name in (success, 'rag_backup_last_objects{kind="backup"}')}
     rig.stack.run("restart", "worker", "prometheus")
     rig.stack.run("up", "--detach", "--wait", "--wait-timeout=120", "worker", "prometheus")
@@ -318,8 +329,23 @@ def main(argv: list[str]) -> int:
         progress: dict[str, Any] = {}
         try:
             result = run(rig, arguments.dataset, arguments.papers, progress)
-        except AssertionError as error:  # say how far it got, and what the last run reported
-            result = {**progress["log"], "checks": progress["checks"], "ok": False, "stopped": str(error)}
+        except (AssertionError, BackupError) as error:  # say how far it got, and what the last run reported
+            result = {
+                **progress["log"],
+                "checks": progress["checks"],
+                "ok": False,
+                "stopped": str(error)[-1500:],
+            }
+            result["containers"] = subprocess.run(  # noqa: S603  fixed command
+                ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={PROJECT}", "--format", "{{.Names}} {{.Status}}"],
+                capture_output=True, text=True, check=False,
+            ).stdout  # fmt: skip
+            result["objectstore_log"] = subprocess.run(  # noqa: S603
+                ["docker", "logs", "--tail", "25", f"{PROJECT}-objectstore-1"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stderr[-2500:]
             result["status_json"] = (
                 (rig.backups / "status.json").read_text() if (rig.backups / "status.json").exists() else None
             )
