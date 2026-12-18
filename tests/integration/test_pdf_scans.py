@@ -178,13 +178,9 @@ def test_the_words_of_a_good_scan_are_read_within_the_targets(scenario: str, tar
     assert statistics.median(words) >= target, statistics.median(words)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="not met: measured 0.88 (clean) and 0.85 (office) against 0.95 and 0.90. What is missed is "
-    "mostly citation superscripts, chemical subscripts and signs; see docs/adr/0016",
-)
 @pytest.mark.parametrize(("scenario", "target"), [("clean-300", 0.95), ("office-200", 0.90)])
 def test_the_numbers_of_a_good_scan_are_read_within_the_targets(scenario: str, target: float) -> None:
+    """Fails today (0.88 and 0.85 measured): OCR numbers are not accepted. Not an expected failure."""
     _, numbers, _, _ = measure(scenario)
     assert statistics.median(numbers) >= target, statistics.median(numbers)
 
