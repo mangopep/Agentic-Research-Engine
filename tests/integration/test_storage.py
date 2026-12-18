@@ -382,17 +382,32 @@ def test_features_named_in_open_advisories_are_closed(services: Services) -> Non
 
 
 def test_only_the_s3_ports_listen_beyond_the_container_and_nothing_runs_as_root(services: Services) -> None:
-    listening = services.compose("exec", "-T", "objectstore", "netstat", "-ltn")
-    exposed = {
-        line.split()[3].rsplit(":", 1)[1]
-        for line in listening.splitlines()
-        if line.startswith("tcp") and not line.split()[3].startswith(("127.", "::1:"))
-    }
+    # The kernel's own table of listeners, read inside the container. A line is `sl local rem state ...`,
+    # state 0A is listening, and an address is hexadecimal, each four bytes reversed (127.0.0.1 is 0100007F).
+    listening = services.compose("exec", "-T", "objectstore", "cat", "/proc/net/tcp", "/proc/net/tcp6")
+    mapped = "0000000000000000FFFF0000"  # an IPv4 address seen on an IPv6 socket
+
+    def loopback(address: str) -> bool:
+        if len(address) == 8:
+            return address.endswith("7F")  # 127.x.y.z
+        return address == "00000000000000000000000001000000" or (
+            address.startswith(mapped) and address.endswith("7F")
+        )
+
+    exposed = set()
+    for line in listening.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and fields[3] == "0A":
+            address, port = fields[1].rsplit(":", 1)
+            if not loopback(address):
+                exposed.add(str(int(port, 16)))
     # S3, its gRPC port (which requires the signing key), and the metrics the application reads to
     # tell a full store from an outage. The metrics port is never published and carries no secret.
     assert exposed == {"8333", "18333", "9327"}
     assert services.compose("port", "objectstore", "9327", expect=(0, 1)).strip() == ""
-    metrics = services.compose("exec", "-T", "objectstore", "wget", "-qO-", "http://127.0.0.1:9327/metrics")
+    request = "exec 3<>/dev/tcp/127.0.0.1/9327; printf 'GET /metrics HTTP/1.0\\r\\n\\r\\n' >&3; cat <&3"
+    metrics = services.compose("exec", "-T", "objectstore", "bash", "-c", request)
+    assert "rag_" in metrics or "SeaweedFS" in metrics or "# HELP" in metrics, "no metrics were served"
     for name in ("rag_s3_admin_secret_key", "objectstore_signing_key", "objectstore_encryption_key"):
         assert services.secret(name) not in metrics
     for role in ("rw", "maint", "ro"):
