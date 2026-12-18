@@ -246,7 +246,12 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
         90,
         "running in Prometheus",
     )
-    time.sleep(8)  # the dump is taken and the export is stuck: the run is half written
+    # The directory exists from the start of the run, and the paused store keeps it from finishing: kill it now.
+    deadline = time.monotonic() + 60
+    while not rig.partial():
+        if time.monotonic() > deadline:
+            raise AssertionError("the run never made its directory")
+        time.sleep(0.05)
     half_written = rig.partial()
     heartbeat_age = value('rag_backup_running_heartbeat_age_seconds{kind="backup"}')
     subprocess.run(["pkill", "-KILL", "-P", str(process.pid)], check=False)  # noqa: S603  its docker clients
@@ -308,7 +313,9 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
         cwd=ROOT, env=rig.environment, text=True, capture_output=True, timeout=1800, check=False,
     )  # fmt: skip
     try:
-        log["restore_drill"] = json.loads(drill.stdout)
+        log["restore_drill"] = json.loads(
+            drill.stdout[drill.stdout.index('{\n  "backup"') :]
+        )  # after the logs of the restore
     except ValueError:
         log["restore_drill"] = {"stdout": drill.stdout[-500:], "stderr": drill.stderr[-1500:]}
     checks["restore_drill_passed"] = drill.returncode == 0 and bool(log["restore_drill"].get("ok"))
