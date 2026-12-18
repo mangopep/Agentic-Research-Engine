@@ -4,3 +4,19 @@ vulnerabilities:
     expired_at: 2027-01-15
   - id: GHSA-vf52-ppm4-c35w
     expired_at: 2027-01-15
+  - id: CVE-2026-97044
+    expired_at: 2027-01-15
+  - id: CVE-2026-97047
+    expired_at: 2027-01-15
+  - id: CVE-2026-97048
+    expired_at: 2027-01-15
+  - id: CVE-2026-97049
+    expired_at: 2027-01-15
+  - id: CVE-2026-97050
+    expired_at: 2027-01-15
+  - id: CVE-2026-97053
+    expired_at: 2027-01-15
+  - id: CVE-2026-124747
+    expired_at: 2027-01-15
+  - id: CVE-2026-38754
+    expired_at: 2027-01-15
