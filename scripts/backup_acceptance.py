@@ -198,8 +198,19 @@ def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[
         time.sleep(1.1)  # each backup is named by the second
         rig.run_scheduled(keep=2)
     checks["retention_keeps_two"] = len(rig.complete()) == 2 and not rig.partial()
-    last_good = json.loads((rig.backups / "status.json").read_text())["last_success_at"]
-    eventually(lambda: abs((value(success) or 0) - last_good) < 5, 90, "the latest success in Prometheus")
+
+    def last_success_in_the_ledger() -> float:
+        return float(
+            rig.sql(
+                "SELECT EXTRACT(EPOCH FROM max(finished_at)) FROM backup_runs WHERE kind = 'backup' AND state = 'succeeded'"
+            )
+        )
+
+    eventually(
+        lambda: abs((value(success) or 0) - last_success_in_the_ledger()) < 0.01,
+        90,
+        "the latest success in Prometheus",
+    )
     before_failure = value(success)
 
     # 4. a failure, then recovery

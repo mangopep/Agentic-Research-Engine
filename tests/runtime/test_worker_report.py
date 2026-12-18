@@ -82,3 +82,28 @@ def test_every_dependency_is_checked_even_when_an_earlier_one_is_down(tmp_path: 
     asyncio.run(scenario())
     assert first.checks > 1
     assert second.checks > 1  # its up/down figure is kept current, not left at the last value
+
+
+class Hanging(Down):
+    async def check(self) -> None:
+        await asyncio.sleep(3600)
+
+
+def test_reports_are_not_held_back_by_a_dependency_check_that_hangs(tmp_path: Path) -> None:
+    """A paused object store makes its check slow; what the database says about backups must still get out."""
+    reported: list[None] = []
+
+    async def report() -> None:
+        reported.append(None)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        running = asyncio.create_task(
+            worker.run([Hanging("objectstore")], stop, tmp_path / "h", interval=0.01, report=report)
+        )
+        await asyncio.sleep(0.2)
+        assert reported, "the report waited for the hanging check"
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+    asyncio.run(scenario())
