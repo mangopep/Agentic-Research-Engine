@@ -12,9 +12,16 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 
 from rag_engine.adapters import pdf as pdf_module
-from rag_engine.adapters.pdf import IsolatedPdfExtractor, PdfExtractor, tesseract_available, tesseract_ocr
+from rag_engine.adapters.pdf import (
+    IsolatedPdfExtractor,
+    OcrPage,
+    PdfExtractor,
+    parse_tesseract_tsv,
+    tesseract_available,
+    tesseract_ocr,
+)
 from rag_engine.engine.core.errors import InvalidInputError
-from rag_engine.engine.core.extraction import BlockKind, numeric_tokens
+from rag_engine.engine.core.extraction import BlockKind, ExtractedDocument, numeric_tokens
 
 Line = tuple[float, bool, str]  # font size, bold, text
 FILLER = "The participants took part in the study for twelve weeks and were seen every four weeks"
@@ -235,7 +242,9 @@ def test_real_tesseract_reads_a_scanned_page() -> None:
         draw.text((60, 80 + row * 120), text, fill="black", font=font)
     out = io.BytesIO()
     image.save(out, format="PDF")
-    text = tesseract_ocr(out.getvalue(), 0)
+    page = tesseract_ocr(out.getvalue(), 0)
+    text = page.text
+    assert 0.6 < page.confidence <= 1.0
     assert "12.5" in text and "38" in text and "dose" in text.lower()
 
 
@@ -358,3 +367,62 @@ def test_every_block_has_its_own_locator_so_a_citation_can_name_the_block() -> N
     locators = [b.span.locator for b in doc.blocks]  # type: ignore[attr-defined]
     assert len(locators) == len(set(locators)) > 6
     assert all(loc.startswith(f"page:{b.span.page}/") for loc, b in zip(locators, doc.blocks, strict=True))  # type: ignore[attr-defined]
+
+
+def scanned_pdf(read: OcrPage | str, blank: int = 2) -> ExtractedDocument:
+    pdf = with_blank_pages(make_pdf([prose()]), blank)
+    return PdfExtractor(lambda _pdf, _page: read, use_tesseract=False).extract(pdf, "application/pdf")
+
+
+def test_a_block_read_by_ocr_carries_how_sure_the_engine_was_but_never_more_than_a_text_layer() -> None:
+    text = "Scanned results\n" + "\n".join(f"{FILLER} scan {i}." for i in range(3))
+    sure = scanned_pdf(OcrPage(text, 0.82))
+    unsure = scanned_pdf(OcrPage(text, 0.64))
+    certain = scanned_pdf(OcrPage(text, 0.99))
+
+    def ocr(doc: ExtractedDocument) -> set[float]:
+        return {b.confidence for b in doc.blocks if b.attributes.get("ocr")}
+
+    assert ocr(sure) == {0.82} and ocr(unsure) == {0.64} and ocr(certain) == {0.85}
+
+
+def test_pages_the_ocr_engine_doubts_are_not_indexed_and_too_many_quarantine_the_document() -> None:
+    text = "Scanned results\n" + "\n".join(f"{FILLER} scan {i}." for i in range(3))
+    doubtful = scanned_pdf(OcrPage(text, 0.41), blank=1)  # 1 of 2 pages
+    assert doubtful.quality.quarantine
+    assert "1 of 2 pages could not be read" in doubtful.quality.reasons[0]
+    assert "ocr-low-confidence:1" in doubtful.quality.flags
+    assert doubtful.blocks == ()
+
+
+def test_one_doubtful_page_among_many_is_left_out_and_reported() -> None:
+    pages = [prose(tag=f"p{i}") for i in range(12)]
+    pdf = with_blank_pages(make_pdf(pages), 1)
+    text = "Scanned results\n" + "\n".join(f"{FILLER} scan {i}." for i in range(3))
+    doc = PdfExtractor(lambda _p, _n: OcrPage(text, 0.3), use_tesseract=False).extract(pdf, "application/pdf")
+    assert not doc.quality.quarantine
+    assert {"unreadable-pages:1", "ocr-low-confidence:1"} <= set(doc.quality.flags)
+    assert not [b for b in doc.blocks if b.attributes.get("ocr")]
+
+
+def test_the_tesseract_table_becomes_lines_paragraphs_and_a_mean_confidence() -> None:
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+    def row(level: int, b: int, par: int, line: int, word: int, conf: float, text: str) -> str:
+        return f"{level}\t1\t{b}\t{par}\t{line}\t{word}\t0\t0\t10\t10\t{conf}\t{text}"
+
+    tsv = "\n".join(
+        [
+            head,
+            row(1, 0, 0, 0, 0, -1, ""),
+            row(5, 1, 1, 1, 1, 96, "Dose"),
+            row(5, 1, 1, 1, 2, 90, "was"),
+            row(5, 1, 1, 2, 1, 80, "12.5"),
+            row(5, 2, 1, 1, 1, 70, "Next"),
+            row(5, 2, 1, 1, 2, -1, ""),  # no word, no confidence
+        ]
+    )
+    page = parse_tesseract_tsv(tsv)
+    assert page.text == "Dose was\n12.5\n\nNext"
+    assert page.confidence == pytest.approx((0.96 + 0.90 + 0.80 + 0.70) / 4)
+    assert parse_tesseract_tsv(head) == OcrPage("", 0.0)
