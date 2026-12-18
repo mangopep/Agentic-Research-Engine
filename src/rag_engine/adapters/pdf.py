@@ -27,6 +27,7 @@ import shutil
 import subprocess
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from multiprocessing.connection import Connection
 from typing import Any
 
@@ -74,16 +75,31 @@ _WORD = re.compile(r"\w+")
 _SENTENCE_END = re.compile(r"[;,]$|-$")
 _PROSE = re.compile(r"[.!?]\s+[A-Za-z]|\(\d{1,3}(?:[,\u2013-]\d{1,3})*\)|\b(?:e\.g\.|i\.e\.|et al\.?)")
 
-OcrFunction = Callable[[bytes, int], str]  # (pdf bytes, zero-based page) -> text; may raise OSError
+OCR_MIN_CONFIDENCE = 0.60  # a page Tesseract itself is this unsure of is not indexed: it counts as unreadable
+OCR_MAX_CONFIDENCE = 0.85  # a block read from an image is never as sure as one read from a text layer
+
+
+@dataclass(frozen=True)
+class OcrPage:
+    """What an OCR engine read from one page, and how sure it was (the mean over its words, 0 to 1)."""
+
+    text: str
+    confidence: float
+
+
+OcrFunction = Callable[
+    [bytes, int], "str | OcrPage"
+]  # (pdf bytes, zero-based page) -> text; may raise OSError
 
 
 def tesseract_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
-def tesseract_ocr(pdf: bytes, page: int, timeout: float = 120.0) -> str:
-    """Draw the page at 300 dpi (pypdfium2) and read it with Tesseract. Needs the `ocr` extra and the
-    tesseract program; raises OSError when either is missing, so the caller can quarantine honestly."""
+def tesseract_ocr(pdf: bytes, page: int, timeout: float = 120.0) -> OcrPage:
+    """Draw the page at 300 dpi (pypdfium2) and read it with Tesseract, keeping its confidence in each word.
+    Needs the `ocr` extra and the tesseract program; raises OSError when either is missing, so the caller can
+    quarantine honestly."""
     try:
         import pypdfium2  # optional dependency, only needed here
     except ImportError as error:
@@ -96,7 +112,7 @@ def tesseract_ocr(pdf: bytes, page: int, timeout: float = 120.0) -> str:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     done = subprocess.run(  # the command is fixed and the image goes in on stdin
-        ["tesseract", "stdin", "stdout", "-l", "eng"],  # noqa: S607
+        ["tesseract", "stdin", "stdout", "-l", "eng", "tsv"],  # noqa: S607
         input=buffer.getvalue(),
         capture_output=True,
         check=False,
@@ -104,7 +120,37 @@ def tesseract_ocr(pdf: bytes, page: int, timeout: float = 120.0) -> str:
     )
     if done.returncode:
         raise OSError("tesseract failed")
-    return done.stdout.decode(errors="replace")
+    return parse_tesseract_tsv(done.stdout.decode(errors="replace"))
+
+
+def parse_tesseract_tsv(tsv: str) -> OcrPage:
+    """Text in reading order (a line per line, a blank line per paragraph) and the mean word confidence."""
+    lines: list[str] = []
+    words: list[str] = []
+    confidences: list[float] = []
+    place: tuple[str, str, str] | None = None
+    for row in tsv.splitlines()[1:]:
+        cells = row.split("\t", 11)
+        if len(cells) < 12 or cells[0] != "5" or not cells[11].strip():
+            continue  # only words: pages, blocks, paragraphs and lines are the structure around them
+        try:
+            confidence = float(cells[10])
+        except ValueError:
+            continue
+        if confidence < 0:
+            continue
+        here = (cells[2], cells[3], cells[4])  # block, paragraph, line
+        if place is not None and here != place:
+            lines.append(" ".join(words))
+            if here[:2] != place[:2]:
+                lines.append("")
+            words = []
+        place = here
+        words.append(cells[11].strip())
+        confidences.append(confidence / 100)
+    if words:
+        lines.append(" ".join(words))
+    return OcrPage("\n".join(lines), sum(confidences) / len(confidences) if confidences else 0.0)
 
 
 def _pdf_block(
@@ -455,6 +501,8 @@ class PdfExtractor:
         failed: list[int] = []
         empty: list[int] = []
         ocr_pages: list[int] = []
+        ocr_confidence: dict[int, float] = {}  # page -> how sure the OCR engine was
+        unsure: list[int] = []
         raw_texts: list[str] = []
         repaired_total = leftover_total = 0
         for number, page in enumerate(reader.pages, start=1):
@@ -471,19 +519,28 @@ class PdfExtractor:
                 if self._ocr is None:
                     continue
                 try:
-                    text, pieces = self._ocr(content, number - 1), []
+                    read = self._ocr(content, number - 1)
                 except (OSError, subprocess.SubprocessError):
                     failed.append(number)
                     continue
+                text, pieces = (read, []) if isinstance(read, str) else (read.text, [])
                 if sum(c.isalnum() for c in text) < NO_TEXT_CHARS:
                     continue  # a genuinely blank page
+                sure = OCR_CONFIDENCE if isinstance(read, str) else read.confidence
+                if sure < OCR_MIN_CONFIDENCE:
+                    unsure.append(number)  # the engine doubts its own reading: do not index it
+                    failed.append(number)
+                    continue
                 ocr_pages.append(number)
+                ocr_confidence[number] = min(sure, OCR_MAX_CONFIDENCE)
             raw_texts.append(text)
             page_lines.append((number, _label_lines(text, pieces), number in ocr_pages))
 
         flags: list[str] = []
         if failed:
             flags.append(f"unreadable-pages:{len(failed)}")
+        if unsure:
+            flags.append(f"ocr-low-confidence:{len(unsure)}")
         if len(failed) / pages > MAX_FAILED_PAGE_SHARE:
             return quarantined(f"{len(failed)} of {pages} pages could not be read", tuple(flags))
         needs_ocr = [n for n in empty if n not in ocr_pages and n not in failed and self._ocr is None]
@@ -518,7 +575,7 @@ class PdfExtractor:
         body = max(chars_by_style, key=lambda k: chars_by_style[k], default=("", 0.0, False))
         repeated = frozenset(text for text, n in pages_with.items() if n >= 3)
         style = _Style(body, _heading_styles(text_pages, body, repeated), repeated)
-        blocks = self._blocks(page_lines, style)
+        blocks = self._blocks(page_lines, style, ocr_confidence)
         if not any(b.kind is BlockKind.HEADING for b in blocks):
             flags.append("no-headings-found")
 
@@ -543,7 +600,12 @@ class PdfExtractor:
             digest, self.name, self.version, tuple(blocks), report, {"pages": pages, "ocr_pages": ocr_pages}
         )
 
-    def _blocks(self, page_lines: list[tuple[int, list[_Line], bool]], style: _Style) -> list[Block]:
+    def _blocks(
+        self,
+        page_lines: list[tuple[int, list[_Line], bool]],
+        style: _Style,
+        ocr_confidence: dict[int, float],
+    ) -> list[Block]:
         blocks: list[Block] = []
         stack: list[tuple[float, str]] = []  # (heading size, heading text) from outermost to innermost
 
@@ -566,7 +628,7 @@ class PdfExtractor:
                     text = normalise_text(join_split_words("\n".join(run)))
                     if text:
                         locator = next_locator(number, by_ocr)
-                        confidence = OCR_CONFIDENCE if by_ocr else TEXT_CONFIDENCE
+                        confidence = ocr_confidence.get(number, OCR_CONFIDENCE) if by_ocr else TEXT_CONFIDENCE
                         attributes: dict[str, object] = {"ocr": True} if by_ocr else {}
                         blocks.append(
                             _pdf_block(
