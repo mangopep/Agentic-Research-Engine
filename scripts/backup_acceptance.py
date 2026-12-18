@@ -161,9 +161,9 @@ async def store_papers(rig: Rig, dataset: Path, papers: int) -> int:
         await stores.close()
 
 
-def run(rig: Rig, dataset: Path, papers: int) -> dict[str, Any]:
-    log: dict[str, Any] = {}
-    checks: dict[str, bool] = {}
+def run(rig: Rig, dataset: Path, papers: int, progress: dict[str, Any]) -> dict[str, Any]:
+    log: dict[str, Any] = progress.setdefault("log", {})
+    checks: dict[str, bool] = progress.setdefault("checks", {})
     rig.stack.run("up", "--detach", "--build", "--wait", "--wait-timeout=300", *SERVICES)
     stored = asyncio.run(store_papers(rig, dataset, papers))
     log["objects_stored"] = stored
@@ -288,8 +288,17 @@ def main(argv: list[str]) -> int:
     arguments = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as directory:
         rig = Rig(Path(directory))
+        progress: dict[str, Any] = {}
         try:
-            result = run(rig, arguments.dataset, arguments.papers)
+            result = run(rig, arguments.dataset, arguments.papers, progress)
+        except AssertionError as error:  # say how far it got, and what the last run reported
+            result = {**progress["log"], "checks": progress["checks"], "ok": False, "stopped": str(error)}
+            result["status_json"] = (
+                (rig.backups / "status.json").read_text() if (rig.backups / "status.json").exists() else None
+            )
+            result["backup_runs"] = rig.sql(
+                "SELECT kind, state, backup_name, error FROM backup_runs ORDER BY started_at"
+            )
         finally:
             rig.stack.run("down", "--volumes", "--timeout=30")
     print(json.dumps(result, indent=2, default=str))
