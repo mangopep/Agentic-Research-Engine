@@ -109,6 +109,7 @@ nav:
       - "0015. Reconciliation deletes under per-object locks": adr/0015-reconciliation-without-pausing-saves.md
       - "0016. PDF extraction with pypdf, and OCR for pages without text": adr/0016-pdf-extraction-with-pypdf-and-ocr-fallback.md
       - "0017. nomic-embed-text as the default embedding model": adr/0017-nomic-embed-text-as-the-default-embedding-model.md
+      - "0018. Fast and precise reranking": adr/0018-fast-and-precise-reranking.md
 
 extra:
   generator: false # no "Made with Material for MkDocs" footer
