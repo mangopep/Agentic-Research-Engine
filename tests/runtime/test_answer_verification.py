@@ -359,3 +359,20 @@ def test_a_question_that_asks_how_many_twice_needs_two_counts() -> None:
     assert (
         incomplete_for("How many were enrolled?", "Both groups completed it [1].") == ""
     )  # one part: unchanged
+
+
+def test_a_question_about_a_range_needs_both_ends() -> None:
+    """Found on unseen papers (ba5, ba11): the range questions were answered with a name but no bounds."""
+    from rag_engine.engine.core.answering import incomplete_for
+
+    q = "What was the range of carbohydrate content in pounded yam, and which varieties had the lowest and highest values?"
+    assert incomplete_for(q, "The lowest was Oju-iyawo and the highest was TDr/02665 [2].")
+    assert incomplete_for(q, "It ranged from 19.41 to 24.12 per 100 g, in Oju-iyawo and TDr/02665 [1].") == ""
+    assert incomplete_for("What range of ages was included?", "Participants were 23 years old [1].")
+    assert incomplete_for("What range of ages was included?", "Ages ranged from 23 to 56 years [1].") == ""
+    assert (
+        incomplete_for("What was the limit of quantification?", "1.67 ug/L [1].") == ""
+    )  # not a range question
+    assert (
+        incomplete_for("How many samples were in the range of 5-10 mg?", "Eight samples [1].") == ""
+    )  # a count

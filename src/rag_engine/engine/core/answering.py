@@ -342,6 +342,10 @@ def _longest_shared_run(sentence: str, source: str) -> int:
     return best
 
 
+RANGE_QUESTION = re.compile(
+    r"\b(?:what|which)\s+(?:\w+\s+){0,3}?range\b|\brange\s+of\b|\bhow\s+(?:wide|long)\s+(?:was|is)\s+the\s+range\b",
+    re.I,
+)
 HOW_MANY = re.compile(r"\bhow many\b", re.I)
 SPELLED_COUNT = re.compile(
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
@@ -377,6 +381,14 @@ def incomplete_for(question: str, answer: str) -> str:
         if not PERCENT_SIGN.search(bare):
             return "the question asks for a percentage or proportion and the answer gives none"
         return ""
+    if RANGE_QUESTION.search(question) and not COUNT_QUESTION.search(question):
+        bounds = (
+            len(BARE_NUMBER.findall(bare))
+            + len(PERCENT_SIGN.findall(bare))
+            + len(SPELLED_COUNT.findall(bare))
+        )
+        if bounds < 2:
+            return f"the question asks for a range, and the answer gives {bounds} number(s), not both ends"
     if COUNT_QUESTION.search(question):
         percentages = len(PERCENT_SIGN.findall(bare))
         if not BARE_NUMBER.search(bare) and not NUMBER_WORDS.search(bare) and percentages:
