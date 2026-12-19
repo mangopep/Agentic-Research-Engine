@@ -12,6 +12,7 @@ Set E2E_URL and E2E_TOKEN to point at another installation; E2E_BROWSERS picks e
 import importlib.util
 import os
 from collections.abc import Iterator
+from typing import Any, cast
 
 import pytest
 
@@ -62,9 +63,9 @@ else:
         p.on(
             "console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None
         )
-        p.allowed = []  # type: ignore[attr-defined]  # messages a test provokes on purpose
+        cast(Any, p).allowed = []  # messages a test provokes on purpose
         yield p
-        unexpected = [e for e in errors if not any(a in e for a in p.allowed)]  # type: ignore[attr-defined]
+        unexpected = [e for e in errors if not any(a in e for a in cast(Any, p).allowed)]
         assert unexpected == [], f"the page logged errors: {unexpected}"
 
     @pytest.fixture

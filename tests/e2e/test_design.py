@@ -1,6 +1,7 @@
 """Themes, layout at every width, keyboard use and accessibility, in a real browser."""
 
 import json
+from typing import Any, cast
 
 import pytest
 from playwright.sync_api import Browser, Page, expect
@@ -46,7 +47,7 @@ def test_every_theme_is_complete_readable_and_accessible(page: Page, theme: str)
 
     # WebKit reports axe-core's own injected style element against the page's policy; no other test, which
     # runs without axe, logs it, so the application itself applies no inline style.
-    page.allowed.append("Refused to apply a stylesheet")  # type: ignore[attr-defined]
+    cast(Any, page).allowed.append("Refused to apply a stylesheet")
 
     page.add_init_script(f"localStorage.setItem('ere.theme', '{theme}')")
     open_workspace(page)

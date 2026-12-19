@@ -3,7 +3,7 @@ they feed the page are fixtures, never product evidence."""
 
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 from playwright.sync_api import Page, Route, expect
 
@@ -83,7 +83,7 @@ def test_hostile_markup_arriving_over_the_stream_is_shown_as_text_and_never_runs
 
 def test_a_server_that_cannot_be_reached_is_reported_and_a_retry_recovers(signed_in: Page) -> None:
     page = signed_in
-    page.allowed.append("ERR_FAILED")  # type: ignore[attr-defined]  # the abort below is the point
+    cast(Any, page).allowed.append("ERR_FAILED")  # the abort below is the point
     page.route("**/v1/answers", lambda route: route.abort())
     page.fill("#question", "How many adults were in the Brazilian cohort?")
     page.keyboard.press("Enter")
@@ -114,7 +114,7 @@ def test_an_expired_or_revoked_token_returns_to_sign_in_without_leaving_content_
 
 def test_the_token_is_never_in_local_storage_and_the_policy_blocks_inline_script(signed_in: Page) -> None:
     page = signed_in
-    page.allowed.append("Content Security Policy")  # type: ignore[attr-defined]  # the refusal below is the point
+    cast(Any, page).allowed.append("Content Security Policy")  # the refusal below is the point
     assert page.evaluate("JSON.stringify(Object.entries(localStorage))").count("rag") == 0
     policy = page.request.get(f"{URL}/ui/").headers["content-security-policy"]
     assert "unsafe-inline" not in policy
