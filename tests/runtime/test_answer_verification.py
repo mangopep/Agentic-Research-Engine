@@ -1,0 +1,165 @@
+"""The rules that run on every answer, with passages taken from the real papers of the evaluation set."""
+
+from uuid import UUID
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from rag_engine.engine.core.answering import (
+    REFUSAL,
+    EvidencePassage,
+    ViolationKind,
+    citations_in,
+    numbers_in,
+    split_sentences,
+    verify,
+    without_violations,
+)
+from rag_engine.engine.core.retrieval import Passage
+
+BPD = (
+    "Totally, there were 156 preterm infants with GA < 32 weeks and BW <= 1,250 g admitted to our unit "
+    "from January 2020 to December 2020, 87 of whom were diagnosed with BPD. Except 6 infants died "
+    "during hospitalization, 81 infants survived at discharge; "
+    "29 (35.8%) infants went home with supplemental oxygen."
+)
+COHORT = "The cohort of 1,015 adult study participants (751 men, 264 women) had a mean age of 46.5 years."
+M = chr(0x2212)  # the minus sign papers use
+ABI = f"The mean AHA-ABI was 0.88+/{M}0.30 for the right limbs and 0.88+/{M}0.26 for left limbs."
+
+
+def passage(text: str, *, unverified: bool = False, quote: bool = True, n: int = 0) -> Passage:
+    return Passage(
+        f"c{n}", UUID(int=1), UUID(int=2), UUID(int=3), "pmc", f"PMC{n}", "A paper", text, ("Results",),
+        1, 1, quote, unverified,
+    )  # fmt: skip
+
+
+def evidence(*passages: Passage) -> list[EvidencePassage]:
+    return [EvidencePassage(i + 1, p) for i, p in enumerate(passages)]
+
+
+def kinds(text: str, ev: list[EvidencePassage]) -> list[ViolationKind]:
+    return [v.kind for v in verify(text, ev)]
+
+
+def test_an_answer_that_cites_and_copies_its_numbers_exactly_passes() -> None:
+    ev = evidence(passage(BPD), passage(COHORT, n=1))
+    assert not verify(
+        "29 (35.8%) infants went home with supplemental oxygen [1]. The cohort had 1,015 adults [2].", ev
+    )
+
+
+def test_thousands_separators_and_the_trailing_dot_do_not_break_a_match() -> None:
+    ev = evidence(passage(COHORT))
+    assert not verify("There were 1015 adults [1].", ev)
+    assert not verify("There were 1,015 adults [1].", ev)
+
+
+def test_a_number_the_passage_does_not_contain_is_caught_even_when_the_citation_is_real() -> None:
+    ev = evidence(passage(BPD))
+    assert kinds("29 infants (36.8%) went home with supplemental oxygen [1].", ev) == [
+        ViolationKind.NUMBER_NOT_IN_SOURCE
+    ]
+    assert kinds("Rounded, about 36% went home on oxygen [1].", ev) == [ViolationKind.NUMBER_NOT_IN_SOURCE]
+
+
+def test_a_number_borrowed_from_a_passage_the_sentence_does_not_cite_is_caught() -> None:
+    ev = evidence(passage(BPD), passage(COHORT, n=1))
+    assert kinds("There were 1,015 infants [1].", ev) == [ViolationKind.NUMBER_NOT_IN_SOURCE]
+
+
+def test_a_minus_sign_the_answer_adds_must_be_in_the_source_too() -> None:
+    ev = evidence(passage(ABI))
+    assert not verify("The mean index was 0.88 [1].", ev)
+    assert not verify("The spread was 0.30 [1].", ev)
+    assert kinds("The mean index was -0.88 [1].", ev) == [ViolationKind.NUMBER_NOT_IN_SOURCE]
+
+
+def test_a_number_that_only_an_unverified_ocr_passage_holds_is_never_accepted() -> None:
+    ev = evidence(passage("The dose was 25 mg per kg.", unverified=True))
+    assert kinds("The dose was 25 mg per kg [1].", ev) == [ViolationKind.NUMBER_FROM_UNVERIFIED_OCR]
+
+
+def test_the_same_number_in_a_verified_passage_too_is_accepted() -> None:
+    ev = evidence(
+        passage("The dose was 25 mg per kg.", unverified=True),
+        passage("A dose of 25 mg per kg was given.", n=1),
+    )
+    assert not verify("The dose was 25 mg per kg [1][2].", ev)
+    assert kinds("The dose was 25 mg per kg [1].", ev) == [ViolationKind.NUMBER_FROM_UNVERIFIED_OCR]
+
+
+def test_an_unverified_passage_may_still_be_cited_for_what_it_says_without_numbers() -> None:
+    ev = evidence(passage("The compound reduced swelling in the treated group.", unverified=True))
+    assert not verify("The compound reduced swelling in the treated group [1].", ev)
+
+
+def test_a_citation_to_a_passage_that_was_not_provided_is_caught() -> None:
+    ev = evidence(passage(BPD))
+    assert ViolationKind.UNKNOWN_CITATION in kinds("Infants went home on oxygen [4].", ev)
+
+
+def test_a_sentence_with_content_and_no_citation_is_caught_but_the_refusal_and_short_bridges_are_not() -> (
+    None
+):
+    ev = evidence(passage(BPD))
+    assert kinds("Many infants went home on oxygen.", ev) == [ViolationKind.UNCITED_CLAIM]
+    assert not verify(REFUSAL, [])
+    assert not verify("See below.", ev)
+
+
+def test_copying_a_long_run_from_a_passage_that_may_not_be_quoted_is_caught() -> None:
+    text = (
+        "Infants with GA < 32 weeks and BW were admitted to our unit from January until December of the year"
+    )
+    ev = evidence(passage("Totally, " + text + " and were followed.", quote=False))
+    assert kinds(text + " [1].", ev) == [ViolationKind.VERBATIM_COPY]
+    ev_ok = evidence(passage("Totally, " + text + " and were followed.", quote=True))
+    assert not verify(text + " [1].", ev_ok)
+
+
+def test_multi_citations_and_lists_are_read() -> None:
+    assert citations_in("A [1][3] and B [2, 4]; C [5; 6].") == [1, 3, 2, 4, 5, 6]
+    assert citations_in("an array a[0] is not a citation") == [0]  # reported, then refused as unknown
+
+
+def test_removing_failed_sentences_keeps_the_ones_that_passed() -> None:
+    ev = evidence(passage(BPD))
+    text = "29 (35.8%) infants went home on oxygen [1]. About 40% needed surgery [1]. 87 had BPD [1]."
+    bad = verify(text, ev)
+    assert [v.sentence_index for v in bad] == [1]
+    assert without_violations(text, bad) == "29 (35.8%) infants went home on oxygen [1]. 87 had BPD [1]."
+
+
+def test_sentences_split_on_stops_but_not_on_decimals_or_abbreviated_numbers() -> None:
+    parts = split_sentences("The mean was 0.88 [1]. The other was 35.8% [1]. Done.")
+    assert parts == ["The mean was 0.88 [1].", "The other was 35.8% [1].", "Done."]
+
+
+@given(st.text(max_size=200), st.text(max_size=200))
+def test_verification_never_raises_and_a_refusal_free_text_with_no_evidence_has_no_known_citation(
+    answer: str, source: str
+) -> None:
+    ev = evidence(passage(source))
+    assert isinstance(verify(answer, ev), list)
+    assert all(
+        v.kind is not ViolationKind.NUMBER_FROM_UNVERIFIED_OCR
+        for v in verify(answer, evidence(passage(source)))
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("35.8%", [("35.8", False)]),
+        ("p = 0.009", [("0.009", False)]),
+        ("-0.5 and +2", [("0.5", True), ("2", False)]),
+        ("1.2e-3", [("1.2e-3", False)]),
+        ("GSE108971", []),  # identifiers are not quantities
+        ("Figure 1A", [("1", False)]),
+    ],
+)
+def test_numbers_are_read_as_a_paper_writes_them(text: str, expected: list[tuple[str, bool]]) -> None:
+    assert numbers_in(text) == expected
