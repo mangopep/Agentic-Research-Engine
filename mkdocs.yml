@@ -89,6 +89,7 @@ nav:
       - Documentation: development/documentation.md
   - Reference:
       - Python: reference/python.md
+      - HTTP API: reference/api.md
       - Requirements: reference/requirements.md
       - Delivery plan: reference/delivery-plan.md
   - Decisions:

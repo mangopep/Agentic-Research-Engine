@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -567,3 +568,11 @@ def test_the_rate_limiter_refills_and_the_directory_refuses_duplicates() -> None
     digest = bytes.fromhex(token_digest("k" * 40))
     with pytest.raises(ValueError, match="unique"):
         Directory([(digest, Principal("x", Role.VIEWER)), (digest, Principal("y", Role.VIEWER))])
+
+
+def test_every_route_of_the_api_is_described_in_the_api_page() -> None:
+    page = (Path(__file__).resolve().parents[2] / "docs" / "reference" / "api.md").read_text()
+    app, _ = build()
+    paths = {str(getattr(r, "path", "")) for r in app.routes if str(getattr(r, "path", "")).startswith("/v1")}
+    missing = [p for p in sorted(paths) if p.replace("{collection_id}", "{id}") not in page]
+    assert missing == [], f"routes missing from docs/reference/api.md: {missing}"
