@@ -23,7 +23,7 @@ from rag_engine.engine.core.errors import (
     DependencyUnavailableError,
     InvalidInputError,
 )
-from rag_engine.engine.core.indexing import SCHEMA_VERSION, IndexedChunk
+from rag_engine.engine.core.indexing import SCHEMA_VERSION, AccessScope, IndexedChunk
 
 COLLECTION = UUID(int=1)
 
@@ -270,3 +270,49 @@ async def test_an_answer_larger_than_allowed_is_refused() -> None:
     server = Server(lambda r: httpx.Response(200, content=b"{" + b" " * 2000 + b"}"))
     with pytest.raises(DependencyFailedError, match="larger"):
         await index(server, max_response_bytes=1000).upsert([chunk(0)])
+
+
+@sync
+async def test_keyword_and_vector_queries_always_carry_the_collection_filter_and_ask_for_no_vectors() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return ok({"hits": {"hits": [
+            {"_score": 3.5, "fields": {"chunk_id": ["c1"]}},
+            {"_score": 2.0, "fields": {"chunk_id": ["c2"]}},
+        ]}})  # fmt: skip
+
+    store = index(Server(handler))
+    scope = AccessScope(frozenset({COLLECTION, UUID(int=9)}))
+    keyword = await store.keyword(scope, "dose of drug", 10)
+    vector = await store.vector(scope, (0.1, 0.2, 0.3), 10)
+    assert [(c.chunk_id, c.rank, c.method) for c in keyword] == [("c1", 1, "keyword"), ("c2", 2, "keyword")]
+    assert [(c.chunk_id, c.rank, c.method) for c in vector] == [("c1", 1, "vector"), ("c2", 2, "vector")]
+    wanted = {"terms": {"collection_id": sorted([str(COLLECTION), str(UUID(int=9))])}}
+    assert wanted in bodies[0]["query"]["bool"]["filter"]
+    assert wanted in bodies[1]["query"]["knn"]["embedding"]["filter"]["bool"]["filter"]
+    assert all(
+        b["_source"] is False and b["docvalue_fields"] == ["chunk_id"] for b in bodies
+    )  # never the vector
+
+
+@sync
+async def test_a_search_is_bounded_and_refuses_a_bad_question_or_vector() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return ok({"hits": {"hits": []}})
+
+    store = index(Server(handler))
+    scope = AccessScope(frozenset({COLLECTION}))
+    await store.keyword(scope, "x" * 5000, 10_000)
+    assert sent[0]["size"] == 200  # capped
+    assert len(sent[0]["query"]["bool"]["must"][0]["multi_match"]["query"]) == 2000
+    with pytest.raises(InvalidInputError):
+        await store.keyword(scope, "   ", 5)
+    with pytest.raises(InvalidInputError):
+        await store.vector(scope, (0.1, 0.2), 5)  # the model has 3 dimensions
+    with pytest.raises(InvalidInputError):
+        await store.vector(scope, (0.1, 0.2, 0.3), 0)

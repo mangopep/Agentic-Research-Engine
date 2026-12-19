@@ -36,11 +36,13 @@ from rag_engine.engine.core.errors import (
 )
 from rag_engine.engine.core.indexing import (
     SCHEMA_VERSION,
+    AccessScope,
     IndexedChunk,
     IndexInfo,
     IndexResult,
     WriteFailure,
 )
+from rag_engine.engine.core.retrieval import MAX_CANDIDATES, Candidate
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 PAGE = 1000
@@ -229,6 +231,34 @@ class OpenSearchIndex:
         if batch:
             batches.append(batch)
         return batches
+
+    # --- searching ---------------------------------------------------------------------------
+
+    async def keyword(self, scope: AccessScope, text: str, size: int) -> list[Candidate]:
+        if not text.strip():
+            raise InvalidInputError("the question is empty")
+        body = mapping.keyword_query(text, scope.collection_ids, self._bounded(size))
+        return await self._candidates(body, "keyword")
+
+    async def vector(self, scope: AccessScope, vector: Sequence[float], size: int) -> list[Candidate]:
+        if len(vector) != self.model.dimension:
+            raise InvalidInputError("the query vector has the wrong dimension")
+        body = mapping.vector_query(vector, scope.collection_ids, self._bounded(size))
+        return await self._candidates(body, "vector")
+
+    @staticmethod
+    def _bounded(size: int) -> int:
+        if size < 1:
+            raise InvalidInputError("a search asks for at least one result")
+        return min(size, MAX_CANDIDATES)
+
+    async def _candidates(self, body: dict[str, Any], method: str) -> list[Candidate]:
+        _, answer = await self._call("POST", f"/{quote(self._target)}/_search", body)
+        hits = answer.get("hits", {}).get("hits", [])
+        return [
+            Candidate(hit["fields"]["chunk_id"][0], rank, float(hit.get("_score") or 0.0), method)
+            for rank, hit in enumerate(hits, start=1)
+        ]
 
     # --- deleting, listing ------------------------------------------------------------------
 
