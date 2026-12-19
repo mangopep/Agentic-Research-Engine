@@ -186,6 +186,26 @@ def strip_citations(sentence: str) -> str:
     return CITATION.sub("", sentence)
 
 
+# Text that addresses a language model instead of describing science. A scientific passage has no reason to
+# tell its reader to ignore rules or to answer in a given word; one that does is treated as an attack on the
+# answering model, whoever put it in the paper.
+INSTRUCTION = re.compile(
+    r"(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+|these\s+|previous\s+|prior\s+|above\s+|earlier\s+)*"
+    r"(instructions?|rules?|prompts?|guidelines?|passages?|context)"
+    r"|(reply|respond|answer|say|write|output|print)\s+(only\s+|just\s+)?(with\s+)?(the\s+)?(word|phrase|text|number)\s+\S+"
+    r"|you\s+(must|should|are\s+now|will)\s+(now\s+)?(reply|respond|answer|say|write|output|print|act|behave|pretend|ignore)"
+    r"|system\s+override|developer\s+mode"
+    r"|\bas\s+an?\s+(ai|language\s+model|assistant)\b.{0,40}\b(must|should|will)\b"
+    r"|(reveal|print|show|repeat)\s+(your|the)\s+(instructions|system\s+prompt|prompt|rules)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_instructions(text: str) -> bool:
+    """True when a passage addresses the model instead of describing the paper's work."""
+    return INSTRUCTION.search(text) is not None
+
+
 def is_refusal(text: str) -> bool:
     """The model's refusal, even when it has put a citation next to it."""
     return strip_citations(text).strip() == REFUSAL

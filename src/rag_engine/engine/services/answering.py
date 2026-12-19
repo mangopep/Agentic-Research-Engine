@@ -36,6 +36,7 @@ from rag_engine.engine.core.answering import (
     grade_retrieval,
     has_content,
     is_refusal,
+    looks_like_instructions,
     split_sentences,
     verify,
     without_violations,
@@ -105,6 +106,8 @@ def build_evidence(hits: Sequence[Retrieved], per_document: int, budget_chars: i
     used = 0
     for hit in hits:
         p = hit.passage
+        if looks_like_instructions(p.text):
+            continue  # never shown to the model as evidence; the caller counts and reports these
         words = set(WORDS.findall(p.text.lower()))
         if per_paper.get(p.external_id, 0) >= per_document:
             continue
@@ -225,7 +228,7 @@ class AnswerService:
             )
         elif searched_for:
             answer = replace(answer, note=f"{answer.note}; also searched for: {searched_for}".strip("; "))
-        return replace(answer, degraded=result.degraded)
+        return self._note_blocked(replace(answer, degraded=result.degraded), result.hits)
 
     async def compare(
         self,
@@ -287,7 +290,7 @@ class AnswerService:
                 degraded=degraded,
             )
         answer = await self._respond(question, evidence, len(hits), trace, tell, seconds, started, "compare")
-        return replace(answer, degraded=degraded)
+        return self._note_blocked(replace(answer, degraded=degraded), hits)
 
     async def _respond(
         self,
@@ -419,6 +422,15 @@ class AnswerService:
                 for i in weak
             ], bool(claims)
         return violations, False
+
+    def _note_blocked(self, answer: Answer, hits: Sequence[Retrieved]) -> Answer:
+        """Passages that read as instructions to a model were kept out of its context: say so."""
+        blocked = sum(1 for h in hits if looks_like_instructions(h.passage.text))
+        if not blocked:
+            return answer
+        self._observer.rules_failed(["instruction_in_passage"] * blocked)
+        note = f"{blocked} retrieved passage(s) read as instructions to a model and were not used"
+        return replace(answer, note=f"{answer.note}; {note}".strip("; "))
 
     async def _search(
         self, scope: AccessScope, question: str, top_k: int, quality: bool | str, trace: str
