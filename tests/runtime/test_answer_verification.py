@@ -279,3 +279,30 @@ def test_the_model_saying_in_its_own_words_that_the_papers_do_not_have_it_is_a_r
     # An uncited claim is never shown; as a refusal it shows only "not enough evidence", the safe reading.
     assert is_soft_refusal("The dose was 25 mg per kg; the texts do not contain more.")
     assert not is_soft_refusal("PWNED.")
+
+
+def test_a_percentage_is_not_the_count_a_question_asked_for() -> None:
+    """Found by the evaluation (d4): "How many ganglia ...?" was answered "37%" although the passage gave 29."""
+    from rag_engine.engine.core.answering import incomplete_for
+
+    question = "How many stellate ganglia had their superior poles behind the C7 transverse process level?"
+    assert incomplete_for(question, "The superior poles of 37% of the ganglia were behind it [2].")
+    assert incomplete_for(question, "About 37 percent [2].")
+    assert incomplete_for(question, "29 (37%) of the ganglia [2].") == ""
+    assert incomplete_for(question, "None of them [2].") == ""
+    assert incomplete_for("How many mg per kg were given?", "A dose of 0.5 mg per kg [1].") == ""
+    assert incomplete_for("What percentage of patients improved?", "Eight of the patients improved [1].")
+    assert incomplete_for("What percentage of patients improved?", "About 40% improved [1].") == ""
+    assert incomplete_for("What percentage of patients improved?", "Four out of ten improved [1].") == ""
+    assert (
+        incomplete_for(question, "The provided papers do not contain enough information to answer this.")
+        == ""
+    )
+    assert incomplete_for("", "37%") == ""
+
+
+def test_an_incomplete_answer_cannot_become_a_partial_answer_by_losing_sentences() -> None:
+    ev = evidence(passage("The superior poles of 29 (37%) SGs were located behind the C7 level."))
+    found = verify("37% of the ganglia were behind it [1].", ev, "How many ganglia were behind the C7 level?")
+    assert [v.kind for v in found] == [ViolationKind.INCOMPLETE_ANSWER]
+    assert found[0].sentence_index == -1  # no sentence index: dropping sentences cannot repair it

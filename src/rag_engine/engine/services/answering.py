@@ -316,7 +316,7 @@ class AnswerService:
         )
         attempts = 1
         await tell("verifying")
-        violations, judged = await self._check(text, evidence)
+        violations, judged = await self._check(text, evidence, question)
         status = AnswerStatus.VERIFIED
         while violations and attempts <= s.max_repairs and not is_refusal(text):
             await tell("correcting")
@@ -332,7 +332,7 @@ class AnswerService:
             )
             attempts += 1
             await tell("verifying")
-            violations, judged = await self._check(text, evidence)
+            violations, judged = await self._check(text, evidence, question)
             status = AnswerStatus.REPAIRED
         seconds["total"] = round(time.monotonic() - started, 3)
         prompt_ref = f"{template.ref}"
@@ -364,7 +364,8 @@ class AnswerService:
         if not violations:
             return build(status, text, ())
         kept = without_violations(text, violations)
-        again, judged = await self._check(kept, evidence) if kept and has_content(kept) else ([], False)
+        recheck = kept and has_content(kept)
+        again, judged = await self._check(kept, evidence, question) if recheck else ([], False)
         if kept and has_content(kept) and not again and any(citations_in(x) for x in split_sentences(kept)):
             return build(
                 AnswerStatus.PARTIAL, kept, violations, "sentences that failed the checks were removed"
@@ -385,17 +386,19 @@ class AnswerService:
             "the answer failed the checks and is withheld",
         )
 
-    async def _check(self, text: str, evidence: Sequence[EvidencePassage]) -> tuple[list[Violation], bool]:
+    async def _check(
+        self, text: str, evidence: Sequence[EvidencePassage], question: str = ""
+    ) -> tuple[list[Violation], bool]:
         """The violations, and whether the meaning of every sentence was checked by the judge as well."""
-        found, judged = await self._check_rules(text, evidence)
+        found, judged = await self._check_rules(text, evidence, question)
         if found:
             self._observer.rules_failed([v.kind.value for v in found])
         return found, judged
 
     async def _check_rules(
-        self, text: str, evidence: Sequence[EvidencePassage]
+        self, text: str, evidence: Sequence[EvidencePassage], question: str = ""
     ) -> tuple[list[Violation], bool]:
-        violations = verify(text, evidence)
+        violations = verify(text, evidence, question)
         if violations or is_refusal(text):
             return violations, False
         if self._settings.check_support and self._judge is not None:

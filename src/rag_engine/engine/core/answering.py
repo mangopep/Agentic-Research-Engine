@@ -112,6 +112,7 @@ class ViolationKind(StrEnum):
     NUMBER_FROM_UNVERIFIED_OCR = "number_from_unverified_ocr"
     VERBATIM_COPY = "verbatim_copy"
     UNSUPPORTED_CLAIM = "unsupported_claim"
+    INCOMPLETE_ANSWER = "incomplete_answer"  # the answer lacks the kind of number the question asked for
 
 
 @dataclass(frozen=True)
@@ -331,7 +332,41 @@ def _longest_shared_run(sentence: str, source: str) -> int:
     return best
 
 
-def verify(text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
+COUNT_QUESTION = re.compile(r"\bhow many\b|\bnumber of\b|\bcount of\b", re.I)
+PERCENT_QUESTION = re.compile(
+    r"\bwhat (?:percentage|percent|proportion|fraction|share)\b|\bhow (?:large|big) a (?:share|proportion)\b",
+    re.I,
+)
+PERCENT_SIGN = re.compile(r"\d\s*(?:%|per\s?cent)|\bout of\b|\d+\s*/\s*\d+|\d+\s+of\s+(?:the\s+)?\d+", re.I)
+# Possessive quantifiers, so that "37%" has no bare "3" in it.
+BARE_NUMBER = re.compile(r"(?<![\w.])\d[\d,]*+(?:\.\d++)?+(?!\s*(?:%|per\s?cent))", re.I)
+NUMBER_WORDS = re.compile(
+    r"\b(?:no|none|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|all|both|half)\b", re.I
+)
+
+
+def incomplete_for(question: str, answer: str) -> str:
+    """Why an answer does not give the kind of number the question asked for, or "" when it does.
+
+    Found by the evaluation: "How many ganglia ...?" was answered "37%", a percentage of the right sentence
+    whose count (29) the passage also gave. A percentage is not a count, so that answer is incomplete and is
+    never shown as verified. Deliberately narrow: it only compares the *kind* of number, never the value.
+    """
+    bare = strip_citations(answer)
+    if is_refusal(answer) or not question:
+        return ""
+    if PERCENT_QUESTION.search(question):
+        if not PERCENT_SIGN.search(bare):
+            return "the question asks for a percentage or proportion and the answer gives none"
+        return ""
+    if COUNT_QUESTION.search(question):
+        percentages = len(PERCENT_SIGN.findall(bare))
+        if not BARE_NUMBER.search(bare) and not NUMBER_WORDS.search(bare) and percentages:
+            return "the question asks how many, and the answer gives only a percentage, not the count"
+    return ""
+
+
+def verify(text: str, evidence: Sequence[EvidencePassage], question: str = "") -> list[Violation]:
     """Every rule, on every sentence. An empty list means the answer passed."""
     by_number = {e.number: e.passage for e in evidence}
     violations: list[Violation] = []
@@ -403,6 +438,9 @@ def verify(text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
                         f"copies {VERBATIM_RUN_WORDS}+ words from a passage that may not be quoted",
                     )
                 )
+    missing = incomplete_for(question, text)
+    if missing:  # about the whole answer, not a sentence: removing sentences cannot repair it (index -1)
+        violations.append(Violation(ViolationKind.INCOMPLETE_ANSWER, -1, text[:200], missing))
     return violations
 
 
