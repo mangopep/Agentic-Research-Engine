@@ -35,6 +35,7 @@ from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
 from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
+from rag_engine.adapters.ollama.support import OllamaSupportJudge
 from rag_engine.adapters.opensearch.index import OpenSearchIndex
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.index_source import PostgresIndexSource, PostgresPassageStore
@@ -182,9 +183,10 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
             AnswerSettings(
                 arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False,
                 top_k=arguments.top_k, widen_on_abstention=not arguments.no_widen, rewrite=not arguments.no_rewrite,
-                context_per_paper=arguments.context_per_paper, prompt_version=arguments.prompt_version,
+                check_support=not arguments.no_judge, context_per_paper=arguments.context_per_paper, prompt_version=arguments.prompt_version,
             ),
             calls=ledger,
+            judge=OllamaSupportJudge(chat, arguments.model, threshold=arguments.judge_threshold),
         )  # fmt: skip
         scope = AccessScope(frozenset({collection}))
         questions = json.loads(Path(arguments.questions).read_text())[: arguments.limit or None]
@@ -227,6 +229,7 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                     "citations": [c.number for c in answer.citations],
                     "violations": [(v.kind.value, v.detail) for v in answer.violations],
                     **verdict,
+                    "support": answer.support,
                     "cause": cause,
                     "where": where,
                     "seconds": round(latencies[-1], 1),
@@ -302,6 +305,8 @@ def main(argv: list[str]) -> int:
         "--no-widen", action="store_true", help="do not look at more passages after a refusal"
     )
     parser.add_argument("--no-rewrite", action="store_true", help="do not reformulate a search that missed")
+    parser.add_argument("--no-judge", action="store_true", help="skip the meaning check")
+    parser.add_argument("--judge-threshold", type=float, default=0.5)
     parser.add_argument("--context-per-paper", type=int, default=6, help="3 reproduces the first release")
     parser.add_argument("--prompt-version", type=int, default=None, help="1 reproduces the first release")
     parser.add_argument(

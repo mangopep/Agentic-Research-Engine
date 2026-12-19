@@ -2,6 +2,7 @@
 they feed the page are fixtures, never product evidence."""
 
 import json
+import re
 from typing import Any
 
 from playwright.sync_api import Page, Route, expect
@@ -71,7 +72,7 @@ def test_hostile_markup_arriving_over_the_stream_is_shown_as_text_and_never_runs
     page.route("**/v1/answers", fulfil)
     page.fill("#question", "anything")
     page.keyboard.press("Enter")
-    expect(page.locator(".turn .status-line").last).to_contain_text("Checked")
+    expect(page.locator(".turn .status-line").last).to_contain_text(re.compile("Checked|match the sources"))
     assert page.evaluate("window.__pwned") is None
     assert page.locator(".answer img, .answer script, .answer svg, .answer iframe, .answer a").count() == 0
     assert "<img" in page.locator(".answer").inner_text()  # the markup is visible as text
@@ -90,7 +91,7 @@ def test_a_server_that_cannot_be_reached_is_reported_and_a_retry_recovers(signed
     page.unroute("**/v1/answers")
     page.get_by_role("button", name="Try again").click()
     expect(page.locator(".turn .status-line").last).to_have_text(
-        __import__("re").compile("Checked|Not enough|Partly"), timeout=180_000
+        __import__("re").compile("Checked|match the sources|Not enough|Partly"), timeout=180_000
     )
 
 

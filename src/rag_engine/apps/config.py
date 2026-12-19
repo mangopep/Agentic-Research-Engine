@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     langfuse_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
     langfuse_public_key: SecretStr | None = Field(default=None, min_length=1)
     langfuse_secret_key: SecretStr | None = Field(default=None, min_length=1)
+    # A model also checks that each sentence follows from the passages it cites, and an answer says whether
+    # that was done. Off, answers say only that numbers and citations were checked.
+    check_support: bool = True
+    support_threshold: float = Field(default=0.5, gt=0, lt=1)
     answer_prompt_version: int | None = Field(
         default=None, ge=1, le=99
     )  # pin an answer prompt; none: the newest

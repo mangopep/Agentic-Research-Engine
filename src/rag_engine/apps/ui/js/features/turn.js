@@ -13,6 +13,15 @@ const STATUS = {
 const place = (c) => [c.section, c.page_start && (c.page_end && c.page_end !== c.page_start ? `pp. ${c.page_start}–${c.page_end}` : `p. ${c.page_start}`)].filter(Boolean).join(" · ");
 const CITE = /\s*\[(\d+(?:\s*[,;]\s*\d+)*)\]/g;
 
+const passed = (a) => a.status === "verified" || a.status === "repaired" || a.status === "partial";
+// Never "verified" for words that merely appear in a passage: say what was checked.
+function label(a, words) {
+  if (!passed(a)) return words;
+  return a.support === "meaning_checked"
+    ? `${words}: numbers, citations and meaning`
+    : "Numbers and citations match the sources; meaning was not checked";
+}
+
 export function turnView(question, { onRetry } = {}) {
   const dot = h("span", { class: "dot live" });
   const label = h("span", {}, "Starting");
@@ -68,7 +77,7 @@ export function turnView(question, { onRetry } = {}) {
     finish(a) {
       citations = a.citations || citations;
       const [kind, words] = STATUS[a.status] || ["", a.status];
-      setStatus(kind, words);
+      setStatus(passed(a) && a.support !== "meaning_checked" ? "warn" : kind, label(a, words));
       if (a.degraded) notes.append(h("div", { class: "notice warn" }, `The passages were not checked as asked (${a.degraded}). The answer is still checked against its sources.`));
       if (a.numbers_caution) notes.append(h("div", { class: "notice warn" }, "Some sources were read from a scan. Numbers from those passages are not stated, because they could not be verified."));
       if (a.status === "insufficient_evidence") text.replaceChildren(h("p", {}, a.text || "The papers searched do not answer this."));

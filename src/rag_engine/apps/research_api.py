@@ -113,6 +113,7 @@ def answer_json(answer: Answer) -> dict[str, Any]:
         "unverified_sources": answer.unverified_sources,
         "note": answer.note,
         "degraded": answer.degraded or None,
+        "support": answer.support,
         "seconds": answer.seconds,
         "numbers_caution": answer.unverified_sources > 0,
     }

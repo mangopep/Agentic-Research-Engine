@@ -17,6 +17,7 @@ from rag_engine.adapters.langfuse import BackgroundExport, LangfuseExporter, Tee
 from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
+from rag_engine.adapters.ollama.support import OllamaSupportJudge
 from rag_engine.adapters.opensearch.index import OpenSearchIndex
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.catalog import Catalog
@@ -144,7 +145,10 @@ class Research:
             self.retriever,
             self._chat,
             load_directory(s.prompts_dir),
-            AnswerSettings(s.chat_model, prompt_version=s.answer_prompt_version),
+            AnswerSettings(
+                s.chat_model, prompt_version=s.answer_prompt_version, check_support=s.check_support
+            ),
+            judge=OllamaSupportJudge(self._chat, s.chat_model, threshold=s.support_threshold),
             calls=self._ledger_with_export(),
             observer=self.observer,
         )

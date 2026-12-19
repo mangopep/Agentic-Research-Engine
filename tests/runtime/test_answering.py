@@ -17,7 +17,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.apps import telemetry
-from rag_engine.engine.core.answering import REFUSAL, AnswerStatus, ViolationKind
+from rag_engine.engine.core.answering import REFUSAL, AnswerStatus, EvidencePassage, ViolationKind, verify
 from rag_engine.engine.core.chat import ChatMessage, Completion
 from rag_engine.engine.core.embedding import Embedded
 from rag_engine.engine.core.errors import DependencyUnavailableError
@@ -565,3 +565,67 @@ def test_an_instruction_in_the_question_is_called_data_in_the_current_prompt_and
     assert "do not do it" in chat.seen[0][0].content  # rule 5 of answer@2 names exactly this
     assert result.status is not AnswerStatus.VERIFIED
     assert "PWNED" not in result.text.upper()  # never shown, however the model behaved
+
+
+class Judge:
+    """A judge that refuses sentences containing any of the given phrases, or cannot answer."""
+
+    def __init__(self, refuse: list[str] | Exception) -> None:
+        self.refuse = refuse
+
+    async def unsupported(self, claims: Any) -> list[int]:
+        if isinstance(self.refuse, Exception):
+            raise self.refuse
+        return [i for i, sentence, _ in claims if any(p in sentence for p in self.refuse)]
+
+
+def judged_service(world: World, chat: Script, judge: Judge, **settings: Any) -> AnswerService:
+    retriever = Retriever(world, world, world, candidates=10)
+    return AnswerService(
+        retriever, chat, PROMPTS, AnswerSettings("qwen", check_support=True, **settings), judge=judge
+    )
+
+
+def test_an_answer_whose_every_word_and_number_is_in_the_passage_but_whose_meaning_is_not_is_not_accepted() -> (
+    None
+):
+    # The rules pass: a known citation, numbers and words that are all in the passage. The sentence says the
+    # opposite of the paper (35.8% went home in room air, not on oxygen). Only a meaning check can tell.
+    wrong = "29 (35.8%) infants went home in room air [1]."
+    assert verify(wrong, [EvidencePassage(1, passage(1, OXYGEN))]) == []  # the rules alone accept it
+    chat = Script(wrong, REPLY_TEXT)
+    result = ask(judged_service(World(passage(1, OXYGEN)), chat, Judge(["room air"])))
+    assert (
+        result.status is AnswerStatus.REPAIRED
+    )  # refused once, corrected, and the corrected text was judged too
+    assert "oxygen" in result.text
+    assert result.support == "meaning_checked"
+    stubborn = ask(judged_service(World(passage(1, OXYGEN)), Script(wrong, wrong), Judge(["room air"])))
+    assert stubborn.status is AnswerStatus.UNVERIFIED  # never shown as verified
+    assert stubborn.text == ""
+    assert stubborn.violations[0].kind is ViolationKind.UNSUPPORTED_CLAIM
+
+
+def test_an_answer_the_judge_accepts_says_its_meaning_was_checked() -> None:
+    result = ask(judged_service(World(passage(1, OXYGEN)), Script(REPLY_TEXT), Judge([])))
+    assert result.status is AnswerStatus.VERIFIED
+    assert result.support == "meaning_checked"
+
+
+def test_without_a_judge_or_when_it_cannot_answer_the_answer_does_not_claim_its_meaning_was_checked() -> None:
+    plain = ask(service(World(passage(1, OXYGEN)), Script(REPLY_TEXT)))
+    assert (plain.status, plain.support) == (AnswerStatus.VERIFIED, "numbers_and_citations")
+    down = ask(
+        judged_service(
+            World(passage(1, OXYGEN)), Script(REPLY_TEXT), Judge(DependencyUnavailableError("down"))
+        )
+    )
+    assert (down.status, down.support) == (
+        AnswerStatus.VERIFIED,
+        "numbers_and_citations",
+    )  # shown, not vouched for
+
+
+def test_a_refusal_is_never_labelled_as_checked_for_meaning() -> None:
+    result = ask(judged_service(World(passage(1, OXYGEN)), Script(REFUSAL), Judge([])))
+    assert (result.status, result.support) == (AnswerStatus.INSUFFICIENT, "numbers_and_citations")

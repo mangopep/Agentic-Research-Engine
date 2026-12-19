@@ -6,7 +6,9 @@ from playwright.sync_api import Page, expect
 
 from e2e.support import URL, shot, sign_in, token
 
-DONE = re.compile(r"Checked|Not enough evidence|Partly shown|Withheld|Could not finish|Stopped")
+DONE = re.compile(
+    r"Checked|match the sources|Not enough evidence|Partly shown|Withheld|Could not finish|Stopped"
+)
 SECOND = 1000
 
 

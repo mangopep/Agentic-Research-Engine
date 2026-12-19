@@ -160,6 +160,9 @@ class Answer:
     seconds: dict[str, float] = field(default_factory=dict)
     note: str = ""
     degraded: str = ""  # what retrieval could not do as asked, e.g. a reranker that was not ready
+    # What the answer was checked for: "meaning_checked" (a model also judged that each sentence follows from
+    # its cited passages) or "numbers_and_citations" (only the rules: citations, numbers and words present).
+    support: str = "numbers_and_citations"
 
 
 class SupportJudge(Protocol):

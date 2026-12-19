@@ -311,7 +311,7 @@ class AnswerService:
         )
         attempts = 1
         await tell("verifying")
-        violations = await self._check(text, evidence)
+        violations, judged = await self._check(text, evidence)
         status = AnswerStatus.VERIFIED
         while violations and attempts <= s.max_repairs and not is_refusal(text):
             await tell("correcting")
@@ -327,7 +327,7 @@ class AnswerService:
             )
             attempts += 1
             await tell("verifying")
-            violations = await self._check(text, evidence)
+            violations, judged = await self._check(text, evidence)
             status = AnswerStatus.REPAIRED
         seconds["total"] = round(time.monotonic() - started, 3)
         prompt_ref = f"{template.ref}"
@@ -349,6 +349,9 @@ class AnswerService:
                 unverified,
                 seconds,
                 note,
+                support="meaning_checked"
+                if judged and final_text and final_status is not AnswerStatus.INSUFFICIENT
+                else "numbers_and_citations",
             )
 
         if is_refusal(text):
@@ -356,12 +359,8 @@ class AnswerService:
         if not violations:
             return build(status, text, ())
         kept = without_violations(text, violations)
-        if (
-            kept
-            and has_content(kept)
-            and not await self._check(kept, evidence)
-            and any(citations_in(x) for x in split_sentences(kept))
-        ):
+        again, judged = await self._check(kept, evidence) if kept and has_content(kept) else ([], False)
+        if kept and has_content(kept) and not again and any(citations_in(x) for x in split_sentences(kept)):
             return build(
                 AnswerStatus.PARTIAL, kept, violations, "sentences that failed the checks were removed"
             )
@@ -381,32 +380,45 @@ class AnswerService:
             "the answer failed the checks and is withheld",
         )
 
-    async def _check(self, text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
-        found = await self._check_rules(text, evidence)
+    async def _check(self, text: str, evidence: Sequence[EvidencePassage]) -> tuple[list[Violation], bool]:
+        """The violations, and whether the meaning of every sentence was checked by the judge as well."""
+        found, judged = await self._check_rules(text, evidence)
         if found:
             self._observer.rules_failed([v.kind.value for v in found])
-        return found
+        return found, judged
 
-    async def _check_rules(self, text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
+    async def _check_rules(
+        self, text: str, evidence: Sequence[EvidencePassage]
+    ) -> tuple[list[Violation], bool]:
         violations = verify(text, evidence)
-        if self._settings.check_support and self._judge is not None and not violations:
+        if violations or is_refusal(text):
+            return violations, False
+        if self._settings.check_support and self._judge is not None:
             by_number = {e.number: e for e in evidence}
+            sentences = split_sentences(text)
             claims = []
-            for index, sentence in enumerate(split_sentences(text)):
+            for index, sentence in enumerate(sentences):
                 cited = [by_number[n] for n in dict.fromkeys(citations_in(sentence)) if n in by_number]
                 if cited:
                     claims.append((index, sentence, cited))
-            sentences = split_sentences(text)
-            violations = [
+            try:
+                weak = await self._judge.unsupported(claims) if claims else []
+            except (DependencyFailedError, DependencyUnavailableError) as error:
+                # A judge that cannot answer does not fail the answer, and does not vouch for it either.
+                log.warning(
+                    "the meaning of an answer could not be checked", extra={"reason": error.detail[:200]}
+                )
+                return violations, False
+            return [
                 Violation(
                     ViolationKind.UNSUPPORTED_CLAIM,
                     i,
                     sentences[i],
-                    "the cited passages do not support the sentence",
+                    "the cited passages do not support what the sentence says",
                 )
-                for i in await self._judge.unsupported(claims)
-            ]
-        return violations
+                for i in weak
+            ], bool(claims)
+        return violations, False
 
     async def _search(
         self, scope: AccessScope, question: str, top_k: int, quality: bool | str, trace: str
