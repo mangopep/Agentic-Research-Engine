@@ -8,13 +8,14 @@
 # checked against the digests below. The operating system's shadow-utils package (account tools such as
 # useradd and passwd, which nothing here runs) has CVE-2026-150246 and no fixed package exists yet, so it is
 # removed. The expat library has CVE-2026-141596 and the operating system repository has the fixed package
-# (2.11.0-1.amzn2023.0.2), so only that package is upgraded. Return to the unmodified image when a release has
+# (2.11.0-1.amzn2023.0.2) in the newest Amazon Linux release, not yet in the one this image is pinned to, so only that
+# package is upgraded from there. Return to the unmodified image when a release has
 # fixed libraries.
 FROM opensearchproject/opensearch:2.19.9@sha256:a18d1ba5245830372a50c159074e35caefbd9bf8300a3183815a5b6bae181b43
 
 USER 0
 RUN rpm -e --nodeps shadow-utils \
-    && dnf -y upgrade expat \
+    && dnf -y --releasever=latest upgrade expat \
     && dnf clean all && rm -rf /var/cache/dnf
 
 ADD --checksum=sha256:b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c \
