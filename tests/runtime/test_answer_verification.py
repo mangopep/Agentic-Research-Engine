@@ -276,7 +276,6 @@ def test_the_model_saying_in_its_own_words_that_the_papers_do_not_have_it_is_a_r
     assert not is_soft_refusal(
         "The trial did not contain a placebo arm [1]."
     )  # a cited claim is not a refusal
-    assert not is_soft_refusal(
-        "The dose was 25 mg per kg; the texts do not contain more."
-    )  # a number: not one
+    # An uncited claim is never shown; as a refusal it shows only "not enough evidence", the safe reading.
+    assert is_soft_refusal("The dose was 25 mg per kg; the texts do not contain more.")
     assert not is_soft_refusal("PWNED.")
