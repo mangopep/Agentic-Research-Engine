@@ -6,6 +6,7 @@ what is missing, instead of the process refusing to start.
 """
 
 import asyncio
+import importlib.util
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -71,6 +72,7 @@ class Research:
         self._settings, self._database = settings, database
         self.observer = observer or NullObserver()
         self._export: BackgroundExport | None = None
+        self._warmup: asyncio.Task[None] | None = None
         self.catalog = Catalog(database)
         self.passages: PostgresPassageStore | None = None
         self.retriever: Retriever | None = None
@@ -127,7 +129,7 @@ class Research:
                 s.rerank_precise_timeout_seconds,
             )
         }
-        fast = await asyncio.to_thread(self._fast_reranker, s)
+        fast = self._fast_reranker(s)
         if fast is not None:
             profiles[FAST] = RerankProfile(fast, s.rerank_fast_pool, s.rerank_fast_timeout_seconds)
         self.retriever = Retriever(
@@ -159,23 +161,38 @@ class Research:
         self._export = BackgroundExport(self._langfuse)
         return TeeLog(self._ledger, self._export)
 
-    @staticmethod
-    def _fast_reranker(s: Settings) -> CrossEncoderReranker | None:
-        """The cross-encoder, loaded now so the first search does not pay the cold start.
-
-        None (and a log line) when the `rerank` extra is missing or the model cannot be loaded: "fast" is
-        then unavailable and says so.
-        """
+    def _fast_reranker(self, s: Settings) -> CrossEncoderReranker | None:
+        """The cross-encoder, or None when the `rerank` extra is not installed: "fast" is then unavailable and
+        says so. The model loads in the background (the first start downloads it), so the API is ready at
+        once; until it has loaded, "fast" requests are told it is still loading and keep the fused order."""
+        if importlib.util.find_spec("fastembed") is None:
+            log.warning("fast reranking is not available: the 'rerank' extra is not installed")
+            return None
         reranker = CrossEncoderReranker(
             s.rerank_fast_model, cache_dir=str(s.rerank_cache_dir) if s.rerank_cache_dir else None
         )
+        reranker.warm()
+        self._warmup = asyncio.create_task(asyncio.to_thread(self._load_fast, reranker))
+        return reranker
+
+    @staticmethod
+    def _load_fast(reranker: CrossEncoderReranker) -> None:
         try:
             seconds = reranker.load()
+            log.info("fast reranker loaded", extra={"seconds": seconds})
         except DependencyFailedError as error:
+            reranker._warming = False
             log.warning("fast reranking is not available", extra={"reason": error.detail})
-            return None
-        log.info("fast reranker loaded", extra={"model": s.rerank_fast_model, "seconds": seconds})
-        return reranker
+
+    def rerank_states(self) -> dict[str, str]:
+        """For the Health page: whether each profile can be used now."""
+        fast = self.retriever.profile(FAST) if self.retriever else None
+        state = (
+            "unavailable"
+            if fast is None
+            else ("ready" if getattr(fast.reranker, "loaded", True) else "loading")
+        )
+        return {"fast": state, "precise": "ready" if self.retriever else "unavailable"}
 
     def _open_uploads(self) -> None:
         """Uploads need the object store; without it the route says so instead of failing late."""

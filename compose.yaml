@@ -191,11 +191,13 @@ services:
       RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
       RAG_S3_CA_FILE: /run/secrets/objectstore_ca
       RAG_S3_GROUP_KEYS_DIR: /run/groups
+      RAG_RERANK_CACHE_DIR: /models # the Quick reranker's model, fetched once on first start
       RAG_PRINCIPALS_FILE: /run/principals.json # named clients with roles; none by default (see docs/production/security.md)
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
       - ${RAG_PRINCIPALS_PATH:-./deploy/principals.empty.json}:/run/principals.json:ro
+      - rerank-models:/models
     networks: [default, search, storage]
     ports:
       - "127.0.0.1:${RAG_API_PUBLISHED_PORT:-8000}:8000"
@@ -588,6 +590,7 @@ networks:
     internal: true # the same for the search index
 
 volumes:
+  rerank-models:
   pgdata:
   objects:
   opensearch-data:

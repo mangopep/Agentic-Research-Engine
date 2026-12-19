@@ -52,6 +52,9 @@ class Retriever:
         self._observer: Observer = SafeObserver(observer or NullObserver())
         self._candidates, self._weights = candidates, weights
 
+    def profile(self, name: str) -> RerankProfile | None:
+        return self._profiles.get(name)
+
     async def retrieve(
         self,
         scope: AccessScope,
@@ -132,7 +135,9 @@ class Retriever:
                 )
             except (DependencyUnavailableError, DependencyFailedError) as error:
                 log.warning("reranking failed; the fused order is kept", extra={"reason": error.detail})
-                degraded = (degraded + "; " if degraded else "") + f"{wanted_profile} reranking failed"
+                degraded = (
+                    degraded + "; " if degraded else ""
+                ) + f"{wanted_profile} reranking failed: {error.detail}"
             seconds["rerank"] = round(time.monotonic() - ranking, 4)
         return RetrievalResult(
             question, mode, tuple(hits[:top_k]), len(fused), dropped, reranked, seconds, degraded

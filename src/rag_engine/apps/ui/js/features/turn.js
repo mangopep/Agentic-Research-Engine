@@ -69,6 +69,7 @@ export function turnView(question, { onRetry } = {}) {
       citations = a.citations || citations;
       const [kind, words] = STATUS[a.status] || ["", a.status];
       setStatus(kind, words);
+      if (a.degraded) notes.append(h("div", { class: "notice warn" }, `The passages were not checked as asked (${a.degraded}). The answer is still checked against its sources.`));
       if (a.numbers_caution) notes.append(h("div", { class: "notice warn" }, "Some sources were read from a scan. Numbers from those passages are not stated, because they could not be verified."));
       if (a.status === "insufficient_evidence") text.replaceChildren(h("p", {}, a.text || "The papers searched do not answer this."));
       if (a.status === "unverified" || a.status === "partial") {

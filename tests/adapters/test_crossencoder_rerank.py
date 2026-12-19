@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
-from rag_engine.engine.core.errors import DependencyFailedError
+from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError
 from rag_engine.engine.core.retrieval import Passage, Retrieved
 
 
@@ -74,3 +74,14 @@ def test_a_model_that_cannot_be_loaded_says_why(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(module, "TextCrossEncoder", broken)
     with pytest.raises(DependencyFailedError, match="could not be loaded: no such file"):
         CrossEncoderReranker("fake/model").load()
+
+
+def test_while_the_model_is_still_loading_a_request_is_told_so_at_once_and_not_made_to_wait() -> None:
+    r = CrossEncoderReranker("fake/model")
+    r.warm()
+    with pytest.raises(DependencyUnavailableError, match="still loading"):
+        rerank(r, [hit("a", "x")], top_k=1)
+    r._encoder = FakeEncoder([0.5])
+    r._warming = False
+    assert [h.passage.chunk_id for h in rerank(r, [hit("a", "x")], top_k=1)] == ["a"]
+    assert r.loaded

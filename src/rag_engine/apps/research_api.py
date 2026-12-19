@@ -112,6 +112,7 @@ def answer_json(answer: Answer) -> dict[str, Any]:
         "retrieved": answer.retrieved,
         "unverified_sources": answer.unverified_sources,
         "note": answer.note,
+        "degraded": answer.degraded or None,
         "seconds": answer.seconds,
         "numbers_caution": answer.unverified_sources > 0,
     }
@@ -283,6 +284,7 @@ def router(research: Research) -> APIRouter:
             "embedding_model": research.model_identity or None,
             "chat_model": research.chat_identity or None,
             "missing": research.missing,
+            "rerank": research.rerank_states() if hasattr(research, "rerank_states") else {},
         }
 
     return api

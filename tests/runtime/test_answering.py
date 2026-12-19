@@ -426,6 +426,7 @@ def test_rerank_outcomes_are_distinguished_and_the_answer_still_arrives() -> Non
     profiles = {"fast": RerankProfile(Broken(), 5, 1.0)}
     result = ask_observed(observed_service(obs, REPLY, profiles=profiles), rerank="fast")
     assert result.status is AnswerStatus.VERIFIED  # the fused order was kept
+    assert "fast reranking failed" in result.degraded  # and the answer says so, for the person reading it
     assert "rag.rerank" in {s.name for s in spans.get_finished_spans()}
     assert "rag.rerank.total" in metric_names(reader)
 

@@ -17,7 +17,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -198,11 +198,13 @@ class AnswerService:
                 retrieved=len(result.hits),
                 seconds=seconds,
                 note="nothing was retrieved, so the model was not called",
+                degraded=result.degraded,
             )
 
-        return await self._respond(
+        answer = await self._respond(
             question, evidence, len(result.hits), trace, tell, seconds, started, "answer"
         )
+        return replace(answer, degraded=result.degraded)
 
     async def compare(
         self,
@@ -237,6 +239,7 @@ class AnswerService:
         s = self._settings
         quality = s.rerank if rerank is None else rerank
         hits: list[Retrieved] = []
+        degraded = ""
         for document in sorted(scope.document_ids, key=str):
             one = AccessScope(scope.collection_ids, frozenset({document}))
             result = await self._retriever.retrieve(
@@ -247,6 +250,7 @@ class AnswerService:
                 rerank=quality,
             )
             hits.extend(result.hits)
+            degraded = degraded or result.degraded
         seconds["retrieve"] = round(time.monotonic() - started, 3)
         evidence = build_evidence(hits, s.per_document, s.context_chars * 2)
         if not evidence:
@@ -259,8 +263,10 @@ class AnswerService:
                 retrieved=0,
                 seconds=seconds,
                 note="nothing was retrieved from the chosen documents, so the model was not called",
+                degraded=degraded,
             )
-        return await self._respond(question, evidence, len(hits), trace, tell, seconds, started, "compare")
+        answer = await self._respond(question, evidence, len(hits), trace, tell, seconds, started, "compare")
+        return replace(answer, degraded=degraded)
 
     async def _respond(
         self,

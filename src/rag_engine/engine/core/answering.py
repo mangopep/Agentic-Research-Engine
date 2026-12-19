@@ -159,6 +159,7 @@ class Answer:
     unverified_sources: int = 0  # shown passages whose numbers could not be verified
     seconds: dict[str, float] = field(default_factory=dict)
     note: str = ""
+    degraded: str = ""  # what retrieval could not do as asked, e.g. a reranker that was not ready
 
 
 class SupportJudge(Protocol):

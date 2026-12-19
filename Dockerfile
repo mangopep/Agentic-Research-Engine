@@ -7,9 +7,12 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT
 WORKDIR /app
 # Dependencies first, so that a source change does not reinstall them.
 COPY pyproject.toml uv.lock README.md LICENSE ./
-RUN uv sync --locked --no-dev --no-install-project
+# The `rerank` extra (a small ONNX cross-encoder for Quick passage checks) is part of the image; the model file
+# itself is fetched on first start into a volume, never into the image. Build with --build-arg EXTRAS= to omit it.
+ARG EXTRAS="--extra rerank"
+RUN uv sync --locked --no-dev --no-install-project $EXTRAS
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-dev --no-editable $EXTRAS
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 # The application needs no package manager at run time; removing it removes its advisories.
@@ -23,7 +26,8 @@ RUN apt-get update \
     && python -m pip uninstall --yes pip \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home app
+    && useradd --system --uid 10001 --gid app --no-create-home app \
+    && mkdir /models && chown 10001:10001 /models
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY prompts /app/prompts

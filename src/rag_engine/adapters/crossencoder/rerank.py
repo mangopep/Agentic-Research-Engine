@@ -18,7 +18,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from rag_engine.engine.core.errors import DependencyFailedError
+from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError
 from rag_engine.engine.core.retrieval import Retrieved
 
 DEFAULT_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
@@ -43,6 +43,11 @@ class CrossEncoderReranker:
         self._encoder: Any = None
         self._lock = threading.Lock()
         self.cold_start_seconds: float | None = None
+        self._warming = False
+
+    def warm(self) -> None:
+        """Marks that a load is under way, so requests meanwhile are told so instead of waiting for it."""
+        self._warming = True
 
     def load(self) -> float:
         """Load the model if needed; returns the seconds that took (0 if it was already loaded)."""
@@ -63,11 +68,18 @@ class CrossEncoderReranker:
             except Exception as error:  # a missing file, a failed download, a model that is not supported
                 raise DependencyFailedError(f"the reranking model could not be loaded: {error}") from error
             self.cold_start_seconds = round(time.monotonic() - started, 3)
+            self._warming = False
             return self.cold_start_seconds
+
+    @property
+    def loaded(self) -> bool:
+        return self._encoder is not None
 
     async def rerank(self, question: str, hits: Sequence[Retrieved], top_k: int) -> list[Retrieved]:
         if not hits:
             return []
+        if not self.loaded and self._warming:
+            raise DependencyUnavailableError("the reranking model is still loading")
         scores = await asyncio.to_thread(self._score, question, [h.passage for h in hits])
         ordered = sorted(
             zip(hits, scores, strict=True), key=lambda pair: (-pair[1], pair[0].passage.chunk_id)
