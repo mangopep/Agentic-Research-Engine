@@ -73,8 +73,8 @@ function build() {
     stage.classList.toggle("wide", false);
     shown = name;
     sidebar.mark(name, name === "research" || name === "compare" ? extra : "");
-    if (name === "research") { extra ? research.open(extra) : (research.sync(), research.open(null)); await updateNote(); }
-    else if (name === "compare") { views.compare.view.open(extra || null); await views.compare.view.show(); }
+    if (name === "research") { if (extra) research.open(extra); else research.sync(); await updateNote(); }  // no id: keep the conversation on screen
+    else if (name === "compare") { if (extra) views.compare.view.open(extra); await views.compare.view.show(); }
     else await views[name].view.show?.();
     const conv = extra ? saved.find(extra) : null;
     title.textContent = conv ? conv.title : views[name].title;

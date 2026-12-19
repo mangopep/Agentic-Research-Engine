@@ -1,0 +1,53 @@
+/* Loaded last, so that touch sizes and small-screen rules win over the components' desktop sizes. */
+
+/* ---- small screens, touch, large screens ---- */
+.research { display: flex; flex-direction: column; min-height: calc(100vh - 150px); min-height: calc(100dvh - 150px); }
+.research .thread { flex: 1; align-content: start; }
+.research .dock { margin-top: auto; }
+html, body { overflow-x: clip; }
+.app { min-height: 100vh; min-height: 100dvh; }
+.sidebar { height: 100vh; height: 100dvh; padding-top: max(var(--sp-4), env(safe-area-inset-top)); padding-left: max(var(--sp-3), env(safe-area-inset-left)); padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom)); }
+.topbar { padding-top: env(safe-area-inset-top); height: calc(52px + env(safe-area-inset-top)); padding-left: max(var(--sp-4), env(safe-area-inset-left)); padding-right: max(var(--sp-4), env(safe-area-inset-right)); }
+.stage { padding-left: max(var(--sp-5), env(safe-area-inset-left)); padding-right: max(var(--sp-5), env(safe-area-inset-right)); }
+.dock { bottom: var(--kb, 0px); padding-bottom: max(var(--sp-4), env(safe-area-inset-bottom)); }
+.inspector { padding-bottom: env(safe-area-inset-bottom); }
+.toasts { bottom: max(var(--sp-4), env(safe-area-inset-bottom)); }
+.jump { position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); bottom: calc(var(--kb, 0px) + 112px + env(safe-area-inset-bottom)); }
+
+@media (max-width: 960px) {
+  .stage { padding-left: max(var(--sp-4), env(safe-area-inset-left)); padding-right: max(var(--sp-4), env(safe-area-inset-right)); }
+}
+@media (max-width: 480px) {
+  .kbd { display: none; }
+  .chip-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .chip { padding: 0 var(--sp-3); }
+  .welcome { padding-top: var(--sp-5); }
+  .composer { padding-left: var(--sp-3); }
+  .thread { gap: var(--sp-6); }
+  .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .row.between { align-items: flex-start; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .welcome { padding-top: var(--sp-3); }
+  .inspector { max-height: 100dvh; top: 0; }
+}
+/* touch: every control at least 44 by 44 CSS pixels, inputs at 16 px so the browser does not zoom */
+@media (pointer: coarse), (max-width: 640px) {
+  .btn, .btn.small, .nav-item, .chip, .segmented button, .pick, .source, .select, .field, .theme-opt, details.more > summary { min-height: 44px; }
+  .icon-btn, .send { width: 44px; height: 44px; }
+  .cite { min-width: 32px; height: 32px; margin: 0 2px; }
+  .segmented button { min-width: 44px; }
+  .palette li[role="option"] { min-height: 44px; }
+  .pick input, .checkbox input { width: 22px; height: 22px; }
+}
+@media (max-width: 960px) {
+  textarea, input, select, .field input, .select { font-size: 16px; }
+}
+/* large displays: scale the whole system with the root size, keep the reading line the same in characters */
+@media (min-width: 1920px) { html { font-size: 112.5%; } }
+@media (min-width: 2400px) { html { font-size: 125%; } }
+@media (min-width: 1500px) { .stage.wide { max-width: 72rem; } }
+
+/* scientific content never widens the page: it scrolls inside its own box */
+.answer table, .answer pre, .answer .math, .passage table, .passage pre { display: block; max-width: 100%; overflow-x: auto; }
+.answer, .question, .passage, .list-row, .source { overflow-wrap: anywhere; }

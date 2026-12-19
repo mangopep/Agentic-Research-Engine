@@ -5,7 +5,7 @@
 
 No mock answers are used for acceptance. Where a test needs a controlled stream (hostile text arriving over
 SSE, a long-conversation fixture), it says so and is a security or performance test, not product evidence.
-Set RAG_E2E_URL and RAG_E2E_TOKEN to point at another installation; RAG_E2E_BROWSERS picks engines
+Set E2E_URL and E2E_TOKEN to point at another installation; E2E_BROWSERS picks engines
 (default chromium; chromium,firefox,webkit for all three).
 """
 
@@ -32,7 +32,7 @@ def pw() -> Iterator[Playwright]:
         yield p
 
 
-@pytest.fixture(scope="session", params=os.environ.get("RAG_E2E_BROWSERS", "chromium").split(","))
+@pytest.fixture(scope="session", params=os.environ.get("E2E_BROWSERS", "chromium").split(","))
 def browser(pw: Playwright, request: pytest.FixtureRequest) -> Iterator[Browser]:
     b = getattr(pw, request.param).launch()
     yield b

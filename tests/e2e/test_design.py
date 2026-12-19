@@ -8,6 +8,15 @@ from playwright.sync_api import Browser, Page, expect
 from e2e.support import THEMES, URL, WIDTHS, shot, token
 
 
+def settle(page: Page) -> None:
+    """Wait until entrance animations end, so contrast is measured on the final colours. (The page's policy
+    forbids the string evaluation that wait_for_function uses, so this polls.)"""
+    for _ in range(40):
+        if page.evaluate("document.getAnimations().filter(a => a.playState === 'running').length") == 0:
+            return
+        page.wait_for_timeout(100)
+
+
 def open_workspace(page: Page, path: str = "") -> None:
     page.goto(f"{URL}/ui/")
     page.fill("#token", token())
@@ -26,7 +35,7 @@ def test_the_theme_is_applied_before_the_first_paint_and_survives_a_reload(page:
     page.get_by_role("radio", name="Paper").click()
     assert page.evaluate("document.documentElement.dataset.theme") == "paper"
     page.reload()
-    page.wait_for_selector(".composer")
+    page.wait_for_selector(".view:not([hidden]) h1")
     assert page.evaluate("window.__first") == "paper"  # chosen before scripts and styles had run
     assert page.evaluate("document.documentElement.dataset.mode") == "light"
 
@@ -38,6 +47,7 @@ def test_every_theme_is_complete_readable_and_accessible(page: Page, theme: str)
     page.add_init_script(f"localStorage.setItem('ere.theme', '{theme}')")
     open_workspace(page)
     assert page.evaluate("document.documentElement.dataset.theme") == theme
+    settle(page)
     shot(page, f"theme-{theme}-welcome")
     result = Axe().run(
         page, options={"runOnly": {"type": "tag", "values": ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]}}
@@ -48,6 +58,7 @@ def test_every_theme_is_complete_readable_and_accessible(page: Page, theme: str)
     for view in ("library", "settings", "health"):
         page.goto(f"{URL}/ui/#/{view}")
         page.wait_for_selector(".view:not([hidden]) h1")
+        settle(page)
         result = Axe().run(
             page, options={"runOnly": {"type": "tag", "values": ["wcag2a", "wcag2aa", "wcag22aa"]}}
         )
