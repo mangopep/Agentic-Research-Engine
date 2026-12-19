@@ -137,6 +137,7 @@ image: ## Build the project images for this machine
 	docker build --pull --tag rag-engine-postgres:local deploy/postgres
 	docker build --pull --tag rag-engine-jaeger:local deploy/jaeger
 	docker build --pull --tag rag-engine-objectstore:local deploy/objectstore
+	docker build --pull --tag rag-engine-opensearch:local deploy/opensearch
 
 scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and network)
 	$(UV_RUN) python scripts/install_tools.py trivy
@@ -146,6 +147,8 @@ scan: ## Scan the built images and Dockerfiles with Trivy (needs Docker and netw
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile deploy/accepted/postgres.yaml rag-engine-postgres:local
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/jaeger
 	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/objectstore
+	.tools/trivy config --exit-code 1 --severity HIGH,CRITICAL deploy/opensearch
+	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-opensearch:local
 	.tools/trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 rag-engine-objectstore:local
 	.tools/trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile deploy/accepted/jaeger.yaml rag-engine-jaeger:local
 	$(UV_RUN) python scripts/scan_images.py linux/$$(docker version --format '{{.Server.Arch}}')
