@@ -33,9 +33,11 @@ from rag_engine.engine.core.answering import (
     Violation,
     ViolationKind,
     citations_in,
+    clean_answer,
     grade_retrieval,
     has_content,
     is_refusal,
+    is_soft_refusal,
     looks_like_instructions,
     split_sentences,
     verify,
@@ -598,7 +600,12 @@ class AnswerService:
         )
         if done.finish_reason == "length":
             log.warning("the model's answer was cut by the token limit", extra={"trace_id": trace})
-        return done.text.strip(), done.model
+        text = done.text.strip()
+        if purpose != "rewrite":  # a rewrite is a search query, not an answer
+            text = clean_answer(text)
+            if is_soft_refusal(text):
+                text = REFUSAL
+        return text, done.model
 
     async def _record(self, call: LlmCall) -> None:
         self._observer.model_call(

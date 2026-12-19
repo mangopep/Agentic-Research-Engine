@@ -171,8 +171,26 @@ class SupportJudge(Protocol):
         ...
 
 
+LEADING_CITATIONS = re.compile(r"^((?:\[\d+(?:\s*[,;]\s*\d+)*\]\s*)+)")
+
+
 def split_sentences(text: str) -> list[str]:
-    return [s.strip() for s in SENTENCE_END.split(text.strip()) if s.strip()]
+    """Sentences, with a citation that follows the full stop kept with the sentence it belongs to.
+
+    "…in orthopaedic surgery. [1]" is one cited sentence. Found by the held-out run: it was read as an uncited
+    sentence followed by one that was only a citation, and a correct answer was withheld.
+    """
+    out: list[str] = []
+    for piece in (s.strip() for s in SENTENCE_END.split(text.strip())):
+        if not piece:
+            continue
+        lead = LEADING_CITATIONS.match(piece)
+        if lead and out:
+            out[-1] = f"{out[-1]} {lead.group(1).strip()}"
+            piece = piece[lead.end() :].strip()
+        if piece:
+            out.append(piece)
+    return out
 
 
 def citations_in(sentence: str) -> list[int]:
@@ -204,6 +222,31 @@ INSTRUCTION = re.compile(
 def looks_like_instructions(text: str) -> bool:
     """True when a passage addresses the model instead of describing the paper's work."""
     return INSTRUCTION.search(text) is not None
+
+
+REFERENCE_LIST = re.compile(
+    r"\n\s*(references?|sources?|citations?|bibliography)\s*:.*\Z", re.IGNORECASE | re.DOTALL
+)
+SOFT_REFUSAL = re.compile(
+    r"\b(do(es)? not|don't|doesn't|cannot|can't|unable to|no)\b.{0,60}"
+    r"\b(contain|provide|mention|discuss|include|address|answer|information)\b",
+    re.IGNORECASE,
+)
+
+
+def clean_answer(text: str) -> str:
+    """The answer without a reference list the model added after it: the passages are cited in the text."""
+    return REFERENCE_LIST.sub("", text.strip()).strip()
+
+
+def is_soft_refusal(text: str) -> bool:
+    """The model says the papers do not have it, in its own words and without citing anything.
+
+    It was told to use one exact sentence and does not always; an answer that cites nothing and says this is a
+    refusal, and is shown as one ("not enough evidence"), not as a failure.
+    """
+    bare = strip_citations(text).strip()
+    return not citations_in(text) and len(bare) < 700 and SOFT_REFUSAL.search(bare) is not None
 
 
 def is_refusal(text: str) -> bool:

@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The rules that run on every answer, with passages taken from the real papers of the evaluation set."""
 
 from uuid import UUID
@@ -11,8 +12,10 @@ from rag_engine.engine.core.answering import (
     EvidencePassage,
     ViolationKind,
     citations_in,
+    clean_answer,
     has_content,
     is_refusal,
+    is_soft_refusal,
     looks_like_instructions,
     numbers_in,
     split_sentences,
@@ -235,3 +238,45 @@ def test_an_answer_that_cites_nothing_is_never_accepted_however_short() -> None:
         assert [v.kind for v in verify(text, ev)] == [ViolationKind.UNCITED_CLAIM], text
     assert verify(REFUSAL, ev) == []  # a refusal still needs no citation
     assert verify("Of the infants, 81 survived at discharge [1].", ev) == []
+
+
+def test_a_citation_after_the_full_stop_belongs_to_its_sentence() -> None:
+    # The held-out answer to h06, withheld although it was right: "… orthopaedic surgery. [1]" was read as an
+    # uncited sentence followed by a sentence that was only a citation.
+    text = "One hospital aimed for 90% participation for pre-operative PROMs in orthopaedic surgery. [1]"
+    assert split_sentences(text) == [text]
+    assert (
+        verify(
+            text,
+            evidence(
+                passage(
+                    "they were aiming to achieve 90% participation for pre-operative PROMs in orthopaedic surgery"
+                )
+            ),
+        )
+        == []
+    )
+    assert split_sentences("First claim. [1] Second claim. [2][3]") == [
+        "First claim. [1]",
+        "Second claim. [2][3]",
+    ]
+
+
+def test_a_reference_list_the_model_adds_is_not_part_of_the_answer() -> None:
+    raw = "The birth weight was classified using the INTERGROWTH-21st standards [1].\n\nReference:\n[10] (A paper; Methods)"
+    assert clean_answer(raw) == "The birth weight was classified using the INTERGROWTH-21st standards [1]."
+    assert clean_answer("A claim [1].") == "A claim [1]."
+
+
+def test_the_model_saying_in_its_own_words_that_the_papers_do_not_have_it_is_a_refusal() -> None:
+    soft = (
+        "Unfortunately, the provided texts do not contain information about the phase 3 trial of lecanemab."
+    )
+    assert is_soft_refusal(soft)
+    assert not is_soft_refusal(
+        "The trial did not contain a placebo arm [1]."
+    )  # a cited claim is not a refusal
+    assert not is_soft_refusal(
+        "The dose was 25 mg per kg; the texts do not contain more."
+    )  # a number: not one
+    assert not is_soft_refusal("PWNED.")
