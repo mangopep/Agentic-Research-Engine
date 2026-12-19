@@ -44,7 +44,7 @@ export async function openInspector(cite, { claim = "", trigger = null } = {}) {
   document.addEventListener("keydown", onKey);
   close.focus();
 
-  const where = [cite.section, cite.page_start && (cite.page_end && cite.page_end !== cite.page_start ? `pages ${cite.page_start}–${cite.page_end}` : `page ${cite.page_start}`)].filter(Boolean).join(" · ");
+  const where = [cite.section, cite.page_start && (cite.page_end && cite.page_end !== cite.page_start ? `pages ${cite.page_start}–${cite.page_end}` : `page ${cite.page_start}`)].filter(Boolean).join(", ");
   const head = [h("h3", {}, cite.title || cite.external_id), where && h("p", { class: "muted small" }, where)];
   try {
     const response = await call(`/v1/passages/${encodeURIComponent(cite.chunk_id)}`);

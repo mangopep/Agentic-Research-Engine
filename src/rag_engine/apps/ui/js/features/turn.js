@@ -10,12 +10,12 @@ const STATUS = {
   verified: ["ok", "Checked against the sources"], repaired: ["ok", "Checked after one correction"], partial: ["warn", "Partly shown"],
   insufficient_evidence: ["warn", "Not enough evidence in these papers"], unverified: ["err", "Withheld: it did not pass the checks"],
 };
-const place = (c) => [c.section, c.page_start && (c.page_end && c.page_end !== c.page_start ? `pp. ${c.page_start}–${c.page_end}` : `p. ${c.page_start}`)].filter(Boolean).join(" · ");
+const place = (c) => [c.section, c.page_start && (c.page_end && c.page_end !== c.page_start ? `pp. ${c.page_start}–${c.page_end}` : `p. ${c.page_start}`)].filter(Boolean).join(", ");
 const CITE = /\s*\[(\d+(?:\s*[,;]\s*\d+)*)\]/g;
 
 const passed = (a) => a.status === "verified" || a.status === "repaired" || a.status === "partial";
 // Never "verified" for words that merely appear in a passage: say what was checked.
-function label(a, words) {
+function statusWords(a, words) {
   if (!passed(a)) return words;
   return a.support === "meaning_checked"
     ? `${words}: numbers, citations and meaning`
@@ -38,7 +38,7 @@ export function turnView(question, { onRetry } = {}) {
     const p = h("p", {}, claim.text.replace(CITE, ""));
     for (const n of claim.citations) {
       const c = citations.find((x) => x.number === n); if (!c) continue;
-      const tip = `${c.title || c.external_id}${place(c) ? " · " + place(c) : ""}${c.numbers_unverified ? " · numbers not verified (scan)" : ""}`;
+      const tip = `${c.title || c.external_id}${place(c) ? ", " + place(c) : ""}${c.numbers_unverified ? ", numbers not verified (scan)" : ""}`;
       const b = h("button", { class: `cite${c.numbers_unverified ? " warn" : ""}`, type: "button", "data-tip": tip, "aria-label": `Source ${n}: ${tip}`, "aria-expanded": "false",
         onclick: () => { document.querySelectorAll(".cite[aria-expanded=true]").forEach((x) => x.setAttribute("aria-expanded", "false")); b.setAttribute("aria-expanded", "true"); openInspector(c, { claim: claim.text, trigger: b }); } }, String(n));
       p.append(b);
@@ -51,7 +51,7 @@ export function turnView(question, { onRetry } = {}) {
     return h("div", {}, h("div", { class: "group-label" }, "Sources"),
       h("div", { class: "sources" }, citations.map((c) => h("button", { class: "source", type: "button", onclick: (e) => openInspector(c, { trigger: e.currentTarget }) },
         h("span", { class: "n" }, String(c.number)),
-        h("span", {}, h("div", { class: "t" }, c.title || c.external_id), h("div", { class: "w" }, [place(c), c.numbers_unverified && "numbers not verified (scan)"].filter(Boolean).join(" · ") || c.external_id))))));
+        h("span", {}, h("div", { class: "t" }, c.title || c.external_id), h("div", { class: "w" }, [place(c), c.numbers_unverified && "numbers not verified (scan)"].filter(Boolean).join(", ") || c.external_id))))));
   }
 
   function feedback(trace) {
@@ -77,7 +77,7 @@ export function turnView(question, { onRetry } = {}) {
     finish(a) {
       citations = a.citations || citations;
       const [kind, words] = STATUS[a.status] || ["", a.status];
-      setStatus(passed(a) && a.support !== "meaning_checked" ? "warn" : kind, label(a, words));
+      setStatus(passed(a) && a.support !== "meaning_checked" ? "warn" : kind, statusWords(a, words));
       if (a.degraded) notes.append(h("div", { class: "notice warn" }, `The passages were not checked as asked (${a.degraded}). The answer is still checked against its sources.`));
       if (a.numbers_caution) notes.append(h("div", { class: "notice warn" }, "Some sources were read from a scan. Numbers from those passages are not stated, because they could not be verified."));
       if (a.status === "insufficient_evidence") text.replaceChildren(h("p", {}, a.text || "The papers searched do not answer this."));

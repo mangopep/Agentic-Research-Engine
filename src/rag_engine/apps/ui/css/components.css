@@ -67,7 +67,7 @@ button.chip:hover { background: var(--hover); color: var(--text); }
 
 /* a turn: the question, the answer, the evidence */
 .thread { display: grid; gap: var(--sp-7); }
-.turn { display: grid; gap: var(--sp-4); animation: rise var(--dur-slow) var(--ease); }
+.turn { display: grid; gap: var(--sp-4); }
 .question { font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.01em; line-height: 1.4; }
 .answer { font-family: var(--font-read); font-size: 1.0625rem; line-height: 1.75; color: var(--text); display: grid; gap: var(--sp-3); max-width: var(--read-w); }
 .answer p { margin: 0; }
@@ -156,7 +156,7 @@ details.more[open] > summary .chev { transform: rotate(90deg); }
 .palette li[role="option"] { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); min-height: 38px; border-radius: var(--radius-s); font-size: var(--text-sm); color: var(--text-2); cursor: pointer; }
 .palette li[aria-selected="true"] { background: var(--accent-soft); color: var(--text); }
 .palette li .hint { margin-left: auto; color: var(--text-3); font-size: var(--text-xs); }
-.palette .group { padding: var(--sp-3) var(--sp-3) var(--sp-1); font-size: var(--text-xs); font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.palette .group { padding: var(--sp-3) var(--sp-3) var(--sp-1); font-size: var(--text-xs); font-weight: 600; color: var(--text-3); }
 .popover { position: absolute; z-index: 40; min-width: 14rem; padding: var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-m); box-shadow: var(--shadow-2); animation: rise var(--dur-fast) var(--ease); }
 .tooltip { position: fixed; z-index: 80; max-width: 18rem; padding: 6px 10px; border-radius: var(--radius-s); background: var(--text); color: var(--bg); font-size: var(--text-xs); line-height: 1.4; pointer-events: none; box-shadow: var(--shadow-2); }
 .toasts { position: fixed; z-index: 90; right: var(--sp-4); bottom: var(--sp-4); display: grid; gap: var(--sp-2); width: min(22rem, calc(100vw - 2rem)); }

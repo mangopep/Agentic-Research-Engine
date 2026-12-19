@@ -9,7 +9,7 @@ const BADGE = { searchable: ["ok", "Searchable"], failed: ["err", "Failed"], pro
 
 export function documentRow(d) {
   const [kind, text] = BADGE[d.state] || ["", d.state];
-  const facts = [`${d.source} ${d.external_id}`, `${d.chunks} passages`, d.updated_at && `updated ${when(d.updated_at)}`, d.numbers_unverified_chunks && `${d.numbers_unverified_chunks} scanned passages with unverified numbers`].filter(Boolean).join(" · ");
+  const facts = [`${d.source} ${d.external_id}`, `${d.chunks} passages`, d.updated_at && `updated ${when(d.updated_at)}`, d.numbers_unverified_chunks && `${d.numbers_unverified_chunks} scanned passages with unverified numbers`].filter(Boolean).join(", ");
   return h("div", { class: "list-row" }, h("div", {}, h("div", { class: "t" }, d.title || d.external_id), h("div", { class: "s" }, facts), d.state === "failed" && d.failure && h("div", { class: "s" }, `Reason: ${d.failure}`)), h("span", { class: `badge ${kind}` }, text));
 }
 

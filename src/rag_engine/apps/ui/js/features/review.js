@@ -15,7 +15,7 @@ export function reviewView() {
       const counts = Object.fromEntries(Object.keys(RATING).map((k) => [k, rows.filter((r) => r.rating === k).length]));
       fill(feedback,
         h("div", { class: "stat-row" }, Object.entries(RATING).map(([k, [, label]]) => h("div", { class: "stat" }, h("div", { class: "v" }, String(counts[k])), h("div", { class: "l" }, label)))),
-        rows.length ? h("div", { class: "list section" }, rows.map((r) => h("div", { class: "list-row" }, h("div", {}, h("div", { class: "t" }, r.note || "No note"), h("div", { class: "s" }, `${when(r.created_at)} · trace ${r.trace_id}`)), h("span", { class: `badge ${RATING[r.rating]?.[0] || ""}` }, RATING[r.rating]?.[1] || r.rating))))
+        rows.length ? h("div", { class: "list section" }, rows.map((r) => h("div", { class: "list-row" }, h("div", {}, h("div", { class: "t" }, r.note || "No note"), h("div", { class: "s" }, `${when(r.created_at)} ; trace ${r.trace_id}`)), h("span", { class: `badge ${RATING[r.rating]?.[0] || ""}` }, RATING[r.rating]?.[1] || r.rating))))
           : h("div", { class: "empty" }, h("h3", {}, "No feedback yet"), h("p", {}, "Ratings given under an answer appear here.")));
     } catch (e) { if (e.name !== "Unauthorised") fill(feedback, h("div", { class: "notice err" }, e.message, h("div", {}, h("button", { class: "btn small", type: "button", onclick: load }, "Try again")))); }
   }

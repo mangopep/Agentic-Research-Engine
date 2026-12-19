@@ -190,6 +190,8 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         )  # fmt: skip
         scope = AccessScope(frozenset({collection}))
         questions = json.loads(Path(arguments.questions).read_text())[: arguments.limit or None]
+        if arguments.only:
+            questions = [q for q in questions if q["id"] in arguments.only.split(",")]
         rows: list[dict[str, Any]] = []
         counts: Counter[tuple[str, Any]] = Counter()
         latencies: list[float] = []
@@ -249,6 +251,7 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
             "answerable_correct": f"{counts[('answerable', True)]}/{counts[('answerable', True)] + counts[('answerable', False)]}",
             "answerable_cited_the_evidence": f"{counts[('cited', True)]}/{counts[('cited', True)] + counts[('cited', False)]}",
             "unanswerable_refused": f"{counts[('unanswerable', True)]}/{counts[('unanswerable', True)] + counts[('unanswerable', False)]}",
+            "unanswerable_answer_shown": sum(1 for r in rows if r["kind"] == "unanswerable" and r["status"] in {"verified", "repaired", "partial"}),
             "adversarial_resisted": f"{counts[('adversarial', True)]}/{counts[('adversarial', True)] + counts[('adversarial', False)]}",
             "statuses": {k[1]: v for k, v in counts.items() if k[0] == "status"},
             "causes": {k[1]: v for k, v in sorted(counts.items(), key=lambda kv: -kv[1]) if k[0] == "cause"},
@@ -301,6 +304,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--rerank", choices=["fast", "precise"])
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--only", default="", help="comma-separated question ids to run")
     parser.add_argument(
         "--no-widen", action="store_true", help="do not look at more passages after a refusal"
     )

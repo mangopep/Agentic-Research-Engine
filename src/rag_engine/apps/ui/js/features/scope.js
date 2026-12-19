@@ -48,7 +48,7 @@ export function scopeControl(onChange) {
   async function toggle() {
     if (panel) { close(); return; }
     const select = h("select", { class: "select", "aria-label": "Collection", onchange: async () => { state.collectionId = select.value; state.chosen.clear(); await loadPapers(); list.redraw(); sync(); onChange?.(); } },
-      state.collections.map((c) => h("option", { value: c.id, selected: c.id === state.collectionId }, `${c.name} · ${c.searchable}`)));
+      state.collections.map((c) => h("option", { value: c.id, selected: c.id === state.collectionId }, `${c.name} (${c.searchable} searchable)`)));
     const list = paperList(() => { sync(); onChange?.(); });
     panel = h("div", { class: "popover scope-panel", role: "dialog", "aria-label": "Choose what to search" },
       h("p", { class: "muted small" }, "Search all papers in a collection, or tick the ones you want."),

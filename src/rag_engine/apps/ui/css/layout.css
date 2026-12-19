@@ -14,7 +14,7 @@ body { background-image: var(--atmosphere); background-repeat: no-repeat; backgr
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--sp-2); min-height: 32px; }
 .sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); margin: 0 calc(-1 * var(--sp-1)); padding: 0 var(--sp-1); }
 .sidebar-foot { display: grid; gap: 2px; padding-top: var(--sp-3); border-top: 1px solid var(--border); }
-.group-label { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); padding: 0 var(--sp-2) var(--sp-1); }
+.group-label { font-size: var(--text-xs); font-weight: 600; color: var(--text-2); padding: 0 var(--sp-2) var(--sp-1); }
 .history { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 
 .main { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -34,7 +34,7 @@ body { background-image: var(--atmosphere); background-repeat: no-repeat; backgr
   box-shadow: var(--shadow-2); animation: slide-in var(--dur) var(--ease);
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-3) var(--sp-3) 0 var(--sp-5); }
-.inspector-label { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.inspector-label { font-size: var(--text-xs); font-weight: 600; color: var(--text-2); }
 .inspector-body { flex: 1; overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-6); display: grid; gap: var(--sp-4); align-content: start; }
 .scrim { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.4); animation: fade var(--dur) var(--ease); }
 .scrim.for-sidebar { display: none; }
