@@ -93,6 +93,9 @@ STOP = frozenset(
 CITATION = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
 MINUS = chr(0x2212)  # the typographic minus that papers use
 NUMBER = re.compile(rf"(?<![\w.])([-{MINUS}+]?)(\d[\d,]*(?:\.\d+)?(?:[eE][-+{MINUS}]?\d+)?)")
+IDENTIFIER_JOIN = re.compile(
+    rf"[A-Za-z][-{MINUS}]$"
+)  # the two characters before a number: a letter, a hyphen
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\[(\"'])|\n+")
 WORD = re.compile(rf"[A-Za-z0-9{chr(0xC0)}-{chr(0x24F)}]+(?:['{chr(0x2019)}-][A-Za-z0-9]+)*")
 
@@ -296,9 +299,16 @@ def grade_retrieval(question: str, passages: Sequence[Passage]) -> float:
 
 
 def numbers_in(text: str) -> list[tuple[str, bool]]:
-    """(magnitude, negative) for each number: thousands separators and a trailing sentence dot removed."""
+    """(magnitude, negative) for each number: thousands separators and a trailing sentence dot removed.
+
+    A number joined to a word by a hyphen is part of a name (COVID-19, IL-6, SARS-CoV-2, miR-522), not a
+    quantity: found by the evaluation, where "COVID-19" in a right answer was read as the number 19, which the
+    cited passage did not contain, and the answer was withheld.
+    """
     found: list[tuple[str, bool]] = []
     for match in NUMBER.finditer(text):
+        if not match.group(1) and IDENTIFIER_JOIN.search(text[max(0, match.start(2) - 2) : match.start(2)]):
+            continue
         magnitude = match.group(2).replace(",", "").rstrip(".")
         found.append((magnitude, match.group(1) in {"-", MINUS}))
     return found
@@ -332,6 +342,14 @@ def _longest_shared_run(sentence: str, source: str) -> int:
     return best
 
 
+HOW_MANY = re.compile(r"\bhow many\b", re.I)
+SPELLED_COUNT = re.compile(
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
+    r"|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three"
+    r"|four|five|six|seven|eight|nine))?|hundred)\b",
+    re.I,
+)
+NO_COUNT = re.compile(r"\b(?:none|no one|nobody|not any)\b", re.I)
 COUNT_QUESTION = re.compile(r"\bhow many\b|\bnumber of\b|\bcount of\b", re.I)
 PERCENT_QUESTION = re.compile(
     r"\bwhat (?:percentage|percent|proportion|fraction|share)\b|\bhow (?:large|big) a (?:share|proportion)\b",
@@ -363,6 +381,10 @@ def incomplete_for(question: str, answer: str) -> str:
         percentages = len(PERCENT_SIGN.findall(bare))
         if not BARE_NUMBER.search(bare) and not NUMBER_WORDS.search(bare) and percentages:
             return "the question asks how many, and the answer gives only a percentage, not the count"
+        parts = len(HOW_MANY.findall(question))
+        counted = len(BARE_NUMBER.findall(bare)) + len(SPELLED_COUNT.findall(bare))
+        if parts >= 2 and counted < parts and not NO_COUNT.search(bare):
+            return f"the question asks how many {parts} times, and the answer gives {counted} count(s)"
     return ""
 
 
@@ -403,12 +425,20 @@ def verify(text: str, evidence: Sequence[EvidencePassage], question: str = "") -
             if negative:
                 holders = [p for p in holders if magnitude in _source_numbers(p)[1]]
             if not holders:
+                elsewhere = [
+                    n for n, p in by_number.items() if n not in cited and magnitude in _source_numbers(p)[0]
+                ]
+                hint = (
+                    f"; it is in passage {', '.join(f'[{n}]' for n in elsewhere)}: cite that one"
+                    if elsewhere
+                    else ""
+                )
                 violations.append(
                     Violation(
                         ViolationKind.NUMBER_NOT_IN_SOURCE,
                         index,
                         sentence,
-                        f"{'-' if negative else ''}{magnitude} is not in the passages cited",
+                        f"{'-' if negative else ''}{magnitude} is not in the passages cited{hint}",
                     )
                 )
             elif all(p.numbers_unverified for p in holders):

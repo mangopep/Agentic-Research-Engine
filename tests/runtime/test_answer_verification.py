@@ -306,3 +306,56 @@ def test_an_incomplete_answer_cannot_become_a_partial_answer_by_losing_sentences
     found = verify("37% of the ganglia were behind it [1].", ev, "How many ganglia were behind the C7 level?")
     assert [v.kind for v in found] == [ViolationKind.INCOMPLETE_ANSWER]
     assert found[0].sentence_index == -1  # no sentence index: dropping sentences cannot repair it
+
+
+def test_a_name_with_a_number_in_it_is_not_a_quantity_the_passage_must_contain() -> None:
+    """Found on unseen papers (ba5): "COVID-19" in a right answer was read as the number 19, the cited passage
+    (the one with the limits) does not say COVID-19, and the answer was withheld."""
+    ev = evidence(
+        passage(
+            "To measure the antiviral drugs, the liquid chromatography tandem high-resolution mass spectrometer used in "
+            "this study had a limit of detection (LOD) of 0.50-1.00 ug/L and a limit of quantification (LOQ) of "
+            "1.67-3.33 ug/L."
+        )
+    )
+    answer = "The LOQ for the COVID-19 antiviral drugs was 1.67-3.33 ug/L [1]."
+    assert verify(answer, ev) == []
+    for name in ("IL-6", "SARS-CoV-2", "miR-522", "COVID-19"):
+        assert numbers_in(f"{name} was measured") == [], name
+    assert numbers_in("ages 18-65, and 5-10 mg") == [
+        ("18", False),
+        ("65", False),
+        ("5", False),
+        ("10", False),
+    ]
+    # a real quantity is still checked
+    assert [v.kind for v in verify("The LOQ was 9.99 ug/L [1].", ev)] == [ViolationKind.NUMBER_NOT_IN_SOURCE]
+
+
+def test_a_number_cited_to_the_wrong_passage_says_which_passage_holds_it() -> None:
+    """Found on unseen papers (ba11, bb1): the number was in a passage that was shown, not in the one cited."""
+    holds = passage(
+        "The carbohydrate content ranged from 19.41/100 g in Oju-iyawo to 24.12/100 g in TDr/02665."
+    )
+    other = passage("Moisture was 72.15/100 g.", n=1)
+    found = verify("The range was 19.41 to 24.12 [2].", evidence(holds, other))
+    assert [v.kind for v in found] == [ViolationKind.NUMBER_NOT_IN_SOURCE] * 2
+    assert "passage [1]" in found[0].detail
+    assert "cite that one" in found[0].detail
+    nowhere = verify("It was 99.9 [2].", evidence(holds, other))[0].detail
+    assert "cite that one" not in nowhere  # no passage holds it, so there is nothing to point to
+
+
+def test_a_question_that_asks_how_many_twice_needs_two_counts() -> None:
+    """Found on unseen papers (ba14): a fragment with neither count passed as a partial answer."""
+    from rag_engine.engine.core.answering import incomplete_for
+
+    question = "How many participants were enrolled and how many completed the assessment week?"
+    assert incomplete_for(question, "Both groups completed the assessment week [1][3].")
+    assert incomplete_for(question, "71 participants were enrolled [1].")
+    assert incomplete_for(question, "Seventy-one participants were enrolled, of whom 65 completed [1].") == ""
+    assert incomplete_for(question, "71 were enrolled and 65 completed the week [1].") == ""
+    assert incomplete_for(question, "None were enrolled [1].") == ""
+    assert (
+        incomplete_for("How many were enrolled?", "Both groups completed it [1].") == ""
+    )  # one part: unchanged
