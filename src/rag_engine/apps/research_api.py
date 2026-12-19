@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from rag_engine.adapters.postgres.catalog import DocumentInfo, cursor_for
 from rag_engine.apps.research import Research
 from rag_engine.engine.core.answering import Answer, AnswerStatus, citations_in, split_sentences
-from rag_engine.engine.core.errors import InvalidInputError, NotFoundError
+from rag_engine.engine.core.errors import DependencyUnavailableError, InvalidInputError, NotFoundError
 from rag_engine.engine.core.retrieval import Passage, SearchMode
 
 log = logging.getLogger("rag_engine.research_api")
@@ -150,6 +150,32 @@ def router(research: Research) -> APIRouter:
         return {
             "documents": [document_json(d) for d in items],
             "next": cursor_for(items[-1]) if len(items) == limit else None,
+        }
+
+    @api.post("/collections/{collection_id}/documents", status_code=202)
+    async def upload(
+        collection_id: UUID,
+        request: Request,
+        may_use: bool = Query(default=False),
+        filename: str = Query(default="", max_length=300),
+        note: str = Query(default="", max_length=300),
+    ) -> dict[str, Any]:
+        """The file is the request body (PDF or PubMed Central XML). `may_use=true` is the person's statement
+        that they may use it for their own research; without it nothing is stored."""
+        if research.uploads is None:
+            raise DependencyUnavailableError("uploads need the object store, which is not configured")
+        if collection_id not in {c.id for c in await research.catalog.collections()}:
+            raise NotFoundError("there is no such collection")
+        saved = await research.uploads.accept(
+            collection_id, filename, await request.body(), may_use=may_use, note=note
+        )
+        return {
+            "external_id": saved.external_id,
+            "title": saved.title,
+            "media_type": saved.media_type,
+            "size": saved.size,
+            "state": "processing",
+            "next": "the file is read, split and indexed in the background; see its state in the list",
         }
 
     @api.post("/search")

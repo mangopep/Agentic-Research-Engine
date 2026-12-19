@@ -8,6 +8,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import time
 
 from opentelemetry.trace import StatusCode
@@ -24,6 +25,9 @@ from rag_engine.engine.core.context import current_context, request_context
 log = logging.getLogger("rag_engine.http")
 
 PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
+PUBLIC_PREFIXES = ("/ui/",)  # the interface's own files; every call it makes needs the token
+UPLOAD_ROUTE = re.compile(r"^/v1/collections/[0-9a-fA-F-]{36}/documents$")
+ANSWER_ROUTES = frozenset({"/v1/answers", "/v1/compare"})
 RETRY_AFTER_SECONDS = 1
 
 
@@ -117,7 +121,8 @@ class RequestGuard:
         return status
 
     async def _guard(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> None:
-        if scope["path"] in PUBLIC_PATHS:
+        path = scope["path"]
+        if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES) or path == "/":
             await self._app(scope, receive, send)
             return
         self._authenticate(headers)
@@ -125,8 +130,19 @@ class RequestGuard:
             raise errors.OverloadedError("too many concurrent requests", RETRY_AFTER_SECONDS)
         self._active += 1
         try:
-            async with asyncio.timeout(self._limits.request_timeout_seconds):
-                await self._app(scope, await self._limited(headers, receive), send)
+            waiting_for_a_model = scope["method"] == "POST" and path in ANSWER_ROUTES
+            deadline = (
+                self._limits.answer_timeout_seconds
+                if waiting_for_a_model
+                else self._limits.request_timeout_seconds
+            )
+            maximum = (
+                self._limits.max_upload_bytes
+                if scope["method"] == "POST" and UPLOAD_ROUTE.match(path)
+                else self._limits.max_request_bytes
+            )
+            async with asyncio.timeout(deadline):
+                await self._app(scope, await self._limited(headers, receive, maximum), send)
         except TimeoutError:
             raise errors.DeadlineExceededError("the request took too long") from None
         finally:
@@ -140,9 +156,8 @@ class RequestGuard:
         if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.encode("latin-1"), self._token):
             raise errors.AuthenticationError("a valid bearer token is required")
 
-    async def _limited(self, headers: Headers, receive: Receive) -> Receive:
+    async def _limited(self, headers: Headers, receive: Receive, maximum: int) -> Receive:
         """Read the whole body within the size limit, then replay it to the application."""
-        maximum = self._limits.max_request_bytes
         too_large = errors.PayloadTooLargeError(f"the request body exceeds {maximum} bytes")
         declared = headers.get("content-length", "")
         if declared.isdigit() and int(declared) > maximum:

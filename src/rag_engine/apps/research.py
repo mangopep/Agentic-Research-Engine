@@ -12,21 +12,29 @@ from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
 from rag_engine.adapters.opensearch.index import OpenSearchIndex
-from rag_engine.adapters.postgres import Database
+from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.catalog import Catalog
 from rag_engine.adapters.postgres.index_source import PostgresPassageStore
 from rag_engine.adapters.postgres.llm_calls import PostgresLlmCallLog
+from rag_engine.adapters.postgres.metadata import MetadataStore
+from rag_engine.adapters.postgres.rights import RightsStore
 from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.apps.config import Settings
 from rag_engine.apps.search_settings import index_config
+from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.embedding import Embedded
 from rag_engine.engine.core.errors import DependencyUnavailableError, InvalidInputError, NotFoundError
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCallLog
 from rag_engine.engine.core.retrieval import Passage
+from rag_engine.engine.core.rights import RightsPolicy
 from rag_engine.engine.services.answering import AnswerService, AnswerSettings
 from rag_engine.engine.services.embedder import Embedder
 from rag_engine.engine.services.retrieval import Retriever
+from rag_engine.engine.services.rights import ContentRights
+from rag_engine.engine.services.rights_sink import DocumentDeletionSink
+from rag_engine.engine.services.upload import UploadService, UploadSource
+from rag_engine.engine.services.vault import DocumentVault
 
 log = logging.getLogger("rag_engine.research")
 
@@ -53,6 +61,8 @@ class Research:
         self.passages: PostgresPassageStore | None = None
         self.retriever: Retriever | None = None
         self.answers: AnswerService | None = None
+        self.uploads: UploadService | None = None
+        self._stores: GroupStores | None = None
         self.model_identity = ""
         self.chat_identity = ""
         self.missing: list[str] = []
@@ -63,6 +73,7 @@ class Research:
 
     async def open(self) -> None:
         s = self._settings
+        self._open_uploads()
         config = index_config(s, writer=False)
         ollama_url = s.ollama_url
         if config is None:
@@ -99,6 +110,23 @@ class Research:
             calls=self._ledger,
         )  # fmt: skip
 
+    def _open_uploads(self) -> None:
+        """Uploads need the object store; without it the route says so instead of failing late."""
+        documents = DocumentStore(self._database)
+        stores = GroupStores.from_settings(self._settings, documents)
+        if stores is None:
+            return
+        self._stores = stores
+        rights = ContentRights(
+            RightsPolicy(),
+            RightsStore(self._database),
+            DocumentDeletionSink(documents, stores, None),
+            commercial=self._settings.commercial_deployment,
+        )
+        self.uploads = UploadService(
+            rights, DocumentVault(stores, documents), MetadataStore(self._database), UploadSource()
+        )
+
     async def check(self) -> None:
         if self.missing or self._chat is None or self._index is None:
             raise DependencyUnavailableError("; ".join(self.missing) or "not started")
@@ -113,6 +141,9 @@ class Research:
                 except Exception:
                     log.debug("a client did not close cleanly", exc_info=True)
         self._chat = self._provider = self._index = None
+        if self._stores is not None:
+            await self._stores.close()
+            self._stores = None
 
     def require(self) -> tuple[Retriever, AnswerService, PostgresPassageStore]:
         if self.retriever is None or self.answers is None or self.passages is None:

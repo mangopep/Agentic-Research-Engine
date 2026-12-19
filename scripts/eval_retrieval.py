@@ -286,13 +286,21 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         chat = chat_client = OllamaChat(OLLAMA) if arguments.rerank else None
         reranker = OllamaReranker(chat, arguments.rerank_model) if chat else None
         retriever = Retriever(
-            reader, PostgresPassageStore(database), _QueryEmbedder(provider), reranker=reranker, candidates=50
+            reader,
+            PostgresPassageStore(database),
+            _QueryEmbedder(provider),
+            reranker=reranker,
+            candidates=50,
+            rerank_pool=arguments.rerank_pool,
         )
         scope = AccessScope(frozenset({collection}))
         runs = []
         for mode in [SearchMode(m) for m in arguments.modes.split(",")]:
             if questions:
-                runs.append(await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=False))
+                if not (reranker and arguments.only_rerank):
+                    runs.append(
+                        await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=False)
+                    )
                 if reranker:
                     runs.append(
                         await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=True)
@@ -328,6 +336,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--rerank", action="store_true", help="also run each mode with the Ollama reranker")
     parser.add_argument("--rerank-model", default="qwen2.5:7b-instruct")
+    parser.add_argument("--rerank-pool", type=int, default=20, help="how many fused hits the reranker reads")
+    parser.add_argument("--only-rerank", action="store_true", help="skip the runs without the reranker")
     parser.add_argument("--dump-chunks")
     arguments = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as directory:
