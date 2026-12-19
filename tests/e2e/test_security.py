@@ -1,0 +1,124 @@
+"""Hostile content and failures, with controlled streams. These are security and recovery tests: the answers
+they feed the page are fixtures, never product evidence."""
+
+import json
+from typing import Any
+
+from playwright.sync_api import Page, Route, expect
+
+from e2e.support import URL
+
+HOSTILE = [
+    "<img src=x onerror=window.__pwned=1>",
+    "<script>window.__pwned=1</script>",
+    "[click](javascript:window.__pwned=1)",
+    "<svg onload=window.__pwned=1>",
+    '"><iframe src="javascript:window.__pwned=1">',
+    "{{constructor.constructor('window.__pwned=1')()}}",
+]
+
+
+def sse(*events: tuple[str, dict[str, Any]]) -> str:
+    return "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events)
+
+
+def citation(n: int = 1) -> dict[str, Any]:
+    return {
+        "number": n,
+        "chunk_id": "c1",
+        "document_id": "d",
+        "external_id": "<b>PMC1</b>",
+        "title": "<img src=x onerror=window.__pwned=1>",
+        "section": "<script>1</script>",
+        "page_start": 1,
+        "page_end": 1,
+        "numbers_unverified": False,
+        "quote_allowed": True,
+    }
+
+
+def test_hostile_markup_arriving_over_the_stream_is_shown_as_text_and_never_runs(signed_in: Page) -> None:
+    page = signed_in
+    done = {
+        "trace_id": "t",
+        "status": "verified",
+        "text": "x",
+        "claims": [],
+        "citations": [citation()],
+        "violations": [],
+        "attempts": 1,
+        "model": "m",
+        "prompt": "answer@1",
+        "retrieved": 1,
+        "unverified_sources": 0,
+        "note": "",
+        "seconds": {"total": 1},
+        "numbers_caution": False,
+    }
+
+    def fulfil(route: Route) -> None:
+        events: list[tuple[str, dict[str, Any]]] = [
+            ("status", {"stage": "generating"}),
+            ("sources", {"citations": [citation()]}),
+        ]
+        events += [
+            ("claim", {"index": i, "text": f"{payload} [1]", "citations": [1]})
+            for i, payload in enumerate(HOSTILE)
+        ]
+        events.append(("done", done))
+        route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=sse(*events))
+
+    page.route("**/v1/answers", fulfil)
+    page.fill("#question", "anything")
+    page.keyboard.press("Enter")
+    expect(page.locator(".turn .status-line").last).to_contain_text("Checked")
+    assert page.evaluate("window.__pwned") is None
+    assert page.locator(".answer img, .answer script, .answer svg, .answer iframe, .answer a").count() == 0
+    assert "<img" in page.locator(".answer").inner_text()  # the markup is visible as text
+    page.locator(".cite").first.click()  # a hostile title reaches the inspector too
+    assert page.evaluate("window.__pwned") is None
+    assert page.locator(".sources img, .inspector img, .inspector script").count() == 0
+
+
+def test_a_server_that_cannot_be_reached_is_reported_and_a_retry_recovers(signed_in: Page) -> None:
+    page = signed_in
+    page.route("**/v1/answers", lambda route: route.abort())
+    page.fill("#question", "How many adults were in the Brazilian cohort?")
+    page.keyboard.press("Enter")
+    expect(page.locator(".turn .notice.err")).to_contain_text("could not be reached")
+    page.unroute("**/v1/answers")
+    page.get_by_role("button", name="Try again").click()
+    expect(page.locator(".turn .status-line").last).to_have_text(
+        __import__("re").compile("Checked|Not enough|Partly"), timeout=180_000
+    )
+
+
+def test_an_expired_or_revoked_token_returns_to_sign_in_without_leaving_content_behind(
+    signed_in: Page,
+) -> None:
+    page = signed_in
+    page.route(
+        "**/v1/collections",
+        lambda route: route.fulfill(
+            status=401, body='{"detail":"expired"}', headers={"content-type": "application/json"}
+        ),
+    )
+    page.goto(f"{URL}/ui/#/library")
+    page.reload()
+    expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+    assert page.evaluate("sessionStorage.getItem('ere.token')") in (None, "")
+    assert page.locator(".turn").count() == 0
+
+
+def test_the_token_is_never_in_local_storage_and_the_policy_blocks_inline_script(signed_in: Page) -> None:
+    page = signed_in
+    assert page.evaluate("JSON.stringify(Object.entries(localStorage))").count("rag") == 0
+    response = page.request.get(f"{URL}/ui/")
+    policy = response.headers["content-security-policy"]
+    assert (
+        "unsafe-inline" not in policy and "unsafe-eval" not in policy and "frame-ancestors 'none'" in policy
+    )
+    assert (
+        page.evaluate("(() => { try { eval('1'); return 'ran'; } catch (e) { return 'blocked'; } })()")
+        == "blocked"
+    )

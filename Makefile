@@ -71,7 +71,7 @@ architecture: ## Check dependency direction between packages
 	$(UV_RUN) lint-imports --no-cache
 
 test: ## Run tests that need no network, and report which lines they leave unrun
-	$(UV_RUN) pytest -m "not network and not stack" --cov --cov-report=term:skip-covered
+	$(UV_RUN) pytest -m "not network and not stack and not e2e" --cov --cov-report=term:skip-covered
 
 coverage-summary: ## The coverage of the last `make test`, as a Markdown table (for the CI job summary)
 	$(UV_RUN) coverage report --format=markdown --skip-covered
@@ -111,6 +111,9 @@ local-secrets: ## Create missing secret files for Docker Compose (never overwrit
 
 test-models: ## Test the Ollama adapter against a real local server and model (needs ollama and nomic-embed-text)
 	$(UV_RUN) pytest -m model
+
+test-e2e: ## Real-browser acceptance against the running application (make demo first; needs uv sync --group e2e)
+	$(UV_RUN) pytest -m e2e tests/e2e
 
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
 	$(UV_RUN) pytest -m "stack and not benchmark"
