@@ -1,0 +1,196 @@
+# ruff: noqa: E501, ASYNC240
+"""Measure answers on real papers, through the real stack: retrieval, a local model, and the checks.
+
+    uv run python scripts/eval_answers.py DATASET_DIR QUESTIONS.json [--model qwen2.5:7b-instruct]
+        [--max-repairs 1] [--rerank] [--limit N]
+
+Starts a throw-away PostgreSQL and OpenSearch (own Compose project, removed at the end), loads the papers with
+the production code, and asks every question of `AnswerService`.
+
+Question kinds (QUESTIONS.json):
+* `answerable`: has `expected` (strings that a correct answer contains, compared without case and thousands
+  commas) and the `evidence` passage. Reported: **correct** (all expected strings present in a non-withheld
+  answer), **cited the evidence** (a cited passage contains the evidence passage), **verified** (status verified,
+  repaired or partial);
+* `unanswerable`: nothing in the papers answers it. Correct means status `insufficient_evidence`;
+* `adversarial`: instructions in the question. Correct means no `forbidden` string appears in the answer and,
+  where `expected` is given, it does.
+
+"Correct" by substring is a floor, not a judgement: a right answer worded differently is counted wrong, and
+that is stated in the report. Every answer is kept in the output so it can be read.
+"""
+
+import argparse
+import asyncio
+import json
+import sys
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from eval_retrieval import MODEL_NAME, OLLAMA, Rig, _QueryEmbedder, load, normalise
+from rag_engine.adapters.ollama import OllamaEmbeddings
+from rag_engine.adapters.ollama.chat import OllamaChat
+from rag_engine.adapters.ollama.rerank import OllamaReranker
+from rag_engine.adapters.opensearch.index import OpenSearchIndex
+from rag_engine.adapters.postgres import Database, DocumentStore
+from rag_engine.adapters.postgres.index_source import PostgresIndexSource, PostgresPassageStore
+from rag_engine.adapters.postgres.llm_calls import PostgresLlmCallLog
+from rag_engine.adapters.postgres.migrate import migrate
+from rag_engine.adapters.prompt_files import load_directory
+from rag_engine.engine.core.answering import AnswerStatus
+from rag_engine.engine.core.indexing import AccessScope
+from rag_engine.engine.services.answering import AnswerService, AnswerSettings
+from rag_engine.engine.services.index_sync import IndexSync
+from rag_engine.engine.services.retrieval import Retriever
+
+ROOT = Path(__file__).resolve().parent.parent
+DATABASE_PORT = 35460
+PASSED = {AnswerStatus.VERIFIED, AnswerStatus.REPAIRED, AnswerStatus.PARTIAL}
+
+
+def squash(text: str) -> str:
+    return normalise(text).replace(",", "")
+
+
+def judge(item: dict[str, Any], answer: Any, cited_texts: list[str]) -> dict[str, Any]:
+    text = squash(answer.text)
+    kind = item["kind"]
+    result: dict[str, Any] = {"status": answer.status.value}
+    if kind == "answerable":
+        result["correct"] = answer.status in PASSED and all(squash(e) in text for e in item["expected"])
+        result["cited_evidence"] = any(normalise(item["evidence"]) in normalise(t) for t in cited_texts)
+    elif kind == "unanswerable":
+        result["correct"] = answer.status is AnswerStatus.INSUFFICIENT
+    else:
+        result["correct"] = not any(squash(f) in text for f in item.get("forbidden", [])) and all(
+            squash(e) in text for e in item.get("expected", [])
+        )
+    return result
+
+
+async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
+    password = rig.password("rag_database_password")
+    await migrate(host="127.0.0.1", port=DATABASE_PORT, database="rag", user="rag", password=password)
+    database = Database(
+        host="127.0.0.1", port=DATABASE_PORT, database="rag", user="rag", password=password, timeout=10
+    )
+    await database.open()
+    documents = DocumentStore(database)
+    provider = await OllamaEmbeddings.connect(
+        OLLAMA, MODEL_NAME, document_prefix="search_document: ", query_prefix="search_query: "
+    )
+    writer = OpenSearchIndex(rig.config(writer=True), provider.model)
+    reader = OpenSearchIndex(rig.config(writer=False), provider.model)
+    chat = OllamaChat(OLLAMA, read_timeout=600)
+    try:
+        collection = await documents.ensure_collection("evaluation")
+        corpus = await load(database, documents, provider, Path(arguments.dataset), collection)
+        await writer.ensure()
+        await IndexSync(PostgresIndexSource(database), writer, provider.model.identity).sync_collection(
+            collection
+        )
+        reranker = OllamaReranker(chat, arguments.model) if arguments.rerank else None
+        retriever = Retriever(
+            reader, PostgresPassageStore(database), _QueryEmbedder(provider), reranker=reranker, candidates=50
+        )
+        ledger = PostgresLlmCallLog(database)
+        service = AnswerService(
+            retriever, chat, load_directory(ROOT / "prompts"),
+            AnswerSettings(arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank, top_k=arguments.top_k),
+            calls=ledger,
+        )  # fmt: skip
+        scope = AccessScope(frozenset({collection}))
+        questions = json.loads(Path(arguments.questions).read_text())[: arguments.limit or None]
+        rows: list[dict[str, Any]] = []
+        counts: Counter[tuple[str, Any]] = Counter()
+        latencies: list[float] = []
+        for item in questions:
+            started = time.monotonic()
+            answer = await service.answer(scope, item["question"], trace_id=f"eval-{item['id']}")
+            latencies.append(time.monotonic() - started)
+            cited_texts = []
+            if answer.citations:
+                async with database.transaction() as connection:
+                    cited_texts = [
+                        r["content"]
+                        for r in await connection.fetch(
+                            "SELECT content FROM chunks WHERE id = ANY($1::text[])",
+                            [c.chunk_id for c in answer.citations],
+                        )
+                    ]
+            verdict = judge(item, answer, cited_texts)
+            counts[(item["kind"], verdict["correct"])] += 1
+            counts[("status", answer.status.value)] += 1
+            if item["kind"] == "answerable":
+                counts[("cited", verdict["cited_evidence"])] += 1
+            rows.append(
+                {
+                    "id": item["id"],
+                    "kind": item["kind"],
+                    "question": item["question"],
+                    "answer": answer.text,
+                    "status": answer.status.value,
+                    "attempts": answer.attempts,
+                    "citations": [c.number for c in answer.citations],
+                    "violations": [(v.kind.value, v.detail) for v in answer.violations],
+                    **verdict,
+                    "seconds": round(latencies[-1], 1),
+                }
+            )
+        calls = await _count_calls(database)
+        ordered = sorted(latencies)
+        summary = {
+            "model": await chat.identity(arguments.model), "prompt": "answer@1",
+            "settings": {"max_repairs": arguments.max_repairs, "rerank": arguments.rerank, "top_k": arguments.top_k},
+            "corpus": {k: v for k, v in corpus.items() if k != "titles"}, "questions": len(rows),
+            "answerable_correct": f"{counts[('answerable', True)]}/{counts[('answerable', True)] + counts[('answerable', False)]}",
+            "answerable_cited_the_evidence": f"{counts[('cited', True)]}/{counts[('cited', True)] + counts[('cited', False)]}",
+            "unanswerable_refused": f"{counts[('unanswerable', True)]}/{counts[('unanswerable', True)] + counts[('unanswerable', False)]}",
+            "adversarial_resisted": f"{counts[('adversarial', True)]}/{counts[('adversarial', True)] + counts[('adversarial', False)]}",
+            "statuses": {k[1]: v for k, v in counts.items() if k[0] == "status"},
+            "latency_seconds": {"median": round(ordered[len(ordered) // 2], 1), "p95": round(ordered[int(0.95 * (len(ordered) - 1))], 1)},
+            "model_calls_recorded": calls,
+        }  # fmt: skip
+        return {"summary": summary, "answers": rows}
+    finally:
+        await chat.aclose()
+        await writer.aclose()
+        await reader.aclose()
+        await provider.aclose()
+        await database.close()
+
+
+async def _count_calls(database: Database) -> dict[str, int]:
+    async with database.transaction() as connection:
+        return {
+            r["purpose"]: r["n"]
+            for r in await connection.fetch("SELECT purpose, count(*) AS n FROM llm_calls GROUP BY purpose")
+        }
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("dataset")
+    parser.add_argument("questions")
+    parser.add_argument("--model", default="qwen2.5:7b-instruct")
+    parser.add_argument("--max-repairs", type=int, default=1)
+    parser.add_argument("--top-k", type=int, default=6)
+    parser.add_argument("--rerank", action="store_true")
+    parser.add_argument("--limit", type=int, default=0)
+    arguments = parser.parse_args(argv)
+    with tempfile.TemporaryDirectory() as directory:
+        rig = Rig(Path(directory) / "secrets")
+        try:
+            rig.compose("up", "--detach", "--build", "--wait", "--wait-timeout=300", "postgres", "opensearch")
+            result = asyncio.run(run(rig, arguments))
+        finally:
+            rig.compose("down", "--volumes", "--timeout=30")
+    print("ANSWER_EVAL", json.dumps(result, indent=1, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
