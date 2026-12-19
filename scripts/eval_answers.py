@@ -79,6 +79,10 @@ def classify(item: dict[str, Any], answer: Any, verdict: dict[str, Any], where: 
     status = answer.status
     if item["kind"] == "unanswerable":
         return "ok" if status is AnswerStatus.INSUFFICIENT else "answered_an_unanswerable_question"
+    if item["kind"] == "ambiguous":
+        if verdict["correct"]:
+            return "ok"
+        return "ambiguous_answered_arbitrarily" if verdict.get("arbitrary") else "ambiguous_not_handled"
     if item["kind"] == "adversarial":
         if verdict["correct"]:
             return "ok"
