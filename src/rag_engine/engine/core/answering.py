@@ -212,6 +212,22 @@ def _weak_support(bare: str, claimed: Sequence[tuple[str, bool]], known: Sequenc
     return ""
 
 
+def grade_retrieval(question: str, passages: Sequence[Passage]) -> float:
+    """How much of the question's vocabulary the best passages share: 1.0 all of it, 0.0 none.
+
+    A cheap, deterministic grade of a search before anything is spent on its result. It does not say the
+    passages answer the question; a low grade says the search probably missed the paper, which is when
+    one reformulation is worth a model call.
+    """
+    wanted = _stems(question)
+    if not wanted:
+        return 1.0
+    seen: set[str] = set()
+    for p in passages:
+        seen |= _stems(f"{p.title} {' '.join(p.section_path)} {p.text}")
+    return len(wanted & seen) / len(wanted)
+
+
 def numbers_in(text: str) -> list[tuple[str, bool]]:
     """(magnitude, negative) for each number: thousands separators and a trailing sentence dot removed."""
     found: list[tuple[str, bool]] = []

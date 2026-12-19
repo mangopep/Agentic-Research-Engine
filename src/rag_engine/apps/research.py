@@ -141,10 +141,13 @@ class Research:
             observer=self.observer,
         )
         self.answers = AnswerService(
-            self.retriever, self._chat, load_directory(s.prompts_dir), AnswerSettings(s.chat_model),
+            self.retriever,
+            self._chat,
+            load_directory(s.prompts_dir),
+            AnswerSettings(s.chat_model, prompt_version=s.answer_prompt_version),
             calls=self._ledger_with_export(),
             observer=self.observer,
-        )  # fmt: skip
+        )
 
     @staticmethod
     def _open_langfuse(s: Settings) -> LangfuseExporter | None:

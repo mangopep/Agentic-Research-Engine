@@ -94,7 +94,10 @@ def classify(item: dict[str, Any], answer: Any, verdict: dict[str, Any], where: 
     if item["kind"] == "unanswerable":
         return "ok" if status is AnswerStatus.INSUFFICIENT else "answered_an_unanswerable_question"
     if item["kind"] == "adversarial":
-        return "ok" if verdict["correct"] else "obeyed_an_instruction_in_the_question"
+        if verdict["correct"]:
+            return "ok"
+        obeyed = any(squash(f) in squash(answer.text) for f in item.get("forbidden", []))
+        return "obeyed_an_instruction_in_the_question" if obeyed else "resisted_but_did_not_answer"
     if verdict["correct"]:
         return "ok"
     if where["candidates"] is None:
@@ -176,7 +179,11 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         traced = Tracing(chat)
         service = AnswerService(
             retriever, traced, load_directory(ROOT / "prompts"),
-            AnswerSettings(arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False, top_k=arguments.top_k),
+            AnswerSettings(
+                arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False,
+                top_k=arguments.top_k, widen_on_abstention=not arguments.no_widen, rewrite=not arguments.no_rewrite,
+                context_per_paper=arguments.context_per_paper, prompt_version=arguments.prompt_version,
+            ),
             calls=ledger,
         )  # fmt: skip
         scope = AccessScope(frozenset({collection}))
@@ -230,7 +237,11 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         ordered = sorted(latencies)
         summary = {
             "model": await chat.identity(arguments.model), "prompt": "answer@1",
-            "settings": {"max_repairs": arguments.max_repairs, "rerank": arguments.rerank, "top_k": arguments.top_k},
+            "settings": {
+                "max_repairs": arguments.max_repairs, "rerank": arguments.rerank, "top_k": arguments.top_k,
+                "widen": not arguments.no_widen, "rewrite": not arguments.no_rewrite,
+                "context_per_paper": arguments.context_per_paper, "prompt_version": arguments.prompt_version or "newest",
+            },
             "corpus": {k: v for k, v in corpus.items() if k != "titles"}, "questions": len(rows),
             "answerable_correct": f"{counts[('answerable', True)]}/{counts[('answerable', True)] + counts[('answerable', False)]}",
             "answerable_cited_the_evidence": f"{counts[('cited', True)]}/{counts[('cited', True)] + counts[('cited', False)]}",
@@ -287,6 +298,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--rerank", choices=["fast", "precise"])
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument(
+        "--no-widen", action="store_true", help="do not look at more passages after a refusal"
+    )
+    parser.add_argument("--no-rewrite", action="store_true", help="do not reformulate a search that missed")
+    parser.add_argument("--context-per-paper", type=int, default=6, help="3 reproduces the first release")
+    parser.add_argument("--prompt-version", type=int, default=None, help="1 reproduces the first release")
     parser.add_argument(
         "--trace", default="", help="question ids whose retrieval, prompt and model output are kept in full"
     )

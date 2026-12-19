@@ -44,6 +44,10 @@ def test_the_theme_is_applied_before_the_first_paint_and_survives_a_reload(page:
 def test_every_theme_is_complete_readable_and_accessible(page: Page, theme: str) -> None:
     from axe_playwright_python.sync_playwright import Axe
 
+    # WebKit reports axe-core's own injected style element against the page's policy; no other test, which
+    # runs without axe, logs it, so the application itself applies no inline style.
+    page.allowed.append("Refused to apply a stylesheet")  # type: ignore[attr-defined]
+
     page.add_init_script(f"localStorage.setItem('ere.theme', '{theme}')")
     open_workspace(page)
     assert page.evaluate("document.documentElement.dataset.theme") == theme

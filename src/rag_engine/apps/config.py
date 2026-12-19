@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     langfuse_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
     langfuse_public_key: SecretStr | None = Field(default=None, min_length=1)
     langfuse_secret_key: SecretStr | None = Field(default=None, min_length=1)
+    answer_prompt_version: int | None = Field(
+        default=None, ge=1, le=99
+    )  # pin an answer prompt; none: the newest
     prompts_dir: Path = Path("prompts")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
