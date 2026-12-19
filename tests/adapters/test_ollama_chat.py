@@ -59,7 +59,8 @@ async def test_a_completion_has_its_text_its_token_counts_and_the_models_digest(
     assert (done.seconds, done.finish_reason) == (2.5, "stop")
     body = seen[0]
     assert body["stream"] is False
-    assert body["options"] == {"temperature": 0.0, "num_predict": 64, "seed": 0}  # deterministic, and bounded
+    # deterministic, bounded, and with a context window that is set
+    assert body["options"] == {"temperature": 0.0, "num_predict": 64, "seed": 0, "num_ctx": 6144}
 
 
 @sync
@@ -203,3 +204,19 @@ async def test_a_server_without_log_probabilities_or_an_answer_that_is_neither_y
 
     with pytest.raises(DependencyFailedError, match="neither Yes nor No"):
         await OllamaReranker(chat(maybe), "qwen2.5:7b-instruct").rerank("q", [passage("a")], 1)
+
+
+@sync
+async def test_a_prompt_that_fills_the_window_is_an_error_and_not_a_quietly_cut_prompt() -> None:
+    """Found by the evaluation: the server's default window was 4,096 tokens, a longer prompt was cut at its
+    start, and the model answered from what was left. The server reports the window's size as the count."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json=TAGS)
+        return httpx.Response(200, json={**answer("From what was left"), "prompt_eval_count": 6144})
+
+    with pytest.raises(DependencyFailedError, match="context window"):
+        await chat(handler).complete("qwen2.5:7b-instruct", MESSAGES, max_tokens=64)
+    with pytest.raises(InvalidInputError):
+        OllamaChat("http://ollama:11434", num_ctx=100)

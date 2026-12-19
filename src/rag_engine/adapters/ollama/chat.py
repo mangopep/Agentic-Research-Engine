@@ -8,7 +8,10 @@ can; an unknown model or a malformed answer cannot). Specific to chat:
   it, and a model replaced under the same name is a different model;
 * decoding is deterministic by default (temperature 0 and a fixed seed), which is what evaluation needs;
 * a number of tokens to write is always set, so no answer can run on without limit;
-* the server runs one model at a time on this machine, so calls are queued (`max_concurrent`, default 1).
+* the server runs one model at a time on this machine, so calls are queued (`max_concurrent`, default 1);
+* the context window is set (`num_ctx`), never left to the server's default of 4,096 tokens: a longer prompt
+  was cut at its start without a word, which dropped the best-ranked passages (found by the evaluation, 11 of
+  2,150 calls). A prompt that fills the window is now an error, not a quietly wrong answer.
 """
 
 import asyncio
@@ -27,6 +30,9 @@ from rag_engine.engine.core.errors import (
 )
 
 STREAM_LINE_LIMIT = 1024 * 1024
+# The evidence budget (12,000 characters) is about 4,800 tokens, and the answer needs room besides.
+DEFAULT_CONTEXT_TOKENS = 6144
+CONTEXT_TOKENS_LIMIT = 32768
 
 
 class OllamaChat:
@@ -37,8 +43,12 @@ class OllamaChat:
         connect_timeout: float = 5.0,
         read_timeout: float = 300.0,
         max_concurrent: int = 1,
+        num_ctx: int = DEFAULT_CONTEXT_TOKENS,
         client: httpx.AsyncClient | None = None,
     ) -> None:
+        if not 1024 <= num_ctx <= CONTEXT_TOKENS_LIMIT:
+            raise InvalidInputError(f"num_ctx must be between 1024 and {CONTEXT_TOKENS_LIMIT}")
+        self._num_ctx = num_ctx
         self._slots = asyncio.Semaphore(max(1, max_concurrent))
         self._client = client or httpx.AsyncClient(
             base_url=_base_url(base_url),
@@ -85,7 +95,12 @@ class OllamaChat:
             "model": model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": stream,
-            "options": {"temperature": temperature, "num_predict": max_tokens, "seed": seed},
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+                "seed": seed,
+                "num_ctx": self._num_ctx,
+            },
             "keep_alive": "30m",
         }
         if top_logprobs:
@@ -166,10 +181,18 @@ class OllamaChat:
             {str(c.get("token", "")): float(c.get("logprob", 0.0)) for c in entry.get("top_logprobs", [])}
             for entry in answer.get("logprobs", []) or []
         )
+        prompt_tokens = int(answer.get("prompt_eval_count", 0))
+        if prompt_tokens >= self._num_ctx - 8:
+            # The server cuts a prompt that does not fit and reports the window's size: the start of the
+            # prompt, where the best passages are, is what is lost. Never answer from that.
+            raise DependencyFailedError(
+                f"the prompt filled the model's {self._num_ctx}-token context window and was cut; "
+                "use fewer or shorter passages, or a larger window"
+            )
         return Completion(
             text=written,
             model=await self.identity(model),
-            prompt_tokens=int(answer.get("prompt_eval_count", 0)),
+            prompt_tokens=prompt_tokens,
             completion_tokens=int(answer.get("eval_count", 0)),
             seconds=round(float(answer.get("total_duration", 0)) / 1e9, 3),
             finish_reason="length" if answer.get("done_reason") == "length" else "stop",
