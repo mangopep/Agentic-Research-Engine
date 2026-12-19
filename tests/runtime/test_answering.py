@@ -227,3 +227,36 @@ def test_settings_that_would_make_correction_unbounded_are_refused() -> None:
         AnswerSettings("m", max_repairs=9)
     with pytest.raises(InvalidInputError):
         AnswerSettings("m", top_k=3, per_document=5)
+
+
+def test_a_comparison_searches_each_paper_alone_and_needs_at_least_two() -> None:
+    from rag_engine.engine.core.errors import InvalidInputError
+
+    one, two = UUID(int=21), UUID(int=22)
+    seen: list[frozenset[UUID]] = []
+
+    class PerDocument(World):
+        async def keyword(self, scope: AccessScope, text: str, size: int) -> list[Candidate]:
+            seen.append(scope.document_ids)
+            wanted = "c1" if one in scope.document_ids else "c2"
+            return [Candidate(wanted, 1, 1.0, "keyword")]
+
+    world = PerDocument(
+        passage(1, "Paper one found 29 (35.8%) infants went home on oxygen.", paper="A"),
+        passage(2, "Paper two found 410 adolescents received therapy.", paper="B"),
+    )
+    chat = Script(
+        "Paper A found 29 (35.8%) infants on oxygen [1]. Paper B found 410 adolescents treated [2]."
+    )
+    answer = AnswerService(
+        Retriever(world, world, world, candidates=10), chat, PROMPTS, AnswerSettings("qwen")
+    )
+    result = asyncio.run(
+        answer.compare(AccessScope(frozenset({UUID(int=1)}), frozenset({one, two})), "what?")
+    )
+    assert result.status is AnswerStatus.VERIFIED
+    assert sorted(seen, key=str) == [frozenset({one}), frozenset({two})]  # each paper on its own
+    assert [c.number for c in result.citations] == [1, 2]
+    assert result.prompt == "compare@1"
+    with pytest.raises(InvalidInputError):
+        asyncio.run(answer.compare(AccessScope(frozenset({UUID(int=1)}), frozenset({one})), "what?"))

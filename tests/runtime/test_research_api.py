@@ -76,6 +76,12 @@ class FakeAnswers:
             trace_id=trace_id, model="qwen@sha256:x", prompt="answer@1", retrieved=2,
         )  # fmt: skip
 
+    async def compare(
+        self, scope: AccessScope, question: str, *, trace_id: str, progress: Any = None
+    ) -> Answer:
+        self.compared = scope
+        return await self.answer(scope, question, trace_id=trace_id, progress=progress)
+
 
 @dataclass
 class FakeResearch:
@@ -260,3 +266,19 @@ def test_a_stream_that_fails_ends_with_an_error_event_and_never_with_done() -> N
     assert "event: error" in text
     assert "event: done" not in text
     assert "model server down" in text
+
+
+def test_a_comparison_needs_two_to_six_documents_and_runs_on_exactly_those() -> None:
+    app, research = build()
+    ids = [str(UUID(int=n)) for n in (10, 11)]
+
+    async def scenario(client: httpx.AsyncClient) -> list[Any]:
+        one = await client.post("/v1/compare", json={"question": "x", "documents": ids[:1]})
+        seven = await client.post(
+            "/v1/compare", json={"question": "x", "documents": [str(UUID(int=n)) for n in range(20, 27)]}
+        )
+        two = await client.post("/v1/compare", json={"question": "x", "documents": ids})
+        return [one.status_code, seven.status_code, two.status_code, two.json()["status"]]
+
+    assert call(app, scenario) == [422, 422, 200, "verified"]
+    assert research.answers.compared.document_ids == {UUID(int=10), UUID(int=11)}

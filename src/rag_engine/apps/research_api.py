@@ -48,6 +48,10 @@ class AnswerRequest(Question):
     rerank: bool = False
 
 
+class CompareRequest(AnswerRequest):
+    documents: list[UUID] = Field(min_length=2, max_length=6)
+
+
 class FeedbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -181,7 +185,21 @@ def router(research: Research) -> APIRouter:
             answer = await service.answer(scope, body.question, trace_id=trace)
             return JSONResponse(answer_json(answer), headers={"X-Trace-ID": trace})
         return StreamingResponse(
-            stream(request, service, scope, body.question, trace),
+            stream(request, service.answer, scope, body.question, trace),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Trace-ID": trace},
+        )
+
+    @api.post("/compare", response_model=None)
+    async def compare(body: CompareRequest, request: Request) -> Any:
+        _, service, _ = research.require()
+        scope = await research.scope(body.collection, body.documents)
+        trace = str(uuid4())
+        if not body.stream:
+            answer = await service.compare(scope, body.question, trace_id=trace)
+            return JSONResponse(answer_json(answer), headers={"X-Trace-ID": trace})
+        return StreamingResponse(
+            stream(request, service.compare, scope, body.question, trace),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Trace-ID": trace},
         )
@@ -212,7 +230,7 @@ def router(research: Research) -> APIRouter:
 
 
 async def stream(
-    request: Request, service: Any, scope: Any, question: str, trace: str
+    request: Request, produce: Any, scope: Any, question: str, trace: str
 ) -> AsyncIterator[bytes]:
     """Server-sent events: stages as they happen, then the checked claims, then `done`. A client that goes
     away cancels the work, so a closed page does not keep a model busy."""
@@ -223,7 +241,7 @@ async def stream(
 
     async def work() -> None:
         try:
-            answer = await service.answer(scope, question, trace_id=trace, progress=progress)
+            answer = await produce(scope, question, trace_id=trace, progress=progress)
             await events.put(("sources", {"citations": [asdict(c) for c in answer.citations]}))
             if answer.status is AnswerStatus.UNVERIFIED:
                 await events.put(("withheld", answer_json(answer)))

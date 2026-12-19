@@ -164,7 +164,6 @@ class AnswerService:
         result = await self._retriever.retrieve(scope, question, top_k=s.top_k, mode=s.mode, rerank=s.rerank)
         seconds["retrieve"] = round(time.monotonic() - started, 3)
         evidence = build_evidence(result.hits, s.per_document, s.context_chars)
-        unverified = sum(1 for e in evidence if e.passage.numbers_unverified)
         if not evidence:
             return Answer(
                 question,
@@ -177,12 +176,70 @@ class AnswerService:
                 note="nothing was retrieved, so the model was not called",
             )
 
+        return await self._respond(
+            question, evidence, len(result.hits), trace, tell, seconds, started, "answer"
+        )
+
+    async def compare(
+        self,
+        scope: AccessScope,
+        question: str,
+        *,
+        trace_id: str | None = None,
+        progress: Progress | None = None,
+    ) -> Answer:
+        """What several chosen papers say about the question, side by side. Each paper is searched on its own,
+        so a paper that says a lot cannot crowd out one that says little; a paper with nothing relevant is
+        reported as such. The same checks apply as for any answer."""
+        if len(scope.document_ids) < 2:
+            raise InvalidInputError("a comparison needs at least two documents")
+        trace = trace_id or str(uuid4())
+        tell = progress or _ignore
+        await tell("retrieving")
+        seconds: dict[str, float] = {}
+        started = time.monotonic()
+        s = self._settings
+        hits: list[Retrieved] = []
+        for document in sorted(scope.document_ids, key=str):
+            one = AccessScope(scope.collection_ids, frozenset({document}))
+            result = await self._retriever.retrieve(
+                one, question, top_k=s.per_document, mode=s.mode, rerank=s.rerank
+            )
+            hits.extend(result.hits)
+        seconds["retrieve"] = round(time.monotonic() - started, 3)
+        evidence = build_evidence(hits, s.per_document, s.context_chars * 2)
+        if not evidence:
+            return Answer(
+                question,
+                AnswerStatus.INSUFFICIENT,
+                REFUSAL,
+                (),
+                trace_id=trace,
+                retrieved=0,
+                seconds=seconds,
+                note="nothing was retrieved from the chosen documents, so the model was not called",
+            )
+        return await self._respond(question, evidence, len(hits), trace, tell, seconds, started, "compare")
+
+    async def _respond(
+        self,
+        question: str,
+        evidence: list[EvidencePassage],
+        retrieved: int,
+        trace: str,
+        tell: Progress,
+        seconds: dict[str, float],
+        started: float,
+        prompt_id: str,
+    ) -> Answer:
+        s = self._settings
+        unverified = sum(1 for e in evidence if e.passage.numbers_unverified)
         await tell("generating")
-        template = self._prompts.get("answer")
+        template = self._prompts.get(prompt_id)
         passages = render_evidence(evidence)
         rendered = template.render({"passages": passages, "question": question})
         text, model = await self._generate(
-            rendered, template.temperature, template.max_tokens, trace, "answer", evidence
+            rendered, template.temperature, template.max_tokens, trace, prompt_id, evidence
         )
         attempts = 1
         await tell("verifying")
@@ -220,7 +277,7 @@ class AnswerService:
                 trace,
                 model,
                 prompt_ref,
-                len(result.hits),
+                retrieved,
                 unverified,
                 seconds,
                 note,
@@ -249,7 +306,7 @@ class AnswerService:
             trace,
             model,
             prompt_ref,
-            len(result.hits),
+            retrieved,
             unverified,
             seconds,
             "the answer failed the checks and is withheld",
