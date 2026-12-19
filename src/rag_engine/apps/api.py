@@ -4,11 +4,14 @@ import logging
 import signal
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
 from rag_engine.apps import runtime, telemetry
@@ -21,6 +24,24 @@ from rag_engine.apps.research_api import router as research_router
 from rag_engine.engine.core import errors
 
 log = logging.getLogger("rag_engine.api")
+
+# The interface loads nothing from another host and runs no inline script or style: the policy can be strict.
+UI_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",
+}
+
+
+class SecureStaticFiles(StaticFiles):
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(UI_HEADERS)
+        return response
 
 
 def create_app(
@@ -87,6 +108,12 @@ def create_app(
             headers=error.headers,
             media_type=MEDIA_TYPE,
         )
+
+    app.mount("/ui", SecureStaticFiles(directory=Path(__file__).parent / "ui", html=True), name="ui")
+
+    @app.get("/", include_in_schema=False)
+    async def home() -> RedirectResponse:
+        return RedirectResponse("/ui/", status_code=307)
 
     @app.get("/health/live")
     async def live() -> dict[str, str]:

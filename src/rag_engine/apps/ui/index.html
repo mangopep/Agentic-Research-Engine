@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agentic Research Engine</title>
+  <link rel="stylesheet" href="/ui/style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="bar">
+    <h1>Research Engine</h1>
+    <nav aria-label="Main">
+      <button data-view="ask" class="tab" aria-current="page">Ask</button>
+      <button data-view="library" class="tab">Library</button>
+      <button data-view="status" class="tab">Status</button>
+    </nav>
+    <button id="signout" class="link" hidden>Sign out</button>
+  </header>
+
+  <main id="signin" hidden>
+    <section class="card narrow">
+      <h2>Sign in</h2>
+      <p>Enter the access token of this installation. It is kept in this browser tab only and is sent with every request.</p>
+      <form id="signin-form">
+        <label for="token">Access token</label>
+        <input id="token" type="password" autocomplete="off" required minlength="8">
+        <button type="submit" class="primary">Continue</button>
+      </form>
+      <p id="signin-error" class="error" role="alert" hidden></p>
+    </section>
+  </main>
+
+  <main id="view-ask" class="view">
+    <section class="card">
+      <form id="ask-form">
+        <label for="question">Your question</label>
+        <textarea id="question" rows="3" maxlength="2000" required placeholder="For example: How many patients were included in the thymoma study?"></textarea>
+        <div class="row">
+          <label class="inline">Collection <select id="collection"></select></label>
+          <label class="inline"><input type="checkbox" id="rerank" checked> Check passages more carefully (slower, more accurate)</label>
+        </div>
+        <details id="docs-box">
+          <summary>Choose papers (optional; two or more to compare)</summary>
+          <div id="docs-list" class="docs-list" aria-live="polite"></div>
+        </details>
+        <div class="row">
+          <button type="submit" class="primary" id="ask-button">Ask</button>
+          <button type="button" id="compare-button" disabled>Compare chosen papers</button>
+          <button type="button" id="stop-button" hidden>Stop</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="answer-card" class="card" hidden aria-live="polite">
+      <div class="row between">
+        <h2>Answer</h2>
+        <span id="answer-status" class="badge"></span>
+      </div>
+      <ol id="stages" class="stages" aria-label="Progress"></ol>
+      <div id="caution" class="notice warn" hidden></div>
+      <div id="answer-text" class="answer"></div>
+      <div id="withheld" class="notice error" hidden></div>
+      <div id="sources-box" hidden>
+        <h3>Sources</h3>
+        <ol id="sources" class="sources"></ol>
+      </div>
+      <div id="feedback" class="row" hidden>
+        <span>Was this right?</span>
+        <button data-rating="helpful">Helpful</button>
+        <button data-rating="wrong">Wrong</button>
+        <button data-rating="unsupported">Not supported by the source</button>
+        <span id="feedback-done" class="muted" hidden>Thank you, noted.</span>
+      </div>
+      <p id="answer-meta" class="muted small"></p>
+    </section>
+
+    <aside id="passage-panel" class="panel" hidden role="dialog" aria-modal="false" aria-labelledby="passage-title">
+      <div class="row between">
+        <h3 id="passage-title">Source passage</h3>
+        <button id="passage-close" aria-label="Close">Close</button>
+      </div>
+      <p id="passage-where" class="muted"></p>
+      <div id="passage-warn" class="notice warn" hidden></div>
+      <blockquote id="passage-text"></blockquote>
+      <p id="passage-rights" class="muted small"></p>
+    </aside>
+  </main>
+
+  <main id="view-library" class="view" hidden>
+    <section class="card">
+      <h2>Add your own paper</h2>
+      <form id="upload-form">
+        <label for="file">PDF or PubMed Central XML file</label>
+        <input id="file" type="file" accept=".pdf,.xml,.nxml,application/pdf,application/xml,text/xml" required>
+        <label class="inline"><input type="checkbox" id="may-use" required> I may use this file for my own research</label>
+        <p class="muted small">The file stays on this machine. It is read, split and indexed here; nothing is sent to an outside service.</p>
+        <button type="submit" class="primary">Upload</button>
+      </form>
+      <p id="upload-message" role="status"></p>
+    </section>
+    <section class="card">
+      <div class="row between"><h2>Papers</h2><label class="inline">Collection <select id="library-collection"></select></label></div>
+      <p id="library-summary" class="muted"></p>
+      <table class="table">
+        <thead><tr><th>Title</th><th>Source</th><th>State</th><th class="num">Passages</th></tr></thead>
+        <tbody id="documents"></tbody>
+      </table>
+      <button id="more" hidden>Show more</button>
+    </section>
+  </main>
+
+  <main id="view-status" class="view" hidden>
+    <section class="card">
+      <h2>System</h2>
+      <dl id="status-list" class="status"></dl>
+    </section>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/ui/app.js"></script>
+</body>
+</html>

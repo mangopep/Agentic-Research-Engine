@@ -282,3 +282,45 @@ def test_a_comparison_needs_two_to_six_documents_and_runs_on_exactly_those() -> 
 
     assert call(app, scenario) == [422, 422, 200, "verified"]
     assert research.answers.compared.document_ids == {UUID(int=10), UUID(int=11)}
+
+
+UI = __import__("pathlib").Path(__file__).resolve().parents[2] / "src" / "rag_engine" / "apps" / "ui"
+
+
+def test_the_interface_is_served_without_a_token_under_a_strict_policy_and_the_data_is_not() -> None:
+    app, _ = build()
+
+    async def scenario(client: httpx.AsyncClient) -> list[httpx.Response]:
+        bare = {"authorization": ""}
+        return [
+            await client.get("/ui/", headers=bare),
+            await client.get("/ui/app.js", headers=bare),
+            await client.get("/", headers=bare, follow_redirects=False),
+            await client.get("/v1/collections", headers=bare),
+        ]
+
+    page, script, home, data = call(app, scenario)
+    assert [page.status_code, script.status_code, home.status_code, data.status_code] == [200, 200, 307, 401]
+    assert home.headers["location"] == "/ui/"
+    policy = page.headers["content-security-policy"]
+    assert "script-src 'self'" in policy
+    assert "default-src 'none'" in policy
+    assert "unsafe-inline" not in policy
+    assert "unsafe-eval" not in policy
+    assert page.headers["x-content-type-options"] == "nosniff"
+    assert "Research Engine" in page.text
+
+
+def test_the_interface_has_no_inline_code_no_outside_hosts_and_never_writes_markup() -> None:
+    html = (UI / "index.html").read_text()
+    script = (UI / "app.js").read_text()
+    style = (UI / "style.css").read_text()
+    assert "<script>" not in html
+    assert " onclick=" not in html
+    assert " style=" not in html
+    for text in (html, script, style):
+        assert "http://" not in text  # no outside host
+        assert "https://" not in text
+    assert "innerHTML" not in script
+    assert "insertAdjacentHTML" not in script
+    assert "eval(" not in script
