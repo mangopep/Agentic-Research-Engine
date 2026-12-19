@@ -1,11 +1,13 @@
-"""What should be in the search index, read from PostgreSQL: the source the index is derived from."""
+"""What should be in the search index, and what a search may return, read from PostgreSQL."""
 
 import hashlib
 from collections.abc import Sequence
 from uuid import UUID
 
 from rag_engine.adapters.postgres.database import Database
-from rag_engine.engine.core.indexing import IndexedChunk
+from rag_engine.engine.core.chunking import FLAG_OCR_NUMBERS
+from rag_engine.engine.core.indexing import AccessScope, IndexedChunk
+from rag_engine.engine.core.retrieval import Passage
 
 # A chunk is indexable when it is in the active version of a live document, that version is ready, the
 # document's rights decision allows embedding and indexing, none of the actions that take it out of the
@@ -23,6 +25,9 @@ WHERE d.collection_id = $1 AND d.deleted_at IS NULL AND v.status = 'ready'
   AND NOT (r.pending_actions && ARRAY['remove-from-index', 'delete-embeddings', 'delete-extracted-text',
                                       'delete-stored-content'])
 """
+
+
+_SCOPED = _INDEXABLE.replace("d.collection_id = $1", "d.collection_id = ANY($1::uuid[])")
 
 
 class PostgresIndexSource:
@@ -79,6 +84,57 @@ class PostgresIndexSource:
                     quote_allowed=bool(row["quote_allowed"]),
                     title=row["title"] if row["metadata_allowed"] else "",
                     flags=flags,
+                )
+            )
+        return found
+
+
+class PostgresPassageStore:
+    """Reads search candidates again, under the rules that put chunks in the index. What PostgreSQL no longer
+    allows (a withdrawn version, a deleted document, narrowed rights, another model's vector) is simply not
+    returned, so a lagging index cannot leak it."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    async def passages(self, scope: AccessScope, model: str, chunk_ids: Sequence[str]) -> list[Passage]:
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT c.id, d.collection_id, v.document_id, c.version_id, d.source, d.external_id, "
+                "v.title, c.content, c.section, c.page_start, c.page_end, c.flags, "
+                "r.decision->'permissions'->'quote'->>'allowed' = 'true' AS quote_allowed, "
+                "r.decision->'metadata'->>'allowed' = 'true' AS metadata_allowed, "
+                "r.decision->>'retracted' = 'true' AS retracted, "
+                "r.decision->>'licence_uri' AS licence, r.decision->>'attribution' AS attribution "
+                + _SCOPED
+                + " AND c.id = ANY($3::text[])"
+                + " AND (cardinality($4::uuid[]) = 0 OR v.document_id = ANY($4::uuid[]))",
+                list(scope.collection_ids),
+                model,
+                list(chunk_ids),
+                list(scope.document_ids),
+            )
+        found = []
+        for row in rows:
+            flags = tuple(row["flags"]) + (("retracted",) if row["retracted"] else ())
+            found.append(
+                Passage(
+                    chunk_id=row["id"],
+                    collection_id=row["collection_id"],
+                    document_id=row["document_id"],
+                    version_id=row["version_id"],
+                    source=row["source"],
+                    external_id=row["external_id"],
+                    title=row["title"] if row["metadata_allowed"] else "",
+                    text=row["content"],
+                    section_path=tuple(part for part in row["section"].split(" > ") if part),
+                    page_start=row["page_start"],
+                    page_end=row["page_end"],
+                    quote_allowed=bool(row["quote_allowed"]),
+                    numbers_unverified=FLAG_OCR_NUMBERS in flags,
+                    flags=flags,
+                    licence=row["licence"],
+                    attribution=row["attribution"],
                 )
             )
         return found

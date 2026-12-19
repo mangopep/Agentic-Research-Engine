@@ -4,7 +4,9 @@ Run the system on your computer in about five minutes.
 
 ## What you get today
 
-An API and a worker connected to PostgreSQL. The API answers health and version requests. There is **no** document ingestion, search or answering yet.
+A browser workspace and an API over your own collection of papers: add papers, ask a question, read an answer whose citations open the passage they come from, compare papers, and see how each answer was checked. Everything runs on this machine; questions and papers are never sent to an outside service. The answers come from a 7-billion-parameter local model, so they are a guide to the passages, not a substitute for reading them ([how accuracy is measured](adr/0020-answer-accuracy.md)).
+
+`make demo` starts everything and reads a dozen open-access papers into a collection called `papers`. Some of those are 1867 scans with no text; they are listed as failed with that reason, which is the system working as intended.
 
 ## You need
 
@@ -14,6 +16,7 @@ An API and a worker connected to PostgreSQL. The API answers health and version 
 | Git and GNU Make | |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.13 | Installs Python 3.12 if needed |
 | Docker with Compose | Docker Desktop or Docker Engine |
+| [Ollama](https://ollama.com) | `ollama pull nomic-embed-text` and `ollama pull qwen2.5:7b-instruct` |
 | OpenSSL | Issues the local certificate; present on macOS and most Linux |
 
 ## Run it
@@ -22,8 +25,7 @@ An API and a worker connected to PostgreSQL. The API answers health and version 
 git clone https://github.com/mangopep/Agentic-Research-Engine.git
 cd Agentic-Research-Engine
 make bootstrap       # tools and dependencies, inside the clone
-make local-secrets   # passwords and token in .secrets/, never overwritten
-docker compose --profile app up -d --build --wait
+make demo            # builds and starts the application, reads real papers, prints the address and token file
 ```
 
 ## Check it

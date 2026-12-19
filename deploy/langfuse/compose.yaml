@@ -1,0 +1,49 @@
+# An optional Langfuse (version 2, one container and its own PostgreSQL) to look at model calls in Langfuse's
+# screens. The application never needs it: the PostgreSQL ledger is the record. Nothing here is part of the
+# default stack and nothing is published beyond loopback. For a trial only: the keys below are fixed examples.
+#
+#   docker compose -f deploy/langfuse/compose.yaml up -d --wait
+#   RAG_LANGFUSE_URL=http://host.docker.internal:3100 RAG_LANGFUSE_PUBLIC_KEY=pk-lf-local-trial \
+#     RAG_LANGFUSE_SECRET_KEY=sk-lf-local-trial docker compose --profile app up -d api
+#   open http://127.0.0.1:3100   (user trial@example.invalid, password in the file below)
+name: rag-langfuse
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: langfuse-local-trial
+      POSTGRES_DB: langfuse
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U langfuse]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    tmpfs: [/var/lib/postgresql]
+
+  langfuse:
+    image: langfuse/langfuse:2@sha256:85c278dcab96c15db94191a5c1664f85aba2d7fb6771a00e99681c902c4b7015
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3100:3000"
+    environment:
+      DATABASE_URL: postgresql://langfuse:langfuse-local-trial@db:5432/langfuse
+      NEXTAUTH_URL: http://127.0.0.1:3100
+      NEXTAUTH_SECRET: local-trial-secret-not-for-use-elsewhere
+      SALT: local-trial-salt-not-for-use-elsewhere
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: local
+      LANGFUSE_INIT_PROJECT_ID: rag-engine
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-local-trial
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-local-trial
+      LANGFUSE_INIT_USER_EMAIL: trial@example.invalid
+      LANGFUSE_INIT_USER_PASSWORD: local-trial-password
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:3000/api/public/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s

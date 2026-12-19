@@ -1,0 +1,114 @@
+[
+ {
+  "id": "h01",
+  "question": "How many patients' tissue samples were available for Nectin-4 staining in the papillary renal cell carcinoma study?",
+  "document": "PMC9500133.1",
+  "evidence": "Tissue samples from a total of 297 patients were available for Nectin-4 staining",
+  "kind": "numeric"
+ },
+ {
+  "id": "h02",
+  "question": "What share of type 1 papillary renal cell carcinoma specimens stained strongly or moderately for Nectin-4?",
+  "document": "PMC9500133.1",
+  "evidence": "Nectin-4 staining was strong or moderate positive in 92 (48.4%) of type 1 pRCC specimens",
+  "kind": "numeric"
+ },
+ {
+  "id": "h03",
+  "question": "Which antibody and dilution were used for the Nectin-4 immunohistochemistry?",
+  "document": "PMC9500133.1",
+  "evidence": "Anti-Nectin-4 antibody, abcam, ab192033, dilution 1:100",
+  "kind": "keyword"
+ },
+ {
+  "id": "h04",
+  "question": "Which drug that targets Nectin-4 has reached the clinic?",
+  "document": "PMC9500133.1",
+  "evidence": "approval of enfortumab vedotin-ejf (EV)",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "h05",
+  "question": "How many stakeholders were interviewed about PROMs and what were their roles?",
+  "document": "PMC9500124.1",
+  "evidence": "fourteen stakeholders were interviewed including 6 hospital consultants, 5 hospital managers",
+  "kind": "numeric"
+ },
+ {
+  "id": "h06",
+  "question": "What participation level for pre-operative PROMs in orthopaedic surgery did one hospital aim for?",
+  "document": "PMC9500124.1",
+  "evidence": "they were aiming to achieve 90% participation for pre-operative PROMs in orthopaedic surgery",
+  "kind": "numeric"
+ },
+ {
+  "id": "h07",
+  "question": "Which software was used to analyse the interview notes?",
+  "document": "PMC9500124.1",
+  "evidence": "NVivo v 1.51",
+  "kind": "keyword"
+ },
+ {
+  "id": "h08",
+  "question": "In how many hospitals were the researchers directed to the chair of the Medical Advisory Committee?",
+  "document": "PMC9500124.1",
+  "evidence": "chair of the Medical Advisory Committee (MAC) in 75% (n = 6) of hospitals",
+  "kind": "numeric"
+ },
+ {
+  "id": "h09",
+  "question": "How many children with late-onset microcephaly had a brain MRI, and how many of those showed ventriculomegaly?",
+  "document": "PMC9500100.1",
+  "evidence": "Ten children (43.5%) underwent brain MRIs, and 8 (80.0%) presented with ventriculomegaly",
+  "kind": "numeric"
+ },
+ {
+  "id": "h10",
+  "question": "Which reference standards were used to classify birth weight against gestational age in the Zika cohort?",
+  "document": "PMC9500100.1",
+  "evidence": "using the INTERGROWTH-21st standards",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "h11",
+  "question": "Which calculator produced the z-scores for head circumference, weight, length and BMI?",
+  "document": "PMC9500100.1",
+  "evidence": "WHO anthropometric calculator, the WHO Anthro 3.2.2",
+  "kind": "keyword"
+ },
+ {
+  "id": "h12",
+  "question": "Why could a vertically standing 6-ring cluster be a problem for growing graphene on silicon?",
+  "document": "PMC9500104.1",
+  "evidence": "6-ring standing vertically from the surface can impede the growth of flat graphene",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "h13",
+  "question": "At what height above the surface were the carbon clusters placed at the start of the simulation?",
+  "document": "PMC9500104.1",
+  "evidence": "with the distance of 3 Å from on the surface as an initial condition",
+  "kind": "numeric"
+ },
+ {
+  "id": "h14",
+  "question": "How rough was the film surface prepared in carbon dioxide, and was that good enough for graphene?",
+  "document": "PMC9500104.1",
+  "evidence": "the roughness of 5 nm was still rough for graphene growth",
+  "kind": "numeric"
+ },
+ {
+  "id": "h15",
+  "question": "What did the scoping review conclude about fatigue and pain as signs that a palliative cancer patient is getting worse?",
+  "document": "PMC9500127.1",
+  "evidence": "fatigue (p < 0.001) and pain (p < 0.001) are indicators of disease progression",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "h16",
+  "question": "What fraction of hospital consultants knew their hospital's PROMs response rates?",
+  "document": "PMC9500124.1",
+  "evidence": "only 33% of hospital consultants (n = 2) aware of the response rates",
+  "kind": "numeric"
+ }
+]

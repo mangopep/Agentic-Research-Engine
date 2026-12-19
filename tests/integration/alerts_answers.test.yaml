@@ -1,0 +1,35 @@
+# promtool unit test of the answer-path alerts. Run by test_alert_rules.py against the real rules.
+rule_files: [/t/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'rag_answer_total{job="rag-api",status="verified"}'
+        values: "0+1x40"
+      - series: 'rag_answer_total{job="rag-api",status="unverified"}'
+        values: "0+1x40"
+      - series: 'rag_rerank_total{job="rag-api",profile="fast",outcome="ok"}'
+        values: "0+1x40"
+      - series: 'rag_rerank_total{job="rag-api",profile="fast",outcome="failed"}'
+        values: "0+1x40"
+      - series: 'rag_model_calls_total{job="rag-api",outcome="ok"}'
+        values: "0+3x40"
+      - series: 'rag_model_calls_total{job="rag-api",outcome="error"}'
+        values: "0+0x40"
+    alert_rule_test:
+      - {eval_time: 5m, alertname: AnswersWithheld, exp_alerts: []}
+      - eval_time: 40m
+        alertname: AnswersWithheld
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: A quarter of recent answers were withheld because they failed the checks
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#answers-withheld
+      - eval_time: 40m
+        alertname: RerankingFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, profile: fast}
+            exp_annotations:
+              summary: Reranking is failing or timing out, so results fall back to the unreranked order
+              runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#reranking-failing
+      - {eval_time: 40m, alertname: ModelCallsFailing, exp_alerts: []}

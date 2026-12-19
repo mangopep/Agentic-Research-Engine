@@ -35,7 +35,7 @@ OCR reads digits unreliably ([ADR 0016](../adr/0016-pdf-extraction-with-pypdf-an
 |---|---|
 | Extractor marks OCR blocks that hold digits | Implemented, tested |
 | Chunker flag, chunk table column, index fields | Implemented, tested on real PostgreSQL and OpenSearch |
-| Search results carry the flag | Pending (M10) |
+| Search results carry the flag | Implemented (M10) |
 | Generation refuses numerical claims from flagged chunks | Pending (M12) |
 
 ## Staying equal to PostgreSQL
@@ -87,7 +87,7 @@ The embedding server must be reachable (the model's identity is read from it), a
 | Sync service | 6: add, remove, repeat, empty collection, batches, partial failure and recovery |
 | Image scan | The derived image scans clean (no accepted finding) |
 
-**Not measured yet:** indexing throughput and memory at corpus scale, query latency and recall (M10), the planned comparison with pgvector in ADR 0003, and an index-lag metric (the worker does not report one yet).
+**Query latency and recall** are measured on 36 real papers and 32 questions (`scripts/eval_retrieval.py`, [ADR 0018](../adr/0018-fast-and-precise-reranking.md)); hybrid search answers in about 0.04 s. **Not measured yet:** indexing throughput and memory at corpus scale, the planned comparison with pgvector in ADR 0003, and an index-lag metric (the worker does not report one yet).
 
 ## Image
 

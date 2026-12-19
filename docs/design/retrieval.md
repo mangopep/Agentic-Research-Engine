@@ -1,7 +1,8 @@
 # Retrieval and Generation
 
-!!! info "Status: target design"
-    Not implemented. Defaults must be confirmed by evaluation.
+!!! info "Status: partly implemented"
+    **Implemented and tested on real services:** keyword, vector and hybrid search, the PostgreSQL re-check, the unverified-numbers flag on every result, and an optional model reranker (fast and precise profiles, measured in [ADR 0018](../adr/0018-fast-and-precise-reranking.md)).
+    **Built on the same branch and described under their own headings:** the API, cited answers with deterministic checks, and the browser interface.
 
 ## Query path
 
@@ -24,6 +25,8 @@ sequenceDiagram
     A-->>C: Verdict and sources
 ```
 
+The steps up to "Load chunks" are built (`engine/services/retrieval.py`). The rest is design.
+
 ## Search modes
 
 | Mode | Strength | Weakness |
@@ -32,13 +35,24 @@ sequenceDiagram
 | Vector | Meaning across different wording | Weak on exact identifiers |
 | Hybrid (default) | Both, merged with Reciprocal Rank Fusion | Two queries and an embedding per request |
 
-RRF merges by rank, so keyword and vector scores never need to be made comparable. It relies on OpenSearch 2.19 or later.
+What is built:
 
-If embedding fails, the request falls back to keyword search and the response says so.
+- **Collection scope is not optional.** Both searches take an `AccessScope`, which cannot be empty, and put the collection filter inside the query body. The vector filter is applied while the graph is walked (Lucene engine), so a small collection still returns its best matches.
+- **Fusion is done in the application**, by rank (`k = 60`), so the two engines' scores never need to be comparable. Ties break by chunk ID, so the order is the same on every run. This does not depend on an OpenSearch version.
+- **PostgreSQL has the last word.** Every candidate is read again under the same rules that decide what is indexed (active version of a live document, rights allow indexing and embedding, no pending removal, a vector for this model). A stale index entry is dropped and counted (`dropped`), and the passage returned is PostgreSQL's copy, not the index's.
+- **Every result carries** its document, version, pages, section, whether it may be quoted, its licence and attribution, and `numbers_unverified`. When it is true, OCR read digits in that passage that could not be confirmed, so generation must not use them for a numerical claim.
+- If embedding the question fails, hybrid search falls back to keyword search and the result says so.
 
 ## Reranking
 
-Off by default. A cross-encoder can improve ordering but adds latency and memory on modest hardware. It is enabled for a domain only when its evaluation shows a worthwhile gain.
+Off unless a request asks for it, with `rerank` set to `"fast"` or `"precise"` (`true` means precise). Each profile has its own candidate pool and time limit; if it fails, is unavailable or is too slow, the fused order is kept and `degraded` says why.
+
+| Profile | Model | Reads | Limit | Median on this Mac |
+|---|---|---|---|---|
+| fast | `bge-reranker-base` cross-encoder (`adapters/crossencoder/rerank.py`, extra `rerank`) | best 20 | 3 s | 1.2 s |
+| precise | the chat model, asked Yes or No per passage (`adapters/ollama/rerank.py`) | best 20 | 120 s | 45–60 s |
+
+On 32 development questions hybrid search has MRR 0.47; fast gives 0.63 and precise 0.82. Passage text is quoted material and a reranker only scores it, so an instruction inside a passage can only move its own score. Settings: `RAG_RERANK_FAST_MODEL`, `RAG_RERANK_FAST_POOL`, `RAG_RERANK_FAST_TIMEOUT_SECONDS`, `RAG_RERANK_PRECISE_POOL`, `RAG_RERANK_PRECISE_TIMEOUT_SECONDS`, `RAG_RERANK_CACHE_DIR`. Method, held-out results and limits: [ADR 0018](../adr/0018-fast-and-precise-reranking.md).
 
 ## Context and generation
 

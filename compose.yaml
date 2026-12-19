@@ -180,9 +180,37 @@ services:
     environment:
       <<: *app-environment
       RAG_BIND_HOST: 0.0.0.0 # inside the container; published on the host's loopback only
+      # Answering needs the model server and the search index (read-only account); uploads need the object
+      # store (read-write key of the collection's trust group). Without them the API stays up and says what is missing.
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434}
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
+      RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-qwen2.5:7b-instruct}
+      RAG_OPENSEARCH_URL: https://opensearch:9200
+      RAG_OPENSEARCH_CA_FILE: /run/secrets/opensearch_ca
+      RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
+      RAG_S3_CA_FILE: /run/secrets/objectstore_ca
+      RAG_S3_GROUP_KEYS_DIR: /run/groups
+      # Optional: also show model calls in a Langfuse you run (deploy/langfuse/compose.yaml); all three or none.
+      RAG_LANGFUSE_URL: ${RAG_LANGFUSE_URL:-}
+      RAG_LANGFUSE_PUBLIC_KEY: ${RAG_LANGFUSE_PUBLIC_KEY:-}
+      RAG_LANGFUSE_SECRET_KEY: ${RAG_LANGFUSE_SECRET_KEY:-}
+      RAG_RERANK_CACHE_DIR: /models # the Quick reranker's model, fetched once on first start
+      RAG_PRINCIPALS_FILE: /run/principals.json # named clients with roles; none by default (see docs/production/security.md)
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+      - ${RAG_PRINCIPALS_PATH:-./deploy/principals.empty.json}:/run/principals.json:ro
+      - rerank-models:/models
+    networks: [default, search, storage]
     ports:
       - "127.0.0.1:${RAG_API_PUBLISHED_PORT:-8000}:8000"
-    secrets: [rag_database_password, rag_api_token]
+    secrets:
+      - rag_database_password
+      - rag_api_token
+      - opensearch_ca
+      - rag_opensearch_searcher_password
+      - objectstore_ca
     healthcheck:
       test:
         - CMD
@@ -193,6 +221,35 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+
+  pipeline: # turns stored documents into searchable passages, every few seconds, for uploads and bulk ingestion alike
+    <<: *app
+    command: [python, -m, rag_engine.apps.pipeline, --secrets-dir, /run/secrets]
+    environment:
+      <<: *app-environment
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434}
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
+      RAG_OPENSEARCH_URL: https://opensearch:9200
+      RAG_OPENSEARCH_CA_FILE: /run/secrets/opensearch_ca
+      RAG_S3_ENDPOINT: https://objectstore:8333
+      RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
+      RAG_S3_CA_FILE: /run/secrets/objectstore_ca
+      RAG_S3_GROUP_KEYS_DIR: /run/groups
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
+    networks: [default, search, storage]
+    secrets:
+      - rag_database_password
+      - opensearch_ca
+      - rag_opensearch_indexer_password
+      - objectstore_ca
+    healthcheck:
+      test: [CMD, python, -m, rag_engine.apps.pipeline, --healthcheck]
+      interval: 15s
+      timeout: 8s
+      retries: 6
+      start_period: 90s
 
   worker: # publishes the operations and dependency metrics the alerts read; part of the airflow profile for that
     <<: *app
@@ -486,6 +543,7 @@ services:
       - ./deploy/observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/rag.yaml:ro
       - ./deploy/observability/grafana/overview.json:/var/lib/grafana-dashboards/overview.json:ro
       - ./deploy/observability/grafana/ingestion.json:/var/lib/grafana-dashboards/ingestion.json:ro
+      - ./deploy/observability/grafana/answers.json:/var/lib/grafana-dashboards/answers.json:ro
     tmpfs: [/var/lib/grafana]
     ports: ["127.0.0.1:${RAG_GRAFANA_PUBLISHED_PORT:-3000}:3000"]
     mem_limit: 512m
@@ -536,6 +594,7 @@ networks:
     internal: true # the same for the search index
 
 volumes:
+  rerank-models:
   pgdata:
   objects:
   opensearch-data:

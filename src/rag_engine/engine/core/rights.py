@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from rag_engine.engine.core.errors import ContentRightsError, InvalidInputError
 
-POLICY_VERSION = "2026-12-08.3"
+POLICY_VERSION = "2026-12-19.1"
 MAX_URI_CHARS = 300
 
 
@@ -112,6 +112,7 @@ class Grant:
     attribution: bool
     conditions: Mapping[Use, tuple[str, ...]] = field(default_factory=dict)
     note: str = ""
+    only_for: frozenset[str] = frozenset()  # sources whose evidence may name it; empty means any
 
 
 ALL = frozenset(Use)
@@ -251,6 +252,31 @@ LICENCES: tuple[Grant, ...] = (
     ),
 )
 
+# What a person asserts about a file they give to their own installation. Evidence of this kind can come only
+# from the upload source, which records who asserted it and when; a published source naming this URI is
+# treated as an unrecognised licence. It grants what a researcher needs to read their own papers with the
+# engine, and nothing that leaves the installation.
+OWNER_SUPPLIED_URI = "https://rights.agentic-research-engine.invalid/owner-supplied/1"
+OWNER_SUPPLIED = _grant(
+    "Owner-supplied document",
+    ("rights.agentic-research-engine.invalid/owner-supplied/1",),
+    {Use.DOWNLOAD, Use.STORE, Use.EXTRACT, Use.EMBED, Use.INDEX, Use.QUOTE},
+    False,
+    conditions=dict.fromkeys(
+        (Use.DOWNLOAD, Use.STORE, Use.EXTRACT, Use.EMBED, Use.INDEX, Use.QUOTE),
+        ("the person who supplied it stated that they may use it for their own research",),
+    ),
+    note="supplied by its owner for private use: not for redistribution, commercial use, external model "
+    "processing or training",
+    only_for=frozenset({"upload"}),
+)
+
+UPLOAD_TERMS = SourceTerms(
+    source="upload",
+    metadata_licence="the person who supplied the file",
+    full_content="per-licence",
+)
+
 # PubMed Central Article Datasets on AWS: provided for text mining under each article's own licence.
 # The dataset README asks that NLM be acknowledged clearly, forbids using the PMC name mark or
 # logo to suggest endorsement, and allows redistribution only of data licensed for it.
@@ -342,8 +368,8 @@ class RightsDecision:
 class RightsPolicy:
     def __init__(
         self,
-        terms: Collection[SourceTerms] = (ARXIV_TERMS, PMC_TERMS),
-        licences: Collection[Grant] = LICENCES,
+        terms: Collection[SourceTerms] = (ARXIV_TERMS, PMC_TERMS, UPLOAD_TERMS),
+        licences: Collection[Grant] = (*LICENCES, OWNER_SUPPLIED),
         version: str = POLICY_VERSION,
     ) -> None:
         self.version = version
@@ -378,6 +404,8 @@ class RightsPolicy:
         if status is EvidenceStatus.KNOWN:
             uri = normalise_uri(evidence.licence_uris[0])
             grant = self._grants.get(uri or "")
+            if grant is not None and grant.only_for and evidence.source not in grant.only_for:
+                grant = None
             if grant is None:
                 reasons = [f"the licence {evidence.licence_uris[0][:100]} is not recognised"]
         content_reasons = list(reasons)
