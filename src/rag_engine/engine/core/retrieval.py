@@ -84,6 +84,9 @@ class RetrievalResult:
     dropped: int  # candidates PostgreSQL no longer allows: how stale the index was
     reranked: bool = False
     seconds: dict[str, float] = field(default_factory=dict)
+    degraded: str = (
+        ""  # why the result is not what was asked for, e.g. hybrid search that fell back to keyword
+    )
 
 
 class CandidateSearch(Protocol):

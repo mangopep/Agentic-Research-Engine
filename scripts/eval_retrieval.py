@@ -210,6 +210,7 @@ async def evaluate(
     by_kind: dict[str, list[tuple[list[bool], list[bool]]]] = defaultdict(list)
     latencies: list[float] = []
     missed: list[str] = []
+    details: list[dict[str, Any]] = []
     for item in questions:
         started = time.monotonic()
         result = await retriever.retrieve(scope, item["question"], top_k=top_k, mode=mode, rerank=rerank)
@@ -221,6 +222,20 @@ async def evaluate(
         by_kind["ALL"].append((relevant, right_document))
         if not any(relevant):
             missed.append(item["id"])
+            details.append(
+                {
+                    "id": item["id"],
+                    "question": item["question"],
+                    "top": [
+                        (
+                            h.passage.external_id,
+                            h.passage.section_path[-1:] and h.passage.section_path[-1],
+                            h.passage.text[:160],
+                        )
+                        for h in result.hits[:3]
+                    ],
+                }
+            )
     report = {
         kind: metrics([r for r, _ in rows], [d for _, d in rows]) | {"questions": len(rows)}
         for kind, rows in by_kind.items()
@@ -230,6 +245,7 @@ async def evaluate(
         "mode": mode.value + ("+rerank" if rerank else ""), "results": report,
         "latency_seconds": {"median": round(statistics.median(latencies), 3), "p95": round(ordered[int(0.95 * (len(ordered) - 1))], 3)},
         "not_found_in_top_k": missed,
+        "misses": details,
     }  # fmt: skip
 
 

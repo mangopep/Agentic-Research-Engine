@@ -113,6 +113,21 @@ def test_hybrid_asks_both_engines_embeds_once_and_returns_the_fused_order() -> N
     assert (embedder.asked, result.mode, result.reranked) == (1, SearchMode.HYBRID, False)
 
 
+def test_hybrid_falls_back_to_keyword_and_says_so_when_embedding_fails_but_vector_search_cannot() -> None:
+    class Broken(Embedder):
+        async def embed_query(self, text: str) -> Embedded:
+            raise DependencyUnavailableError("embedding server down")
+
+    search = Search(["a", "b"], ["c"])
+    retriever = Retriever(search, Passages({"a", "b", "c"}), Broken())
+    result = run(retriever)
+    assert [h.passage.chunk_id for h in result.hits] == ["a", "b"]
+    assert "keyword search only" in result.degraded
+    assert [kind for kind, _ in search.calls] == ["keyword"]
+    with pytest.raises(DependencyUnavailableError):
+        run(retriever, mode=SearchMode.VECTOR)  # nothing honest to fall back to
+
+
 def test_keyword_search_does_not_call_the_embedding_model_and_vector_search_does_not_call_bm25() -> None:
     search, embedder = Search(["a"], ["b"]), Embedder()
     retriever = Retriever(search, Passages({"a", "b"}), embedder)
