@@ -115,6 +115,15 @@ class Catalog:
             )  # fmt: skip
         return feedback_id
 
+    async def recent_feedback(self, limit: int) -> list[dict[str, Any]]:
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT trace_id, rating, note, created_at FROM answer_feedback "
+                "ORDER BY created_at DESC LIMIT $1",
+                limit,
+            )
+        return [dict(r) for r in rows]
+
     async def feedback_for(self, trace_id: str) -> list[dict[str, Any]]:
         async with self._database.transaction() as connection:
             rows = await connection.fetch(

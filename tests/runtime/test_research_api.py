@@ -44,6 +44,9 @@ class FakeCatalog:
             raise ValueError("bad cursor")
         return [DocumentInfo(UUID(int=2), "pmc", "PMC1", "A paper", "searchable", "", 40, 1, NOW, NOW)]
 
+    async def recent_feedback(self, limit: int) -> list[dict[str, Any]]:
+        return [{"trace_id": "t1", "rating": "wrong", "note": "off by one", "created_at": NOW}][:limit]
+
     async def add_feedback(self, trace_id: str, rating: str, note: str) -> UUID:
         self.last = (trace_id, rating, note)
         return UUID(int=77)
@@ -375,3 +378,22 @@ def test_the_requested_passage_check_reaches_the_answer_service_and_an_unknown_o
 
     assert call(app, scenario) == 422
     assert research.answers.reranks == ["fast", "precise", True, False, False]
+
+
+def test_reviewers_can_list_feedback_and_every_response_forbids_browser_features_and_caching() -> None:
+    app, _ = build()
+
+    async def scenario(client: httpx.AsyncClient) -> tuple[Any, httpx.Response, httpx.Response]:
+        listed = await client.get("/v1/feedback?limit=5")
+        passage = await client.get("/v1/passages/c1")
+        ui = await client.get("/ui/", headers={"authorization": ""})
+        return listed.json(), passage, ui
+
+    listed, passage, ui = call(app, scenario)
+    assert listed["feedback"][0]["rating"] == "wrong"
+    assert listed["feedback"][0]["created_at"].startswith("20")
+    assert passage.json()["version_id"] == str(UUID(int=3))  # which stored version the citation points at
+    assert passage.headers["cache-control"] == "no-store"  # a private answer is never kept by a shared cache
+    for response in (passage, ui):
+        assert "camera=()" in response.headers["permissions-policy"]
+    assert ui.headers["cross-origin-opener-policy"] == "same-origin"

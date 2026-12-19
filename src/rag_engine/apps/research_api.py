@@ -66,6 +66,7 @@ def passage_json(p: Passage, *, with_text: bool = True) -> dict[str, Any]:
     return {
         "chunk_id": p.chunk_id,
         "document_id": str(p.document_id),
+        "version_id": str(p.version_id),
         "collection_id": str(p.collection_id),
         "source": p.source,
         "external_id": p.external_id,
@@ -247,6 +248,11 @@ def router(research: Research) -> APIRouter:
         feedback_id = await research.catalog.add_feedback(trace_id, body.rating, body.note)
         research.observer.feedback_given(body.rating)
         return {"id": str(feedback_id)}
+
+    @api.get("/feedback")
+    async def recent_feedback(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+        rows = await research.catalog.recent_feedback(limit)
+        return {"feedback": [{**r, "created_at": r["created_at"].isoformat()} for r in rows]}
 
     @api.get("/system/status")
     async def status() -> dict[str, Any]:

@@ -25,6 +25,7 @@ from rag_engine.engine.core.context import current_context, request_context
 log = logging.getLogger("rag_engine.http")
 
 PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
+PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
 PUBLIC_PREFIXES = ("/ui/",)  # the interface's own files; every call it makes needs the token
 UPLOAD_ROUTE = re.compile(r"^/v1/collections/[0-9a-fA-F-]{36}/documents$")
 ANSWER_ROUTES = frozenset({"/v1/answers", "/v1/compare"})
@@ -94,6 +95,7 @@ class RequestGuard:
                 outgoing["x-correlation-id"] = context.correlation_id
                 outgoing["x-content-type-options"] = "nosniff"
                 outgoing["cache-control"] = "no-store"
+                outgoing["permissions-policy"] = PERMISSIONS
             await send(message)
 
         try:

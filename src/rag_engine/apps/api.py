@@ -17,7 +17,7 @@ from starlette.exceptions import HTTPException
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
 from rag_engine.apps.logs import Redactor
-from rag_engine.apps.middleware import RequestGuard
+from rag_engine.apps.middleware import PERMISSIONS, RequestGuard
 from rag_engine.apps.problems import MEDIA_TYPE, problem_details
 from rag_engine.apps.research import Research
 from rag_engine.apps.research_api import router as research_router
@@ -33,6 +33,9 @@ UI_HEADERS = {
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": PERMISSIONS,
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
     "Cache-Control": "no-cache",
 }
 
