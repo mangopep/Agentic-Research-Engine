@@ -92,11 +92,15 @@ class Settings(BaseSettings):
     rerank_precise_pool: int = Field(default=20, ge=1, le=50)
     rerank_precise_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
     rerank_cache_dir: Path | None = None
+    # Optional: also show model calls in a Langfuse that you run. Without all three nothing is sent.
+    langfuse_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
+    langfuse_public_key: SecretStr | None = Field(default=None, min_length=1)
+    langfuse_secret_key: SecretStr | None = Field(default=None, min_length=1)
     prompts_dir: Path = Path("prompts")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 
-    @field_validator("opensearch_url", mode="before")
+    @field_validator("opensearch_url", "langfuse_url", mode="before")
     @classmethod
     def empty_search_address_is_none(cls, value: object) -> object:
         """Compose passes an empty address when no search index is configured."""
@@ -131,6 +135,8 @@ class Settings(BaseSettings):
             self.s3_admin_secret_key,
             self.opensearch_indexer_password,
             self.opensearch_searcher_password,
+            self.langfuse_public_key,
+            self.langfuse_secret_key,
         )
         values = [s.get_secret_value() for s in secrets if s]
         if self.s3_group_keys_dir and self.s3_group_keys_dir.is_dir():

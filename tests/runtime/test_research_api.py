@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -19,6 +19,7 @@ from rag_engine.apps.config import Settings
 from rag_engine.engine.core.answering import Answer, AnswerStatus, Citation
 from rag_engine.engine.core.errors import DependencyUnavailableError, NotFoundError, OverloadedError
 from rag_engine.engine.core.indexing import AccessScope
+from rag_engine.engine.core.observe import NullObserver
 from rag_engine.engine.core.retrieval import Passage, RetrievalResult, Retrieved, SearchMode
 
 TOKEN = "t" * 40
@@ -96,6 +97,7 @@ class FakeResearch:
     model_identity: str = "nomic@sha256:abc/768"
     chat_identity: str = "qwen@sha256:x"
     full: bool = False
+    observer: Any = field(default_factory=NullObserver)
 
     async def open(self) -> None: ...
     async def close(self) -> None: ...
@@ -326,17 +328,25 @@ def test_the_interface_is_served_without_a_token_under_a_strict_policy_and_the_d
 
 def test_the_interface_has_no_inline_code_no_outside_hosts_and_never_writes_markup() -> None:
     html = (UI / "index.html").read_text()
-    script = (UI / "app.js").read_text()
-    style = (UI / "style.css").read_text()
     assert "<script>" not in html
     assert " onclick=" not in html
     assert " style=" not in html
-    for text in (html, script, style):
-        assert "http://" not in text  # no outside host
-        assert "https://" not in text
-    assert "innerHTML" not in script
-    assert "insertAdjacentHTML" not in script
-    assert "eval(" not in script
+    files = [p for p in UI.rglob("*") if p.suffix in {".js", ".css", ".html"}]
+    assert len(files) > 10  # the modules and style sheets are all read, not just the entry point
+    for path in files:
+        text = path.read_text().replace(
+            "http://www.w3.org/2000/svg", ""
+        )  # an XML namespace name, never fetched
+        assert "http://" not in text, path  # no outside host
+        assert "https://" not in text, path
+        if path.suffix == ".js":
+            assert "innerHTML" not in text, path
+            assert "insertAdjacentHTML" not in text, path
+            assert "eval(" not in text, path
+            assert "document.write" not in text, path
+            assert 'setAttribute("style"' not in text, (
+                path
+            )  # a style attribute would be refused by the policy
 
 
 def test_when_too_many_questions_wait_the_next_is_refused_at_once_with_a_time_to_come_back() -> None:

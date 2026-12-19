@@ -2,7 +2,7 @@
 """Measure answers on real papers, through the real stack: retrieval, a local model, and the checks.
 
     uv run python scripts/eval_answers.py DATASET_DIR QUESTIONS.json [--model qwen2.5:7b-instruct]
-        [--max-repairs 1] [--rerank] [--limit N]
+        [--max-repairs 1] [--rerank {fast,precise}] [--limit N]
 
 Starts a throw-away PostgreSQL and OpenSearch (own Compose project, removed at the end), loads the papers with
 the production code, and asks every question of `AnswerService`.
@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from eval_retrieval import MODEL_NAME, OLLAMA, Rig, _QueryEmbedder, load, normalise
+from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
 from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
@@ -42,7 +43,7 @@ from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.engine.core.answering import AnswerStatus
 from rag_engine.engine.core.indexing import AccessScope
-from rag_engine.engine.core.retrieval import PRECISE, RerankProfile
+from rag_engine.engine.core.retrieval import FAST, PRECISE, RerankProfile
 from rag_engine.engine.services.answering import AnswerService, AnswerSettings
 from rag_engine.engine.services.index_sync import IndexSync
 from rag_engine.engine.services.retrieval import Retriever
@@ -93,18 +94,24 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         await IndexSync(PostgresIndexSource(database), writer, provider.model.identity).sync_collection(
             collection
         )
-        reranker = OllamaReranker(chat, arguments.model) if arguments.rerank else None
+        profiles = {}
+        if arguments.rerank == "precise":
+            profiles[PRECISE] = RerankProfile(OllamaReranker(chat, arguments.model), 20, 900.0)
+        elif arguments.rerank == "fast":
+            fast = CrossEncoderReranker(cache_dir=str(Path.home() / ".cache" / "rag-engine" / "rerankers"))
+            fast.load()
+            profiles[FAST] = RerankProfile(fast, 20, 30.0)
         retriever = Retriever(
             reader,
             PostgresPassageStore(database),
             _QueryEmbedder(provider),
-            profiles={PRECISE: RerankProfile(reranker, 20, 900.0)} if reranker else {},
+            profiles=profiles,
             candidates=50,
         )
         ledger = PostgresLlmCallLog(database)
         service = AnswerService(
             retriever, chat, load_directory(ROOT / "prompts"),
-            AnswerSettings(arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank, top_k=arguments.top_k),
+            AnswerSettings(arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False, top_k=arguments.top_k),
             calls=ledger,
         )  # fmt: skip
         scope = AccessScope(frozenset({collection}))
@@ -183,7 +190,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--model", default="qwen2.5:7b-instruct")
     parser.add_argument("--max-repairs", type=int, default=1)
     parser.add_argument("--top-k", type=int, default=6)
-    parser.add_argument("--rerank", action="store_true")
+    parser.add_argument("--rerank", choices=["fast", "precise"])
     parser.add_argument("--limit", type=int, default=0)
     arguments = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as directory:

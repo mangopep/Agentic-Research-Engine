@@ -19,6 +19,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from rag_engine.engine.core.answering import (
@@ -31,6 +32,8 @@ from rag_engine.engine.core.answering import (
     Violation,
     ViolationKind,
     citations_in,
+    has_content,
+    is_refusal,
     split_sentences,
     verify,
     without_violations,
@@ -39,6 +42,7 @@ from rag_engine.engine.core.chat import ChatMessage, ChatModel
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError, InvalidInputError
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCall, LlmCallLog
+from rag_engine.engine.core.observe import NullObserver, Observer, SafeObserver
 from rag_engine.engine.core.prompts import PromptRegistry, Rendered
 from rag_engine.engine.core.retrieval import Retrieved, SearchMode
 from rag_engine.engine.services.retrieval import Retriever
@@ -148,11 +152,24 @@ class AnswerService:
         *,
         calls: LlmCallLog | None = None,
         judge: SupportJudge | None = None,
+        observer: Observer | None = None,
     ) -> None:
+        self._observer: Observer = SafeObserver(observer or NullObserver())
         self._retriever, self._chat, self._prompts = retriever, chat, prompts
         self._settings, self._calls, self._judge = settings, calls, judge
 
     async def answer(
+        self,
+        scope: AccessScope,
+        question: str,
+        *,
+        trace_id: str | None = None,
+        progress: Progress | None = None,
+        rerank: bool | str | None = None,  # this request's choice; None keeps the service's setting
+    ) -> Answer:
+        return await self._observed("answer", self._answer, scope, question, trace_id, progress, rerank)
+
+    async def _answer(
         self,
         scope: AccessScope,
         question: str,
@@ -188,6 +205,17 @@ class AnswerService:
         )
 
     async def compare(
+        self,
+        scope: AccessScope,
+        question: str,
+        *,
+        trace_id: str | None = None,
+        progress: Progress | None = None,
+        rerank: bool | str | None = None,  # this request's choice; None keeps the service's setting
+    ) -> Answer:
+        return await self._observed("compare", self._compare, scope, question, trace_id, progress, rerank)
+
+    async def _compare(
         self,
         scope: AccessScope,
         question: str,
@@ -258,7 +286,7 @@ class AnswerService:
         await tell("verifying")
         violations = await self._check(text, evidence)
         status = AnswerStatus.VERIFIED
-        while violations and attempts <= s.max_repairs and text.strip() != REFUSAL:
+        while violations and attempts <= s.max_repairs and not is_refusal(text):
             await tell("correcting")
             repair = self._prompts.get("answer-repair")
             problems = "\n".join(f"- {v.sentence}: {v.detail}" for v in violations)[
@@ -296,13 +324,14 @@ class AnswerService:
                 note,
             )
 
-        if text.strip() == REFUSAL:
+        if is_refusal(text):
             return build(AnswerStatus.INSUFFICIENT, REFUSAL, (), "the model found no answer in the passages")
         if not violations:
             return build(status, text, ())
         kept = without_violations(text, violations)
         if (
             kept
+            and has_content(kept)
             and not await self._check(kept, evidence)
             and any(citations_in(x) for x in split_sentences(kept))
         ):
@@ -326,6 +355,12 @@ class AnswerService:
         )
 
     async def _check(self, text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
+        found = await self._check_rules(text, evidence)
+        if found:
+            self._observer.rules_failed([v.kind.value for v in found])
+        return found
+
+    async def _check_rules(self, text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
         violations = verify(text, evidence)
         if self._settings.check_support and self._judge is not None and not violations:
             by_number = {e.number: e for e in evidence}
@@ -345,6 +380,37 @@ class AnswerService:
                 for i in await self._judge.unsupported(claims)
             ]
         return violations
+
+    async def _observed(
+        self,
+        kind: str,
+        run: Any,
+        scope: AccessScope,
+        question: str,
+        trace_id: str | None,
+        progress: Any,
+        rerank: Any,
+    ) -> Answer:
+        """One span and one measurement around a whole answer, whatever way it ends."""
+        trace = trace_id or str(uuid4())
+        started = time.monotonic()
+        try:
+            with self._observer.span(f"rag.{kind}", kind=kind, answer_trace=trace):
+                result: Answer = await run(scope, question, trace_id=trace, progress=progress, rerank=rerank)
+        except asyncio.CancelledError:
+            self._observer.answered(kind, "cancelled", 0, time.monotonic() - started, ())
+            raise
+        except Exception:
+            self._observer.answered(kind, "error", 0, time.monotonic() - started, ())
+            raise
+        self._observer.answered(
+            kind,
+            result.status.value,
+            result.attempts,
+            time.monotonic() - started,
+            [v.kind.value for v in result.violations],
+        )
+        return result
 
     async def _generate(
         self,
@@ -418,6 +484,9 @@ class AnswerService:
         return done.text.strip(), done.model
 
     async def _record(self, call: LlmCall) -> None:
+        self._observer.model_call(
+            call.purpose, call.model, call.status, call.seconds, call.prompt_tokens, call.completion_tokens
+        )
         if self._calls is None:
             return
         try:

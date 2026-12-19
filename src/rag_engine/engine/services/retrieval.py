@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError, InvalidInputError
 from rag_engine.engine.core.indexing import AccessScope
+from rag_engine.engine.core.observe import NullObserver, Observer, SafeObserver
 from rag_engine.engine.core.retrieval import (
     FAST,
     MAX_CANDIDATES,
@@ -37,6 +38,7 @@ class Retriever:
         embedder: QueryEmbedder,
         *,
         profiles: Mapping[str, RerankProfile] | None = None,
+        observer: Observer | None = None,
         candidates: int = 50,
         weights: tuple[float, float] = (1.0, 1.0),
     ) -> None:
@@ -47,6 +49,7 @@ class Retriever:
             raise InvalidInputError(f"candidates must be between 1 and {MAX_CANDIDATES}")
         self._search, self._passages, self._embedder = search, passages, embedder
         self._profiles = dict(profiles or {})
+        self._observer: Observer = SafeObserver(observer or NullObserver())
         self._candidates, self._weights = candidates, weights
 
     async def retrieve(
@@ -59,6 +62,28 @@ class Retriever:
         rerank: bool | str = False,
     ) -> RetrievalResult:
         """`rerank`: False (the fused order), "fast" or "precise" (a profile); True means "precise"."""
+        profile = _profile_name(rerank) or "off"
+        with self._observer.span("rag.retrieve", mode=mode.value, rerank=profile, top_k=top_k) as span:
+            result = await self._retrieve(scope, question, top_k, mode, rerank)
+            if hasattr(span, "set_attribute"):
+                span.set_attribute("rag.hits", len(result.hits))
+                span.set_attribute("rag.candidates", result.candidates)
+        outcome = "none"
+        if profile != "off":
+            if result.reranked:
+                outcome = "ok"
+            elif "not available" in result.degraded:
+                outcome = "unavailable"
+            elif "longer than" in result.degraded:
+                outcome = "timeout"
+            else:
+                outcome = "failed"
+        self._observer.retrieved(mode.value, profile, outcome, result.seconds, len(result.hits))
+        return result
+
+    async def _retrieve(
+        self, scope: AccessScope, question: str, top_k: int, mode: SearchMode, rerank: bool | str
+    ) -> RetrievalResult:
         if not question.strip():
             raise InvalidInputError("the question is empty")
         if len(question) > MAX_QUESTION_CHARS:
@@ -95,9 +120,10 @@ class Retriever:
             pooled = hits[: max(profile.pool, top_k)]
             ranking = time.monotonic()
             try:
-                hits = await asyncio.wait_for(
-                    profile.reranker.rerank(question, pooled, top_k), profile.timeout_seconds
-                )
+                with self._observer.span("rag.rerank", profile=wanted_profile, pool=len(pooled)):
+                    hits = await asyncio.wait_for(
+                        profile.reranker.rerank(question, pooled, top_k), profile.timeout_seconds
+                    )
                 reranked = True
             except TimeoutError:
                 log.warning("reranking timed out; the fused order is kept", extra={"profile": wanted_profile})

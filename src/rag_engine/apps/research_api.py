@@ -8,6 +8,7 @@ asked for says so (`degraded`).
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from dataclasses import asdict
 from functools import partial
@@ -243,7 +244,9 @@ def router(research: Research) -> APIRouter:
     async def feedback(trace_id: str, body: FeedbackRequest) -> dict[str, str]:
         if not trace_id or len(trace_id) > 100:
             raise NotFoundError("there is no such answer")
-        return {"id": str(await research.catalog.add_feedback(trace_id, body.rating, body.note))}
+        feedback_id = await research.catalog.add_feedback(trace_id, body.rating, body.note)
+        research.observer.feedback_given(body.rating)
+        return {"id": str(feedback_id)}
 
     @api.get("/system/status")
     async def status() -> dict[str, Any]:
@@ -270,6 +273,7 @@ async def stream(
     """Server-sent events: stages as they happen, then the checked claims, then `done`. A client that goes
     away cancels the work, so a closed page does not keep a model busy."""
     events: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+    begun = time.monotonic()
 
     async def progress(stage: str) -> None:
         await events.put(("status", {"stage": stage}))
@@ -284,6 +288,8 @@ async def stream(
                 await events.put(("withheld", answer_json(answer)))
             else:
                 for index, claim in enumerate(claims_of(answer)):
+                    if index == 0:
+                        research.observer.first_claim(time.monotonic() - begun)
                     await events.put(("claim", {"index": index, **claim}))
             await events.put(("done", answer_json(answer)))
         except asyncio.CancelledError:

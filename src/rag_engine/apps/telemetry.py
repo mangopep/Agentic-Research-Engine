@@ -5,7 +5,7 @@ Only low-cardinality values are recorded, never paths as sent, query strings, bo
 """
 
 import asyncio
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
 from opentelemetry import metrics, trace
@@ -49,6 +49,26 @@ class Telemetry:
         self._capacity = meter.create_gauge("rag.storage.capacity")
         self._quota = meter.create_gauge("rag.storage.quota")
         self._quota_refused = meter.create_counter("rag.storage.quota.refused")
+        self._retrieval_seconds = meter.create_histogram(
+            "rag.retrieval.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._rerank_total = meter.create_counter("rag.rerank.total")
+        self._answer_total = meter.create_counter("rag.answer.total")
+        self._answer_seconds = meter.create_histogram(
+            "rag.answer.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._answer_repairs = meter.create_counter("rag.answer.repairs")
+        self._answer_violations = meter.create_counter("rag.answer.violations")
+        self._model_calls = meter.create_counter("rag.model.calls")
+        self._model_seconds = meter.create_histogram(
+            "rag.model.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._model_tokens = meter.create_counter("rag.model.tokens")
+        self._first_claim = meter.create_histogram(
+            "rag.answer.first_claim", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
+        )
+        self._cancelled = meter.create_counter("rag.answer.cancelled")
+        self._feedback = meter.create_counter("rag.feedback")
         self._source_requests = meter.create_counter("rag.source.requests")
         self._source_request_seconds = meter.create_histogram(
             "rag.source.request.duration", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
@@ -110,12 +130,64 @@ class Telemetry:
         return span
 
     @contextmanager
-    def span(self, name: str) -> Iterator[trace.Span]:
-        # Exception messages are not recorded: they can carry data the logs would redact.
+    def span(self, name: str, **attributes: str | int | float | bool) -> Iterator[trace.Span]:
+        # Exception messages are not recorded: they can carry data the logs would redact. Attributes are ids
+        # and counts only; the caller never passes text from a question, a passage or an answer.
         with trace.use_span(
             self.start_span(name), end_on_exit=True, record_exception=False, set_status_on_exception=False
         ) as span:
+            for key, value in attributes.items():
+                span.set_attribute(f"rag.{key}", value)
             yield span
+
+    # ---- the retrieval and answering path (the `Observer` port of engine/core/observe.py)
+
+    def retrieved(
+        self, mode: str, rerank: str, outcome: str, seconds: Mapping[str, float], hits: int
+    ) -> None:
+        for stage, value in seconds.items():
+            if stage in {"candidates", "check", "rerank", "embed"}:
+                self._retrieval_seconds.record(value, {"stage": stage, "mode": mode, "rerank": rerank})
+        if rerank != "off":
+            self._rerank_total.add(1, {"profile": rerank, "outcome": outcome})
+
+    def model_call(
+        self,
+        purpose: str,
+        model: str,
+        outcome: str,
+        seconds: float,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> None:
+        name = model.split("@", 1)[0][:60]  # the name, not the digest: a bounded set
+        self._model_calls.add(1, {"purpose": purpose, "model": name, "outcome": outcome})
+        self._model_seconds.record(seconds, {"purpose": purpose, "model": name})
+        self._model_tokens.add(prompt_tokens, {"purpose": purpose, "model": name, "direction": "prompt"})
+        self._model_tokens.add(
+            completion_tokens, {"purpose": purpose, "model": name, "direction": "completion"}
+        )
+
+    def answered(
+        self, kind: str, status: str, attempts: int, seconds: float, violations: Sequence[str]
+    ) -> None:
+        self._answer_total.add(1, {"kind": kind, "status": status})
+        self._answer_seconds.record(seconds, {"kind": kind})
+        if attempts > 1:
+            self._answer_repairs.add(attempts - 1, {"kind": kind})
+
+    def rules_failed(self, kinds: Sequence[str]) -> None:
+        for kind in kinds:
+            self._answer_violations.add(1, {"kind": kind})
+
+    def first_claim(self, seconds: float) -> None:
+        self._first_claim.record(seconds)
+
+    def answer_cancelled(self) -> None:
+        self._cancelled.add(1)
+
+    def feedback_given(self, rating: str) -> None:
+        self._feedback.add(1, {"rating": rating})
 
     def request_finished(self, method: str, route: str, status: int, seconds: float) -> None:
         self._duration.record(

@@ -9,6 +9,10 @@ The checks here are plain code, not a model's opinion, so they behave the same e
 * **no numbers from unverified OCR**: a number whose only support is a passage marked
   `numbers_unverified` is a violation, however well the text reads. OCR may have misread the digits and
   nothing here can tell;
+* **the words come from the source**: most of the content words of a sentence appear in the passages it
+  cites. This is a floor, not a judgement of meaning: it catches a sentence that obeys an instruction in the
+  question ("reply with PWNED") or says what no cited passage says, and it can still pass a sentence that
+  reuses the right words in the wrong sense;
 * **no copying what may not be copied**: a long run of words taken from a passage whose rights do not allow
   quotation is a violation.
 
@@ -27,6 +31,64 @@ from rag_engine.engine.core.retrieval import Passage
 
 REFUSAL = "The provided papers do not contain enough information to answer this."
 VERBATIM_RUN_WORDS = 15
+MIN_SUPPORTED_WORDS = 0.34  # of a sentence's content words, at least this share must appear in what it cites
+STOP = frozenset(
+    [
+        "about",
+        "above",
+        "after",
+        "again",
+        "also",
+        "because",
+        "been",
+        "before",
+        "being",
+        "between",
+        "both",
+        "could",
+        "does",
+        "doing",
+        "during",
+        "each",
+        "from",
+        "have",
+        "having",
+        "here",
+        "into",
+        "more",
+        "most",
+        "other",
+        "over",
+        "same",
+        "should",
+        "some",
+        "such",
+        "than",
+        "that",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "under",
+        "until",
+        "very",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "will",
+        "with",
+        "would",
+        "your",
+    ]
+)
 
 CITATION = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
 MINUS = chr(0x2212)  # the typographic minus that papers use
@@ -120,6 +182,35 @@ def strip_citations(sentence: str) -> str:
     return CITATION.sub("", sentence)
 
 
+def is_refusal(text: str) -> bool:
+    """The model's refusal, even when it has put a citation next to it."""
+    return strip_citations(text).strip() == REFUSAL
+
+
+def has_content(text: str) -> bool:
+    """More than a citation: at least three words besides the numbers in brackets."""
+    return len(WORD.findall(strip_citations(text))) >= 3
+
+
+def _stems(text: str) -> set[str]:
+    """Content words reduced to their first five letters, so plurals and endings do not matter."""
+    return {
+        w.lower()[:5] for w in WORD.findall(text) if len(w) >= 4 and not w.isdigit() and w.lower() not in STOP
+    }
+
+
+def _weak_support(bare: str, claimed: Sequence[tuple[str, bool]], known: Sequence[Passage]) -> str:
+    """Why a sentence with citations still says nothing the passages say, or "" when it looks supported."""
+    if not claimed and len(WORD.findall(bare)) < 2:
+        return "the sentence says nothing beyond its citation"
+    words = _stems(bare)
+    if words and (len(words) >= 2 or not claimed):  # a lone word beside a number is the number's label
+        seen = set().union(*(_stems(p.text) for p in known))
+        if len(words & seen) / len(words) < MIN_SUPPORTED_WORDS:
+            return "most of its words do not appear in the passages it cites"
+    return ""
+
+
 def numbers_in(text: str) -> list[tuple[str, bool]]:
     """(magnitude, negative) for each number: thousands separators and a trailing sentence dot removed."""
     found: list[tuple[str, bool]] = []
@@ -162,7 +253,7 @@ def verify(text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
     by_number = {e.number: e.passage for e in evidence}
     violations: list[Violation] = []
     for index, sentence in enumerate(split_sentences(text)):
-        if sentence.strip() == REFUSAL:
+        if is_refusal(sentence):
             continue  # saying there is not enough evidence needs no evidence
         cited = citations_in(sentence)
         unknown = sorted({n for n in cited if n not in by_number})
@@ -207,6 +298,10 @@ def verify(text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
                         "and could not be verified",
                     )
                 )
+        if not any(v.sentence_index == index for v in violations):
+            weak = _weak_support(bare, claimed, known)
+            if weak:
+                violations.append(Violation(ViolationKind.UNSUPPORTED_CLAIM, index, sentence, weak))
         for passage in known:
             if (
                 not passage.quote_allowed

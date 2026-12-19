@@ -153,13 +153,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     # stop exits with status 0 instead of looking like a crash.
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: None)
+    instruments = telemetry.configure(settings.otlp_endpoint, "rag-api")
     uvicorn.run(
-        create_app(
-            settings,
-            [database],
-            telemetry.configure(settings.otlp_endpoint, "rag-api"),
-            Research(settings, database),
-        ),
+        create_app(settings, [database], instruments, Research(settings, database, instruments)),
         host=settings.bind_host,
         port=settings.port,
         log_config=None,  # keep the redacting JSON handler

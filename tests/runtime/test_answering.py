@@ -1,20 +1,28 @@
 """The answer service with a scripted model: what it does with good, bad and refused answers."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from rag_engine.adapters.prompt_files import load_directory
+from rag_engine.apps import telemetry
 from rag_engine.engine.core.answering import REFUSAL, AnswerStatus, ViolationKind
 from rag_engine.engine.core.chat import ChatMessage, Completion
 from rag_engine.engine.core.embedding import Embedded
 from rag_engine.engine.core.errors import DependencyUnavailableError
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCall
+from rag_engine.engine.core.observe import SafeObserver
 from rag_engine.engine.core.retrieval import Candidate, Passage, RerankProfile, Retrieved
 from rag_engine.engine.services.answering import (
     AnswerService,
@@ -320,3 +328,144 @@ def test_the_request_chooses_the_reranking_profile_that_orders_the_evidence() ->
     # Citation [1] is the first passage given to the model: the oxygen passage only after reranking.
     assert status("fast") is AnswerStatus.VERIFIED
     assert status(None) is not AnswerStatus.VERIFIED  # the service's own setting is off: fused order
+
+
+# ---- what an answer reports about itself
+QUESTION = "How many infants went home on oxygen? (secret-question-text)"
+REPLY = "29 (35.8%) infants went home with supplemental oxygen [1]."
+
+
+def instruments() -> tuple[telemetry.Telemetry, InMemorySpanExporter, InMemoryMetricReader]:
+    spans, reader = InMemorySpanExporter(), InMemoryMetricReader()
+    tracers = TracerProvider()
+    tracers.add_span_processor(SimpleSpanProcessor(spans))
+    return telemetry.Telemetry(tracers, MeterProvider(metric_readers=[reader])), spans, reader
+
+
+def observed_service(observer: Any, *replies: str, profiles: Any = None) -> AnswerService:
+    world = World(passage(1, OXYGEN))
+    retriever = Retriever(world, world, world, candidates=10, profiles=profiles, observer=observer)
+    return AnswerService(
+        retriever, Script(*replies), PROMPTS, AnswerSettings("qwen"), calls=Ledger(), observer=observer
+    )
+
+
+def ask_observed(s: AnswerService, **options: Any) -> Any:
+    return asyncio.run(s.answer(SCOPE, QUESTION, trace_id="trace-1", **options))
+
+
+def metrics_json(reader: InMemoryMetricReader) -> str:
+    data = reader.get_metrics_data()
+    return data.to_json() if data else "{}"
+
+
+def metric_names(reader: InMemoryMetricReader) -> set[str]:
+    data = reader.get_metrics_data()
+    return (
+        {m.name for r in data.resource_metrics for s in r.scope_metrics for m in s.metrics} if data else set()
+    )
+
+
+def test_one_answer_makes_nested_spans_and_the_expected_measurements() -> None:
+    obs, spans, reader = instruments()
+    result = ask_observed(observed_service(obs, REPLY))
+    assert result.status is AnswerStatus.VERIFIED
+    finished = {s.name: s for s in spans.get_finished_spans()}
+    assert {"rag.answer", "rag.retrieve"} <= set(finished)
+    assert finished["rag.retrieve"].parent is not None  # nested under the answer
+    assert finished["rag.retrieve"].parent.span_id == finished["rag.answer"].context.span_id
+    assert (finished["rag.answer"].attributes or {})[
+        "rag.answer_trace"
+    ] == "trace-1"  # joins spans, ledger and logs
+    assert {
+        "rag.answer.total",
+        "rag.answer.duration",
+        "rag.model.calls",
+        "rag.model.tokens",
+        "rag.retrieval.duration",
+    } <= metric_names(reader)
+
+
+def test_telemetry_never_holds_the_question_a_passage_or_an_answer() -> None:
+    obs, spans, reader = instruments()
+    ask_observed(observed_service(obs, REPLY))
+    everything = " ".join(s.to_json() for s in spans.get_finished_spans()) + metrics_json(reader)
+    for text in (
+        "secret-question-text",
+        "supplemental oxygen",
+        "35.8",
+        "qwen@sha256:fake",
+    ):  # the digest is not a label
+        assert text not in everything
+
+
+def test_a_correction_and_the_rules_that_failed_are_counted_by_kind_only() -> None:
+    obs, _, reader = instruments()
+    result = ask_observed(observed_service(obs, "29 (35.8%) infants went home on 31 oxygen sets [1].", REPLY))
+    assert result.status is AnswerStatus.REPAIRED
+    recorded = json.loads(metrics_json(reader))
+    points = [
+        (m["name"], p["attributes"])
+        for r in recorded["resource_metrics"]
+        for s in r["scope_metrics"]
+        for m in s["metrics"]
+        for p in m["data"]["data_points"]
+    ]
+    assert ("rag.answer.violations", {"kind": "number_not_in_source"}) in points
+    assert ("rag.answer.repairs", {"kind": "answer"}) in points
+
+
+def test_rerank_outcomes_are_distinguished_and_the_answer_still_arrives() -> None:
+    class Broken:
+        name = "broken"
+
+        async def rerank(self, question: str, hits: Any, top_k: int) -> list[Retrieved]:
+            raise DependencyUnavailableError("down")
+
+    obs, spans, reader = instruments()
+    profiles = {"fast": RerankProfile(Broken(), 5, 1.0)}
+    result = ask_observed(observed_service(obs, REPLY, profiles=profiles), rerank="fast")
+    assert result.status is AnswerStatus.VERIFIED  # the fused order was kept
+    assert "rag.rerank" in {s.name for s in spans.get_finished_spans()}
+    assert "rag.rerank.total" in metric_names(reader)
+
+
+class Exploding:
+    def span(self, *a: Any, **k: Any) -> Any:
+        raise RuntimeError("telemetry is broken")
+
+    def retrieved(self, *a: Any) -> None:
+        raise RuntimeError("telemetry is broken")
+
+    model_call = answered = first_claim = feedback_given = rules_failed = retrieved
+
+
+@pytest.mark.parametrize("observer", [Exploding(), SafeObserver(Exploding())])
+def test_a_broken_observer_cannot_break_an_answer(observer: Any) -> None:
+    assert ask_observed(observed_service(observer, REPLY)).status is AnswerStatus.VERIFIED
+
+
+def test_a_cancelled_answer_is_counted_as_cancelled() -> None:
+    obs, _, reader = instruments()
+
+    class Hang(Script):
+        async def complete(self, *args: Any, **options: Any) -> Any:
+            await asyncio.sleep(30)
+
+    async def run() -> None:
+        world = World(passage(1, OXYGEN))
+        s = AnswerService(
+            Retriever(world, world, world, candidates=10),
+            Hang(),
+            PROMPTS,
+            AnswerSettings("qwen"),
+            observer=obs,
+        )
+        task = asyncio.create_task(s.answer(SCOPE, QUESTION))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert "cancelled" in json.dumps(metrics_json(reader))

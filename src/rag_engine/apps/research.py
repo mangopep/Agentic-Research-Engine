@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
+from rag_engine.adapters.langfuse import BackgroundExport, LangfuseExporter, TeeLog
 from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
@@ -36,6 +37,7 @@ from rag_engine.engine.core.errors import (
 )
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCallLog
+from rag_engine.engine.core.observe import NullObserver, Observer
 from rag_engine.engine.core.retrieval import FAST, PRECISE, Passage, RerankProfile
 from rag_engine.engine.core.rights import RightsPolicy
 from rag_engine.engine.services.answering import AnswerService, AnswerSettings
@@ -65,8 +67,10 @@ class Research:
 
     name = "research"
 
-    def __init__(self, settings: Settings, database: Database) -> None:
+    def __init__(self, settings: Settings, database: Database, observer: Observer | None = None) -> None:
         self._settings, self._database = settings, database
+        self.observer = observer or NullObserver()
+        self._export: BackgroundExport | None = None
         self.catalog = Catalog(database)
         self.passages: PostgresPassageStore | None = None
         self.retriever: Retriever | None = None
@@ -80,6 +84,7 @@ class Research:
         self._chat: OllamaChat | None = None
         self._index: OpenSearchIndex | None = None
         self._ledger: LlmCallLog = PostgresLlmCallLog(database)
+        self._langfuse = self._open_langfuse(settings)
         limits = settings.limits
         self._slots = asyncio.Semaphore(limits.max_concurrent_model_calls)
         self._queue_limit = limits.max_concurrent_model_calls * 4
@@ -126,12 +131,33 @@ class Research:
         if fast is not None:
             profiles[FAST] = RerankProfile(fast, s.rerank_fast_pool, s.rerank_fast_timeout_seconds)
         self.retriever = Retriever(
-            self._index, self.passages, _QueryEmbedder(self._provider), profiles=profiles, candidates=50
+            self._index,
+            self.passages,
+            _QueryEmbedder(self._provider),
+            profiles=profiles,
+            candidates=50,
+            observer=self.observer,
         )
         self.answers = AnswerService(
             self.retriever, self._chat, load_directory(s.prompts_dir), AnswerSettings(s.chat_model),
-            calls=self._ledger,
+            calls=self._ledger_with_export(),
+            observer=self.observer,
         )  # fmt: skip
+
+    @staticmethod
+    def _open_langfuse(s: Settings) -> LangfuseExporter | None:
+        if not (s.langfuse_url and s.langfuse_public_key and s.langfuse_secret_key):
+            return None
+        return LangfuseExporter(
+            s.langfuse_url, s.langfuse_public_key.get_secret_value(), s.langfuse_secret_key.get_secret_value()
+        )
+
+    def _ledger_with_export(self) -> LlmCallLog:
+        """The PostgreSQL ledger, and Langfuse as a background view of it when one is configured."""
+        if self._langfuse is None:
+            return self._ledger
+        self._export = BackgroundExport(self._langfuse)
+        return TeeLog(self._ledger, self._export)
 
     @staticmethod
     def _fast_reranker(s: Settings) -> CrossEncoderReranker | None:
@@ -182,6 +208,11 @@ class Research:
                 except Exception:
                     log.debug("a client did not close cleanly", exc_info=True)
         self._chat = self._provider = self._index = None
+        if self._export is not None:
+            await self._export.aclose()
+        if self._langfuse is not None:
+            await self._langfuse.aclose()
+        self._export = self._langfuse = None
         if self._stores is not None:
             await self._stores.close()
             self._stores = None

@@ -10,10 +10,16 @@ Uses the public ingestion endpoint with the project's public and secret keys. A 
 dependency error; the caller logs it and carries on, since an answer must not wait for a dashboard.
 """
 
+import asyncio
+import logging
+from typing import Protocol
+
 import httpx
 
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError, InvalidInputError
 from rag_engine.engine.core.llm_calls import LlmCall
+
+log = logging.getLogger("rag_engine.langfuse")
 
 
 class LangfuseExporter:
@@ -97,3 +103,60 @@ def _iso(epoch: float) -> str:
     from datetime import UTC, datetime
 
     return datetime.fromtimestamp(epoch, UTC).isoformat()
+
+
+class BackgroundExport:
+    """Sends each call to an exporter from a background task, so an answer never waits for a dashboard.
+
+    A bounded queue: when Langfuse is slow or down and the queue is full, calls are dropped and counted,
+    never queued without limit. The PostgreSQL ledger is the record; this is a view of it.
+    """
+
+    def __init__(self, exporter: "LlmCallSink", *, size: int = 200) -> None:
+        self._exporter = exporter
+        self._queue: asyncio.Queue[LlmCall] = asyncio.Queue(maxsize=size)
+        self._task: asyncio.Task[None] | None = None
+        self.dropped = 0
+        self.failed = 0
+
+    async def record(self, call: LlmCall) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._run())
+        try:
+            self._queue.put_nowait(call)
+        except asyncio.QueueFull:
+            self.dropped += 1
+            log.warning(
+                "the Langfuse queue is full; a call was not exported", extra={"dropped": self.dropped}
+            )
+
+    async def _run(self) -> None:
+        while True:
+            call = await self._queue.get()
+            try:
+                await self._exporter.record(call)
+            except (DependencyFailedError, DependencyUnavailableError) as error:
+                self.failed += 1
+                log.warning(
+                    "Langfuse export failed", extra={"reason": error.detail[:200], "failed": self.failed}
+                )
+
+    async def aclose(self) -> None:
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+
+
+class LlmCallSink(Protocol):
+    async def record(self, call: LlmCall) -> None: ...
+
+
+class TeeLog:
+    """The ledger first, then a view of it for another system; the second never delays or fails the first."""
+
+    def __init__(self, primary: LlmCallSink, secondary: LlmCallSink) -> None:
+        self._primary, self._secondary = primary, secondary
+
+    async def record(self, call: LlmCall) -> None:
+        await self._primary.record(call)
+        await self._secondary.record(call)
