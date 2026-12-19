@@ -181,8 +181,10 @@ def test_a_model_that_is_down_is_recorded_and_the_error_is_raised() -> None:
 
     ledger = Ledger()
     with pytest.raises(DependencyUnavailableError):
-        ask(service(World(passage(1, OXYGEN)), Down(), ledger))
-    assert [(c.status, c.error) for c in ledger.calls] == [("error", "model server down")]
+        ask(service(World(passage(1, OXYGEN)), Down(), ledger, retry_wait_seconds=0))
+    assert [(c.status, c.error) for c in ledger.calls] == [
+        ("error", "model server down")
+    ] * 2  # one try, one retry
 
 
 def test_a_ledger_that_fails_does_not_fail_the_answer() -> None:
@@ -260,3 +262,40 @@ def test_a_comparison_searches_each_paper_alone_and_needs_at_least_two() -> None
     assert result.prompt == "compare@1"
     with pytest.raises(InvalidInputError):
         asyncio.run(answer.compare(AccessScope(frozenset({UUID(int=1)}), frozenset({one})), "what?"))
+
+
+def test_a_transient_failure_is_tried_again_within_the_budget_and_each_try_is_recorded() -> None:
+    class Flaky(Script):
+        def __init__(self, failures: int, *texts: str) -> None:
+            super().__init__(*texts)
+            self.failures = failures
+
+        async def complete(self, model: str, messages: Sequence[ChatMessage], **options: Any) -> Completion:
+            if self.failures:
+                self.failures -= 1
+                raise DependencyUnavailableError("model server busy")
+            return await super().complete(model, messages, **options)
+
+    good = "29 (35.8%) infants went home with supplemental oxygen [1]."
+    ledger = Ledger()
+    result = ask(service(World(passage(1, OXYGEN)), Flaky(1, good), ledger, retry_wait_seconds=0))
+    assert result.status is AnswerStatus.VERIFIED
+    assert [(c.status, c.details.get("attempt")) for c in ledger.calls] == [("error", 1), ("ok", None)]
+
+    with pytest.raises(DependencyUnavailableError):  # the budget is one retry: two failures end it
+        ask(service(World(passage(1, OXYGEN)), Flaky(2, good), Ledger(), retry_wait_seconds=0))
+
+
+def test_a_refusal_by_the_model_server_is_not_retried() -> None:
+    from rag_engine.engine.core.errors import DependencyFailedError
+
+    class Refuses(Script):
+        calls = 0
+
+        async def complete(self, model: str, messages: Sequence[ChatMessage], **options: Any) -> Completion:
+            Refuses.calls += 1
+            raise DependencyFailedError("the model is not on the server")
+
+    with pytest.raises(DependencyFailedError):
+        ask(service(World(passage(1, OXYGEN)), Refuses(), retry_wait_seconds=0))
+    assert Refuses.calls == 1

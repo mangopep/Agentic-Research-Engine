@@ -14,7 +14,7 @@ REQUIRE_UV := command -v uv >/dev/null || \
 RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test coverage-summary audit-node test-network architecture \
+.PHONY: demo demo-down help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test coverage-summary audit-node test-network architecture \
 	audit licenses workflows dist smoke bench-database docs-assets docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
@@ -126,6 +126,12 @@ soak-storage: ## Run mixed storage load with injected faults for MINUTES (defaul
 
 memory-storage: ## Measure the object store's memory over repeating load (needs Docker; about 30 minutes)
 	$(UV_RUN) python scripts/memory_trend_storage.py
+demo: ## Start the whole application with real papers and print where to open it (Docker, network, ollama)
+	$(UV_RUN) python scripts/demo.py up $(if $(PAPERS),--papers $(PAPERS),)
+
+demo-down: ## Stop the demo (FORGET=1 also deletes its data)
+	$(UV_RUN) python scripts/demo.py down $(if $(FORGET),--forget,)
+
 live-ingest: ## Ingest real PMC articles into the real stack (needs Docker and network)
 	$(UV_RUN) python scripts/live_ingest.py $(MAX)
 

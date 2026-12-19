@@ -12,6 +12,7 @@ The order of the safeguards matters:
 Every model call is recorded (model digest, prompt id, version and hash, tokens, timing), without its text.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -61,10 +62,14 @@ class AnswerSettings:
     rerank: bool = False
     check_support: bool = False
     seed: int = 0
+    retries: int = 1  # a model call that failed with a retryable error is tried again this many times
+    retry_wait_seconds: float = 2.0
 
     def __post_init__(self) -> None:
         if not 0 <= self.max_repairs <= 3:
             raise InvalidInputError("max_repairs is between 0 and 3: correction is bounded")
+        if not 0 <= self.retries <= 3:
+            raise InvalidInputError("retries is between 0 and 3: the retry budget is bounded")
         if not 1 <= self.per_document <= self.top_k:
             raise InvalidInputError("per_document is between 1 and top_k")
 
@@ -342,39 +347,47 @@ class AnswerService:
         purpose: str,
         evidence: Sequence[EvidencePassage],
     ) -> tuple[str, str]:
-        started_at = datetime.now(UTC)
-        begun = time.monotonic()
         details = {
             "passages": len(evidence),
             "numbers_unverified_passages": sum(1 for e in evidence if e.passage.numbers_unverified),
             "chunk_ids": [e.passage.chunk_id for e in evidence],
         }
-        try:
-            done = await self._chat.complete(
-                self._settings.model,
-                [ChatMessage("system", rendered.system), ChatMessage("user", rendered.user)],
-                temperature=temperature,
-                max_tokens=max_tokens,
-                seed=self._settings.seed,
-            )
-        except (DependencyUnavailableError, DependencyFailedError) as error:
-            await self._record(
-                LlmCall(
-                    uuid4(),
-                    trace,
-                    purpose,
+        done = None
+        for attempt in range(self._settings.retries + 1):
+            started_at = datetime.now(UTC)
+            begun = time.monotonic()
+            try:
+                done = await self._chat.complete(
                     self._settings.model,
-                    rendered.prompt_id,
-                    rendered.version,
-                    rendered.sha256,
-                    started_at,
-                    round(time.monotonic() - begun, 3),
-                    status="error",
-                    error=error.detail[:500],
-                    details=details,
+                    [ChatMessage("system", rendered.system), ChatMessage("user", rendered.user)],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    seed=self._settings.seed,
                 )
-            )
-            raise
+                break
+            except (DependencyUnavailableError, DependencyFailedError) as error:
+                await self._record(
+                    LlmCall(
+                        uuid4(),
+                        trace,
+                        purpose,
+                        self._settings.model,
+                        rendered.prompt_id,
+                        rendered.version,
+                        rendered.sha256,
+                        started_at,
+                        round(time.monotonic() - begun, 3),
+                        status="error",
+                        error=error.detail[:500],
+                        details={**details, "attempt": attempt + 1},
+                    )
+                )
+                # Only "try again later" failures are tried again, and only as many times as the budget says.
+                if not isinstance(error, DependencyUnavailableError) or attempt >= self._settings.retries:
+                    raise
+                await asyncio.sleep(self._settings.retry_wait_seconds * (attempt + 1))
+        if done is None:  # unreachable: the loop returns a completion or raises
+            raise DependencyUnavailableError("the model did not answer")
         await self._record(
             LlmCall(
                 uuid4(),
