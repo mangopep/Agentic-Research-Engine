@@ -87,6 +87,10 @@ The interface is a research workspace of Apple-level finish, built on the existi
 
 All open: traceability for groups C–G, the remaining OCR and backup risk treatment (REQ-07, REQ-08, REQ-66), resource measurements, clean-clone installation, API documentation, runbooks, release and rollback notes, and the owner's acceptance pack. REQ-82 is the owner's, and Phase 3 does not start before it.
 
+## Accuracy first (added 2026-12-19)
+
+Accuracy outranks speed, caching and milestone dates. Rules in force: every stage is measured on its own (retrieval, ranking, context, generation, checks); every wrong answer is traced to a root cause and gets a permanent regression test; an answer is never called verified because its words or numbers appear in a passage, so an answer records whether its **meaning** was also checked and the page says exactly what was checked; development, first held-out and independent benchmark sets are kept apart and used under the rules in [evaluation/README.md](https://github.com/mangopep/Agentic-Research-Engine/blob/main/evaluation/README.md); thresholds and the 95 % engineering target are never changed to fit a result, and any speed work must first show unchanged accuracy. The measured results, with their limits, are in [ADR 0020](../adr/0020-answer-accuracy.md).
+
 ## Order of work
 
 1. Run the real answer evaluation and a real streamed answer, fix what it shows (M11, M12).

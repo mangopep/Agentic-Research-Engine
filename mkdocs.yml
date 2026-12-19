@@ -112,6 +112,7 @@ nav:
       - "0017. nomic-embed-text as the default embedding model": adr/0017-nomic-embed-text-as-the-default-embedding-model.md
       - "0018. Fast and precise reranking": adr/0018-fast-and-precise-reranking.md
       - "0019. No Redis cache yet": adr/0019-no-redis-cache-yet.md
+      - "0020. How answer accuracy is measured": adr/0020-answer-accuracy.md
 
 extra:
   generator: false # no "Made with Material for MkDocs" footer
