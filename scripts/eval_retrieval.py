@@ -2,7 +2,7 @@
 """Measure retrieval on real papers: keyword, vector and hybrid search, with and without reranking.
 
     uv run python scripts/eval_retrieval.py DATASET_DIR QUESTIONS.json [--modes keyword,vector,hybrid]
-        [--rerank] [--top-k 10] [--keep] [--dump-chunks FILE]
+        [--rerank [--rerank-model NAME]] [--top-k 10] [--dump-chunks FILE]
 
 DATASET_DIR holds NAME.xml (PubMed Central JATS) files. They are read, chunked and embedded by the production
 code with the real Ollama model, stored in a real PostgreSQL, indexed in a real OpenSearch (their own Compose
@@ -39,6 +39,8 @@ from uuid import UUID
 from local_secrets import create
 from rag_engine.adapters.jats import JatsExtractor
 from rag_engine.adapters.ollama import OllamaEmbeddings
+from rag_engine.adapters.ollama.chat import OllamaChat
+from rag_engine.adapters.ollama.rerank import OllamaReranker
 from rag_engine.adapters.opensearch.index import OpenSearchConfig, OpenSearchIndex
 from rag_engine.adapters.postgres import Database, DocumentStore
 from rag_engine.adapters.postgres.index_source import PostgresIndexSource, PostgresPassageStore
@@ -244,6 +246,7 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
     )
     writer = OpenSearchIndex(rig.config(writer=True), provider.model)
     reader = OpenSearchIndex(rig.config(writer=False), provider.model)
+    chat_client: OllamaChat | None = None
     try:
         collection = await documents.ensure_collection("evaluation")
         corpus = await load(database, documents, provider, Path(arguments.dataset), collection)
@@ -264,12 +267,20 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                 json.dumps([dict(r) for r in rows], indent=1, default=list)
             )
         questions = json.loads(Path(arguments.questions).read_text()) if arguments.questions else []
-        retriever = Retriever(reader, PostgresPassageStore(database), _QueryEmbedder(provider), candidates=50)
+        chat = chat_client = OllamaChat(OLLAMA) if arguments.rerank else None
+        reranker = OllamaReranker(chat, arguments.rerank_model) if chat else None
+        retriever = Retriever(
+            reader, PostgresPassageStore(database), _QueryEmbedder(provider), reranker=reranker, candidates=50
+        )
         scope = AccessScope(frozenset({collection}))
         runs = []
         for mode in [SearchMode(m) for m in arguments.modes.split(",")]:
             if questions:
                 runs.append(await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=False))
+                if reranker:
+                    runs.append(
+                        await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=True)
+                    )
         return {
             "model": provider.model.identity,
             "corpus": {k: v for k, v in corpus.items() if k != "titles"},
@@ -279,6 +290,8 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         await writer.aclose()
         await reader.aclose()
         await provider.aclose()
+        if chat_client:
+            await chat_client.aclose()
         await database.close()
 
 
@@ -297,7 +310,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("questions", nargs="?")
     parser.add_argument("--modes", default="keyword,vector,hybrid")
     parser.add_argument("--top-k", type=int, default=10)
-    parser.add_argument("--rerank", action="store_true")
+    parser.add_argument("--rerank", action="store_true", help="also run each mode with the Ollama reranker")
+    parser.add_argument("--rerank-model", default="qwen2.5:7b-instruct")
     parser.add_argument("--dump-chunks")
     arguments = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as directory:
