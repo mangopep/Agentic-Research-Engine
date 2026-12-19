@@ -67,7 +67,6 @@ class Telemetry:
         self._first_claim = meter.create_histogram(
             "rag.answer.first_claim", unit="s", explicit_bucket_boundaries_advisory=_BUCKETS
         )
-        self._cancelled = meter.create_counter("rag.answer.cancelled")
         self._feedback = meter.create_counter("rag.feedback")
         self._source_requests = meter.create_counter("rag.source.requests")
         self._source_request_seconds = meter.create_histogram(
@@ -182,9 +181,6 @@ class Telemetry:
 
     def first_claim(self, seconds: float) -> None:
         self._first_claim.record(seconds)
-
-    def answer_cancelled(self) -> None:
-        self._cancelled.add(1)
 
     def feedback_given(self, rating: str) -> None:
         self._feedback.add(1, {"rating": rating})

@@ -110,6 +110,33 @@ groups:
         annotations:
           summary: Saves are being refused because a collection reached its storage quota
           runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#storage-quota
+      - alert: AnswersWithheld
+        expr: >-
+          sum(increase(rag_answer_total{job="rag-api",status="unverified"}[30m])) / sum(increase(rag_answer_total{job="rag-api"}[30m])) > 0.25 and sum(increase(rag_answer_total{job="rag-api"}[30m])) >= 8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A quarter of recent answers were withheld because they failed the checks
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#answers-withheld
+      - alert: RerankingFailing
+        expr: >-
+          sum by (profile) (increase(rag_rerank_total{job="rag-api",outcome=~"failed|timeout|unavailable"}[15m])) / sum by (profile) (increase(rag_rerank_total{job="rag-api"}[15m])) > 0.2 and sum by (profile) (increase(rag_rerank_total{job="rag-api"}[15m])) >= 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Reranking is failing or timing out, so results fall back to the unreranked order
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#reranking-failing
+      - alert: ModelCallsFailing
+        expr: >-
+          sum(increase(rag_model_calls_total{job="rag-api",outcome="error"}[15m])) / sum(increase(rag_model_calls_total{job="rag-api"}[15m])) > 0.1 and sum(increase(rag_model_calls_total{job="rag-api"}[15m])) >= 5
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Calls to the answer model are failing
+          runbook_url: https://github.com/mangopep/Agentic-Research-Engine/blob/main/docs/production/runbooks.md#model-calls-failing
       - alert: StoredObjectMissing
         expr: >-
           rag_storage_reconcile_last{result="missing"} > 0

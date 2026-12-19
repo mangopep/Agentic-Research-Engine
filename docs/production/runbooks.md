@@ -65,6 +65,29 @@ If PostgreSQL runs but authentication fails, the password file no longer matches
 1. Compare routes on the latency panel. With [traces on](#view-traces-opt-in), open slow traces in Jaeger.
 2. Check host load with `docker stats --no-stream`.
 
+## Answers withheld
+
+More than a quarter of answers failed the checks (a number not in its source, a sentence with no support, a citation that was not provided).
+
+1. On the Answers and models dashboard, read "Rules that answers broke" to see which rule.
+2. If one rule dominates after a model or prompt change, return to the previous model (`RAG_CHAT_MODEL`) or prompt version; the prompt version is in every answer's details and in the model-call ledger.
+3. Ask a question that used to work. If it is withheld too, the model is the cause; if only some questions are, look at the passages they retrieved (search with the same question).
+
+## Reranking failing
+
+The reranker (fast or precise) is failing or timing out; results fall back to the unreranked order and say so.
+
+1. Fast: check the API logs for `fast reranking is not available` (the `rerank` extra or the model files are missing) or for time-outs (raise `RAG_RERANK_FAST_TIMEOUT_SECONDS` only if the host is busy).
+2. Precise: it needs the answer model; see [model calls failing](#model-calls-failing).
+
+## Model calls failing
+
+Calls to the answer model are failing.
+
+1. `ollama list` and `curl http://127.0.0.1:11434/api/tags`: is the server up and the model present?
+2. The Health page shows whether answering is ready. Restart the model server if needed; answers resume without restarting the API.
+3. Look at the ledger for the cause: `SELECT status, error, count(*) FROM llm_calls WHERE started_at > now() - interval '1 hour' GROUP BY 1, 2;`
+
 ## Requests rejected
 
 The concurrency limit is reached. Check for slow requests first; they hold slots. Raise `RAG_LIMITS__MAX_CONCURRENT_REQUESTS` only if the host has spare capacity.
