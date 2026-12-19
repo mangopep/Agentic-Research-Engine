@@ -14,39 +14,19 @@ can; an unknown model or a malformed answer cannot). Specific to chat:
 import asyncio
 import json
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
 from rag_engine.adapters.ollama import _base_url, _request
+from rag_engine.engine.core.chat import MAX_TOKENS_LIMIT, ChatMessage, Completion
 from rag_engine.engine.core.errors import (
     DependencyFailedError,
     DependencyUnavailableError,
     InvalidInputError,
 )
 
-MAX_TOKENS_LIMIT = 4096
 STREAM_LINE_LIMIT = 1024 * 1024
-
-
-@dataclass(frozen=True)
-class ChatMessage:
-    role: str  # system, user or assistant
-    content: str
-
-
-@dataclass(frozen=True)
-class Completion:
-    text: str
-    model: str  # identity: name and digest
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    seconds: float = 0.0
-    finish_reason: str = ""  # stop, or length when the token limit cut the answer
-    token_logprobs: tuple[dict[str, float], ...] = field(
-        default=()
-    )  # per token: candidate -> log probability
 
 
 class OllamaChat:

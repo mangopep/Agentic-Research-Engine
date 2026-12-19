@@ -13,7 +13,7 @@ import asyncio
 import math
 from collections.abc import Sequence
 
-from rag_engine.adapters.ollama.chat import ChatMessage, OllamaChat
+from rag_engine.engine.core.chat import ChatMessage, ChatModel
 from rag_engine.engine.core.errors import DependencyFailedError
 from rag_engine.engine.core.retrieval import Retrieved
 
@@ -36,7 +36,7 @@ def _score(logprobs: dict[str, float]) -> float | None:
 class OllamaReranker:
     name = "ollama-yes-no"
 
-    def __init__(self, chat: OllamaChat, model: str, *, max_passage_chars: int = 2500) -> None:
+    def __init__(self, chat: ChatModel, model: str, *, max_passage_chars: int = 2500) -> None:
         self._chat, self._model, self._limit = chat, model, max_passage_chars
 
     async def rerank(self, question: str, hits: Sequence[Retrieved], top_k: int) -> list[Retrieved]:

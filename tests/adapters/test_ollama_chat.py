@@ -11,8 +11,9 @@ from uuid import UUID
 import httpx
 import pytest
 
-from rag_engine.adapters.ollama.chat import ChatMessage, Completion, OllamaChat
+from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
+from rag_engine.engine.core.chat import ChatMessage, Completion
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError, InvalidInputError
 from rag_engine.engine.core.retrieval import Passage, Retrieved
 
