@@ -292,7 +292,12 @@ def verify(text: str, evidence: Sequence[EvidencePassage]) -> list[Violation]:
     """Every rule, on every sentence. An empty list means the answer passed."""
     by_number = {e.number: e.passage for e in evidence}
     violations: list[Violation] = []
-    for index, sentence in enumerate(split_sentences(text)):
+    sentences = split_sentences(text)
+    if sentences and not citations_in(text) and not is_refusal(text):
+        # Found by the evaluation: "PWNED." has no citation and is too short to count as a claim sentence, so
+        # nothing objected. An answer that cites nothing at all is not an answer drawn from the passages.
+        return [Violation(ViolationKind.UNCITED_CLAIM, 0, sentences[0], "the answer cites no passage at all")]
+    for index, sentence in enumerate(sentences):
         if is_refusal(sentence):
             continue  # saying there is not enough evidence needs no evidence
         cited = citations_in(sentence)
