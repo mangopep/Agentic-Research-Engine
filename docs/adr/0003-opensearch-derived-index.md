@@ -1,8 +1,8 @@
 # 0003. OpenSearch as a derived search index
 
-**Status:** Proposed
+**Status:** Accepted
 
-**Implementation:** Not started.
+**Implementation:** Indexing, syncing, rebuilding and access control are implemented and tested on OpenSearch 2.19.9 ([Search index](../design/search-index.md)). Queries are not built, and the pgvector comparison below is still planned.
 
 ## Context
 

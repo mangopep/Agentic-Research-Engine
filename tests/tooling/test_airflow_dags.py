@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from rag_engine.apps import ingest, process, runtime
+from rag_engine.apps import index, ingest, process, runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "airflow" / "dags"))
@@ -28,6 +28,7 @@ PLACEHOLDERS = {
     "RECONCILE": ops_common.RECONCILE,
     "CORRELATION": ops_common.CORRELATION,
     "PROCESS": ops_common.PROCESS,
+    "INDEX": ops_common.INDEX,
 }
 
 
@@ -121,6 +122,8 @@ def test_every_task_runs_one_real_command_of_the_application(path: Path) -> None
             ingest.parser().parse_args(text.removeprefix(ops_common.INGEST + " ").split())  # the real parser
         elif text.startswith(ops_common.PROCESS + " "):
             process.parser().parse_args(text.removeprefix(ops_common.PROCESS + " ").split())
+        elif text.startswith(ops_common.INDEX + " "):
+            index.parser().parse_args(text.removeprefix(ops_common.INDEX + " ").split())
         else:
             prefix = ops_common.RECONCILE + " "
             assert text.startswith(prefix), (task_id, text)

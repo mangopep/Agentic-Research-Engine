@@ -1,14 +1,15 @@
 """Discover and ingest PubMed Central open access articles.
 
 Thin on purpose: each task runs one command of the application and holds no logic. `process` turns the stored
-documents into chunks and vectors; it is skipped where no embedding server is configured.
+documents into chunks and vectors; it is skipped where no embedding server is configured. `index` makes the
+search index equal to what PostgreSQL says is searchable; it is skipped where no search index is configured.
 """
 
 from datetime import datetime, timedelta
 
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
-from ops_common import CORRELATION, INGEST, PROCESS, record_failure, record_success
+from ops_common import CORRELATION, INDEX, INGEST, PROCESS, record_failure, record_success
 
 with DAG(
     dag_id="ingest_pmc",
@@ -40,4 +41,9 @@ with DAG(
         bash_command=f"{PROCESS} run {CORRELATION} --collection pmc --seconds 3000",
         skip_on_exit_code=2,  # no embedding server is configured: the stage is off, not broken
     )
-    discover >> work >> process
+    index = BashOperator(
+        task_id="index",
+        bash_command=f"{INDEX} sync {CORRELATION}",
+        skip_on_exit_code=2,  # no search index or embedding server: the stage is off, not broken
+    )
+    discover >> work >> process >> index

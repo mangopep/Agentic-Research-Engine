@@ -29,6 +29,10 @@ A `.env` file in the working directory is **not** read automatically. A domain p
 | `RAG_S3_ENDPOINT` | none | URL without a path, `https` required in production; no object storage without it |
 | `RAG_S3_BUCKET` | `rag-documents` | S3 bucket name |
 | `RAG_S3_GROUP_KEYS_DIR` | none | Directory of `<role>/<group>` key files (`rw`, `maint`, `ro`). Required with an endpoint. There is no bucket-wide application key |
+| `RAG_OPENSEARCH_URL` | none | `https://host:port` without a path. No indexing or search without it; the index command exits 2 |
+| `RAG_OPENSEARCH_CA_FILE` | none | Trust only this authority for the search server's certificate |
+| `RAG_OPENSEARCH_INDEXER_PASSWORD` | none | Secret of the account `rag-indexer`, which writes and creates `rag-chunks*` indexes. Credentials are refused over plain HTTP to a non-loopback host |
+| `RAG_OPENSEARCH_SEARCHER_PASSWORD` | none | Secret of the read-only account `rag-searcher` |
 | `RAG_S3_ADMIN_ACCESS_KEY` | `rag-admin` | Used only by the migration command |
 | `RAG_S3_ADMIN_SECRET_KEY` | none | Secret, at least 16 characters |
 | `RAG_S3_CA_FILE` | none | Certificate authority for the store; system authorities without it. Verification cannot be disabled |

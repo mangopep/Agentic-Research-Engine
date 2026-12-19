@@ -67,8 +67,24 @@ class Settings(BaseSettings):
     embedding_model: str = Field(default="nomic-embed-text", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
     embedding_document_prefix: str = Field(default="search_document: ", max_length=64)
     embedding_query_prefix: str = Field(default="search_query: ", max_length=64)
+    # The search index. Without an address nothing is indexed and nothing is searched. Two accounts, so
+    # that the question-answering path can only read: the indexing job writes (opensearch_indexer_password),
+    # the API reads (opensearch_searcher_password). The administrator's password is never given to the
+    # application.
+    opensearch_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
+    opensearch_ca_file: Path | None = None
+    opensearch_indexer_user: str = "rag-indexer"
+    opensearch_indexer_password: SecretStr | None = Field(default=None, min_length=1)
+    opensearch_searcher_user: str = "rag-searcher"
+    opensearch_searcher_password: SecretStr | None = Field(default=None, min_length=1)
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
+
+    @field_validator("opensearch_url", mode="before")
+    @classmethod
+    def empty_search_address_is_none(cls, value: object) -> object:
+        """Compose passes an empty address when no search index is configured."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("arxiv_arrangement", mode="before")
     @classmethod
@@ -93,7 +109,13 @@ class Settings(BaseSettings):
 
     def secret_values(self) -> tuple[str, ...]:
         """Values the log redactor must never let through."""
-        secrets = (self.api_token, self.database_password, self.s3_admin_secret_key)
+        secrets = (
+            self.api_token,
+            self.database_password,
+            self.s3_admin_secret_key,
+            self.opensearch_indexer_password,
+            self.opensearch_searcher_password,
+        )
         values = [s.get_secret_value() for s in secrets if s]
         if self.s3_group_keys_dir and self.s3_group_keys_dir.is_dir():
             values += [

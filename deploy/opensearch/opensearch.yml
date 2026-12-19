@@ -1,0 +1,28 @@
+# One node, TLS on every connection, accounts and roles from the security plugin. No demo configuration.
+cluster.name: rag-search
+node.name: opensearch
+discovery.type: single-node
+network.host: 0.0.0.0 # inside the container; the port is published on the loopback address only
+bootstrap.memory_lock: false
+action.destructive_requires_name: true
+
+# Certificates are mounted under the config directory: the plugin may not read anywhere else.
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/opensearch_tls_cert
+plugins.security.ssl.http.pemkey_filepath: certs/opensearch_tls_key
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/opensearch_ca
+plugins.security.ssl.transport.pemcert_filepath: certs/opensearch_tls_cert
+plugins.security.ssl.transport.pemkey_filepath: certs/opensearch_tls_key
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/opensearch_ca
+plugins.security.ssl.transport.enforce_hostname_verification: false
+plugins.security.ssl.http.enabled_protocols: ["TLSv1.3", "TLSv1.2"]
+
+# The security index is created from the files in config/opensearch-security at the first start. No certificate
+# has the administrator's name, so nobody can run securityadmin with one; changes are made through the REST
+# API as `admin`, or by removing the volume and starting again (the index is derived data and is rebuilt).
+plugins.security.allow_default_init_securityindex: true
+plugins.security.authcz.admin_dn: ["CN=nobody-has-this-certificate"]
+plugins.security.nodes_dn: ["CN=opensearch"]
+plugins.security.restapi.roles_enabled: ["all_access"]
+plugins.security.check_snapshot_restore_write_privileges: true
+plugins.security.audit.type: noop

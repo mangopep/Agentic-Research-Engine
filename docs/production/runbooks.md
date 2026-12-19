@@ -188,6 +188,16 @@ When the extractor or the chunker is changed so that its output changes (the ext
 3. A second run finds nothing to do. Old versions are kept as history; they are not shown or searched.
 4. A version that failed (`quarantined: ...`) is not tried again until [an operator puts it back](#processing-failed-versions).
 
+## Search index differs from PostgreSQL, or is lost
+
+The index is derived data. `docker compose --profile maintenance run --rm index status` lists, per collection, what should be indexed, what is, and the difference (exit 1 if they differ).
+
+1. A difference: run `index sync`. It removes what must not be there and writes what is missing. It is safe to repeat and to run after a crash. A chunk that failed to write is reported; run it again.
+2. The index is lost or damaged: start OpenSearch, run `index sync`. The same pass against an empty index rebuilds it. After a mapping change use `index rebuild`: it fills a new generation, checks it, and moves the alias in one call, so searches never see a half-filled index.
+3. `index` exits 2: the search address, the indexing password or the embedding server is not set. The ingestion DAG skips the task in that case.
+4. A password change needs a new search volume (`docker compose down` the search service and remove `opensearch-data`), then `index sync`: the account store is read from its files only at the first start, and the index is derived data.
+5. After restoring PostgreSQL from a backup, run `index sync`: the index may hold chunks the restored database does not.
+
 ## Embedding server not answering
 
 The processing jobs retry on their own: 30 seconds, 2 minutes, 8 minutes, then every 30 minutes, for about 40 minutes in all. If the server is back by then, nothing needs doing.

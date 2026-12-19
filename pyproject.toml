@@ -68,6 +68,7 @@ dev = [
     { include-group = "docs" },
     { include-group = "lint" },
     { include-group = "test" },
+    "bcrypt>=4.2",
     "hypothesis>=6.170.33",
     "pillow>=13.0.0,<14",
     "pypdfium2>=5.15.2,<6",

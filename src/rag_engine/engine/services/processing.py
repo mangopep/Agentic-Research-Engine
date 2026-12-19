@@ -135,6 +135,7 @@ class ProcessingHandler:
             page_start=start,
             page_end=end,
             vector=tuple(vector),
+            flags=chunk.flags,
         )
 
     async def _quarantine(self, version: VersionToProcess, reason: str) -> Outcome:

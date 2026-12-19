@@ -69,7 +69,7 @@ flowchart TB
 | Worker | Fetch, parse, chunk, embed, index, delete, reconcile | No durable state |
 | PostgreSQL | Source of truth | Documents, versions, chunks, jobs, runs, conversations |
 | File store | Original bytes | Raw documents, addressed by content hash |
-| OpenSearch | Search | A derived index that can be rebuilt |
+| OpenSearch | Search | A derived index that can be rebuilt. Indexing is implemented; queries are not |
 | Ollama | Inference | Model files |
 
 ## Layers

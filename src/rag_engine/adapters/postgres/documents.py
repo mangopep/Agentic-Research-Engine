@@ -539,8 +539,8 @@ class DocumentStore:
                 await self._lock_version(connection, target)
             await connection.execute("DELETE FROM chunks WHERE version_id = $1", target)
             await connection.executemany(
-                "INSERT INTO chunks (id, version_id, ordinal, content, section, page_start, page_end) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                "INSERT INTO chunks (id, version_id, ordinal, content, section, page_start, page_end, flags) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
                 [
                     (
                         chunk_id(target, c.ordinal),
@@ -550,6 +550,7 @@ class DocumentStore:
                         c.section,
                         c.page_start,
                         c.page_end,
+                        list(c.flags),
                     )
                     for c in chunks
                 ],
@@ -826,6 +827,16 @@ class DocumentStore:
             )
             await connection.execute(
                 "UPDATE document_versions SET status = 'pending' WHERE id = $1 AND status = 'ready'",
+                version_id,
+            )
+
+    async def drop_embeddings(self, version_id: UUID) -> None:
+        """Delete the vectors of a version, for a right that no longer allows embedding. The chunks stay, so
+        processing again can make the vectors again if the right returns."""
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "DELETE FROM chunk_embeddings "
+                "WHERE chunk_id IN (SELECT id FROM chunks WHERE version_id = $1)",
                 version_id,
             )
 
