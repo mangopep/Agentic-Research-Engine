@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 
 from rag_engine.engine.core.chunking import (
     CHUNKER_VERSION,
+    FLAG_OCR_NUMBERS,
     FLAG_OVERLAP,
     FLAG_OVERSIZE,
     FLAG_TABLE_SPLIT,
@@ -231,7 +232,7 @@ def test_ids_depend_on_the_document_version_the_chunker_version_and_the_position
     b = run(document(para(sentences(20)), sha="b" * 64))
     assert len({c.chunk_id for c in a + b}) == len(a) + len(b)
     assert a[3].chunk_id == chunk_id("a" * 64, CHUNKER_VERSION, 3)
-    assert chunk_id("a" * 64, "chunker-2", 3) != a[3].chunk_id
+    assert chunk_id("a" * 64, "chunker-other", 3) != a[3].chunk_id
     assert all(c.ordinal == i for i, c in enumerate(a))
 
 
@@ -364,3 +365,22 @@ def test_the_test_helper_gives_different_blocks_different_locators() -> None:
     first, second = para("one"), para("two")
     assert first.span.locator != second.span.locator
     assert para("one").span.locator == first.span.locator
+
+
+def test_a_chunk_read_by_ocr_that_holds_digits_says_its_numbers_are_unverified() -> None:
+    """The flag is on the chunk, so it is conservative: a chunk that joins an OCR paragraph with others carries it.
+    Chunks never join text across sections, so these three are separate chunks."""
+    ocr = block(
+        BlockKind.PARAGRAPH, "The dose was 12.5 mg daily for the whole of the study period.",
+        ocr=True, numbers_unverified=True,
+    )  # fmt: skip
+    plain = block(
+        BlockKind.PARAGRAPH, "No digits are written anywhere in this sentence.", ("Results",), ocr=True
+    )
+    text_layer = block(BlockKind.PARAGRAPH, "A born digital paragraph with 7 samples in it.", ("Discussion",))
+    chunks = Chunker(TOKENIZER, SMALL).chunk(document(ocr, plain, text_layer)).chunks
+    flagged = [c for c in chunks if FLAG_OCR_NUMBERS in c.flags]
+    assert flagged
+    assert all("12.5" in c.text for c in flagged)
+    assert not [c for c in chunks if "7 samples" in c.text and FLAG_OCR_NUMBERS in c.flags]
+    assert not [c for c in chunks if "No digits" in c.text and FLAG_OCR_NUMBERS in c.flags]

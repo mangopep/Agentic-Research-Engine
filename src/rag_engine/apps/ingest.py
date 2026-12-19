@@ -32,6 +32,7 @@ from opentelemetry import trace
 
 from rag_engine.adapters.arxiv.client import ArxivClient, ClientConfig
 from rag_engine.adapters.arxiv.source import ArxivConfig, ArxivSource
+from rag_engine.adapters.opensearch.index import OpenSearchIndex
 from rag_engine.adapters.pmc.source import PmcConfig, PmcSource
 from rag_engine.adapters.postgres import Database, DocumentStore, JobQueue
 from rag_engine.adapters.postgres.backfill import BackfillStore
@@ -40,6 +41,7 @@ from rag_engine.adapters.postgres.metadata import MetadataStore
 from rag_engine.adapters.postgres.rights import RightsStore
 from rag_engine.apps import runtime, telemetry
 from rag_engine.apps.config import Settings
+from rag_engine.apps.search_settings import index_config
 from rag_engine.apps.source_telemetry import SourceObserver
 from rag_engine.apps.storage import GroupStores, ObservedStore
 from rag_engine.engine.core.backfill import BackfillPlan, Window, split_windows
@@ -75,8 +77,11 @@ class Services:
     queue: JobQueue
     ingestion: IngestionStore
     instruments: telemetry.Telemetry
+    remover: OpenSearchIndex | None = None  # removes index entries when a right is withdrawn
 
     async def close(self) -> None:
+        if self.remover:
+            await self.remover.aclose()
         await self.source.aclose()
         await self.stores.close()
         await self.database.close()
@@ -111,10 +116,12 @@ async def build(settings: Settings, arguments: argparse.Namespace) -> Services |
         return None
     await database.open()
     source = build_source(arguments, instruments)
+    search = index_config(settings, writer=True)
+    remover = OpenSearchIndex(search, None) if search else None
     rights = ContentRights(
         policy_from(settings),
         RightsStore(database),
-        DocumentDeletionSink(documents, stores),
+        DocumentDeletionSink(documents, stores, remover),
         commercial=settings.commercial_deployment,
     )
     handler = IngestionHandler(source, rights, DocumentVault(stores, documents), MetadataStore(database))
@@ -128,6 +135,7 @@ async def build(settings: Settings, arguments: argparse.Namespace) -> Services |
         JobQueue(database),
         IngestionStore(database),
         instruments,
+        remover,
     )
 
 

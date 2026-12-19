@@ -119,6 +119,43 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
 
+  # The search index: derived data, rebuilt from PostgreSQL at any time (docs/design/search-index.md). TLS and
+  # accounts are on; the application has an indexing account and a read-only search account, and the
+  # administrator's password is given to nothing. Only the HTTPS port listens, on a network without outside access.
+  opensearch:
+    profiles: [app, airflow]
+    image: rag-engine-opensearch:local
+    build: ./deploy/opensearch
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    pids_limit: 1024
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/opensearch_internal_users.yml:/usr/share/opensearch/config/opensearch-security/internal_users.yml:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/opensearch_ca:/usr/share/opensearch/config/certs/opensearch_ca:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/opensearch_tls_cert:/usr/share/opensearch/config/certs/opensearch_tls_cert:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/opensearch_tls_key:/usr/share/opensearch/config/certs/opensearch_tls_key:ro
+      - ${COMPOSE_SECRETS_DIR:-./.secrets}/opensearch_health.curlrc:/run/health/curlrc:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -sf --cacert config/certs/opensearch_ca --config /run/health/curlrc
+          "https://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s" >/dev/null
+      interval: 10s
+      timeout: 6s
+      retries: 30
+      start_period: 30s
+    networks: [search]
+    restart: unless-stopped
+    stop_grace_period: 30s
+
   migrate: # runs once and exits; the other processes start after it succeeds
     <<: *app
     profiles: [app, airflow]
@@ -223,6 +260,22 @@ services:
     networks: [default, storage]
     restart: "no"
     secrets: [rag_database_password, objectstore_ca]
+
+  index: # makes the search index equal to what PostgreSQL says is searchable (sync), shows the difference (status), or
+    # fills a new generation and moves the alias (rebuild). Needs the embedding server for the model's identity.
+    <<: *app
+    profiles: [maintenance]
+    entrypoint: [python, -m, rag_engine.apps.index, --secrets-dir, /run/secrets] # arguments given to `run` are added
+    environment:
+      <<: *app-environment
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434}
+      RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
+      RAG_OPENSEARCH_URL: https://opensearch:9200
+      RAG_OPENSEARCH_CA_FILE: /run/secrets/opensearch_ca
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [default, search]
+    restart: "no"
+    secrets: [rag_database_password, opensearch_ca, rag_opensearch_indexer_password]
 
   backup: # export and verify with read-only keys
     <<: *app
@@ -329,11 +382,13 @@ services:
       RAG_OTLP_ENDPOINT: ${RAG_OTLP_ENDPOINT:-}
       RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-} # empty: the processing task is skipped. http://host.docker.internal:11434 for Ollama on this machine
       RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-nomic-embed-text}
+      RAG_OPENSEARCH_URL: https://opensearch:9200
+      RAG_OPENSEARCH_CA_FILE: /run/secrets/opensearch_ca
     volumes:
       - airflow-logs:/opt/airflow/logs
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/rw:/run/groups/rw:ro
       - ${COMPOSE_SECRETS_DIR:-./.secrets}/groups/maint:/run/groups/maint:ro
-    networks: [default, storage]
+    networks: [default, storage, search]
     secrets:
       - airflow_database_password
       - airflow_fernet_key
@@ -341,6 +396,8 @@ services:
       - airflow_api_secret_key
       - rag_database_password
       - objectstore_ca
+      - opensearch_ca
+      - rag_opensearch_indexer_password
     depends_on:
       airflow-init:
         condition: service_completed_successfully
@@ -348,6 +405,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      opensearch:
+        condition: service_healthy
     healthcheck:
       test: [CMD, airflow, jobs, check, --job-type, SchedulerJob, --local]
       interval: 30s
@@ -451,6 +510,12 @@ secrets:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_tls_key
   objectstore_signing_key:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/objectstore_signing_key
+  opensearch_ca:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/opensearch_ca
+  rag_opensearch_indexer_password:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_opensearch_indexer_password
+  rag_opensearch_searcher_password:
+    file: ${COMPOSE_SECRETS_DIR:-./.secrets}/rag_opensearch_searcher_password
   airflow_database_password:
     file: ${COMPOSE_SECRETS_DIR:-./.secrets}/airflow_database_password
   airflow_fernet_key:
@@ -467,10 +532,13 @@ networks:
   traces:
   storage:
     internal: true # nothing on it can reach, or be reached from, outside the host
+  search:
+    internal: true # the same for the search index
 
 volumes:
   pgdata:
   objects:
+  opensearch-data:
   prometheus-data:
   alertmanager-data:
   airflow-pgdata:

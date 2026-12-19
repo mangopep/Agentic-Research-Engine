@@ -25,7 +25,7 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | ID | Area | Requirement | Accepted when | Status |
 |---|---|---|---|---|
 | REQ-11 | Embedding providers | Local and extensible, batching, revisions, dimensions, normalisation | Revision and dimension recorded; bounded batches | Partial: contract, batching, vector checks and over-length handling implemented and unit-tested with a test double; no real provider adapter or model run yet |
-| REQ-12 | Index management | Mappings, analyzers, shards, aliases, bulk and reindex | Reindex swaps alias without downtime | Open |
+| REQ-12 | Index management | Mappings, analyzers, shards, aliases, bulk and reindex | Reindex swaps alias without downtime | Partial: strict mapping, aliases, bulk, generation rebuild with an atomic swap, sync and recovery from PostgreSQL, TLS and two accounts, tested on a real OpenSearch. Analysers are the English defaults; shard and replica counts are not tuned |
 | REQ-13 | Query processing | Validation, filters, query embedding, bounded rewriting | Invalid queries rejected; rewrites bounded | Open |
 | REQ-14 | Keyword retrieval | BM25, configurable relevance | Measured on golden set | Open |
 | REQ-15 | Vector retrieval | HNSW and similarity metric | Recall measured | Open |

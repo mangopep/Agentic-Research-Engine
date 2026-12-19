@@ -12,6 +12,12 @@ services:
       - type: volume
         target: /data
     restart: "no"
+  opensearch:
+    ports: ["127.0.0.1:${RAG_OPENSEARCH_PUBLISHED_PORT:-19200}:9200"]
+    volumes:
+      - type: volume
+        target: /usr/share/opensearch/data
+    restart: "no"
   prometheus:
     volumes:
       - type: tmpfs
@@ -23,4 +29,6 @@ services:
 # A published port needs a network with outside access; only tests do this.
 networks:
   storage:
+    internal: false
+  search:
     internal: false

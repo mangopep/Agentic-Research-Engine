@@ -20,13 +20,14 @@ from typing import Protocol
 from rag_engine.engine.core.errors import InvalidInputError
 from rag_engine.engine.core.extraction import BlockKind, SourceSpan
 
-CHUNKER_VERSION = "chunker-1"
+CHUNKER_VERSION = "chunker-2"  # 2: a chunk says when its numbers were read by OCR
 
 # Set when the text of a chunk could not be kept inside the token limit without changing its
 # meaning: an equation, or a table row, that is longer than the limit. The embedding stage must
 # decide (truncate openly, or leave the chunk out of vector search); the text is never cut here.
 FLAG_OVERSIZE = "oversize"
 FLAG_OVERLAP = "overlap"  # begins with sentences repeated from the previous chunk
+FLAG_OCR_NUMBERS = "ocr-numbers-unverified"  # read by OCR and holds digits: no numerical claim may rest on it
 FLAG_TABLE_SPLIT = "table-split"  # a table too large for one chunk: the header row is repeated
 
 

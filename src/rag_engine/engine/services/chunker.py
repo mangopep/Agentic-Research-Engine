@@ -24,6 +24,7 @@ from math import ceil
 
 from rag_engine.engine.core.chunking import (
     CHUNKER_VERSION,
+    FLAG_OCR_NUMBERS,
     FLAG_OVERLAP,
     FLAG_OVERSIZE,
     FLAG_TABLE_SPLIT,
@@ -94,6 +95,7 @@ class _Run:
         self.kind: BlockKind | None = None
         self.current: list[_Unit] = []
         self.carried = 0  # how many leading units of `current` repeat the previous chunk
+        self.unverified = {b.span.locator for b in self.blocks if b.attributes.get("numbers_unverified")}
 
     # --- the walk over blocks ---------------------------------------------------------------
 
@@ -271,6 +273,8 @@ class _Run:
         overlap_tokens: int = 0,
     ) -> None:
         ordinal = len(self.chunks)
+        if any(s.locator in self.unverified for s in spans) and any(c.isdigit() for c in text):
+            flags = (*flags, FLAG_OCR_NUMBERS)
         self.chunks.append(
             Chunk(
                 chunk_id=chunk_id(self.document.source_sha256, CHUNKER_VERSION, ordinal),

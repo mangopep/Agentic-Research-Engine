@@ -11,6 +11,7 @@ APP = "/opt/airflow/rag/bin/python -m rag_engine.apps"
 INGEST = f"{APP}.ingest --secrets-dir /run/secrets"
 RECONCILE = f"{APP}.reconcile --secrets-dir /run/secrets"
 PROCESS = f"{APP}.process --secrets-dir /run/secrets"
+INDEX = f"{APP}.index --secrets-dir /run/secrets"
 OPERATIONS = f"{APP}.operations --secrets-dir /run/secrets"
 # Ties the application's logs and spans to the Airflow run and try. Colons and plus signs in the
 # run identifier are not allowed in a correlation identifier, so they are replaced.

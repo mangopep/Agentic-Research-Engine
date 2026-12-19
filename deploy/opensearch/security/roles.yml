@@ -1,0 +1,24 @@
+---
+_meta:
+  type: roles
+  config_version: 2
+
+# Writes, creates and swaps the chunk indexes. Cannot touch any other index or the cluster's settings.
+rag_indexer:
+  description: The indexing job
+  cluster_permissions:
+    - cluster_composite_ops
+    - cluster_monitor
+  index_permissions:
+    - index_patterns: ["rag-chunks*"]
+      allowed_actions: ["indices_all"]
+
+# Reads the chunk indexes and nothing else. This is the account the question-answering API uses.
+rag_searcher:
+  description: Search and retrieval
+  cluster_permissions:
+    - cluster_composite_ops_ro
+    - "cluster:monitor/health" # the health check of the service itself, and nothing else of the cluster
+  index_permissions:
+    - index_patterns: ["rag-chunks*"]
+      allowed_actions: ["read"]

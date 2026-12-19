@@ -94,6 +94,10 @@ Not covered: the object store's operator, the administrator's key, a compromised
 
 The application image is built on Debian. At release 0.1.0 it had 13 distinct HIGH CVEs with no fixed package. The release gate blocks only findings that have a fix. Each was [assessed](vulnerabilities.md).
 
+## The search index
+
+OpenSearch runs with TLS and accounts, on a network without outside access, with its HTTPS port published on the loopback address only in the test setup. The indexing job uses an account that can write and create only `rag-chunks*` indexes; the question-answering path will use an account that can only read them (a write, a delete, another index, cluster settings and the security index are all refused, tested). The administrator's password is stored in the secrets directory and given to nothing. Only the security and k-NN plugins are installed. Collection isolation is enforced by the code (every write, delete and, later, search carries the collection) and not by document-level security in OpenSearch. See [Search index](../design/search-index.md#access-control).
+
 ## Accepted image findings
 
 `make scan`, run in CI, fails on any high or critical finding that has a fix, except those listed per image in `deploy/accepted/`. The entries expire on 2027-01-15, after which the scan fails until they are reviewed.

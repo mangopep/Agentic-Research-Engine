@@ -375,3 +375,30 @@ def test_a_document_with_a_newer_version_is_not_redone_from_its_old_bytes(connec
         assert (await active_of(database, doc))[1] == old
 
     run(connection, scenario)
+
+
+def test_a_chunks_flags_are_kept_and_a_versions_vectors_can_be_dropped_alone(
+    connection: dict[str, Any],
+) -> None:
+    async def scenario(documents: DocumentStore, jobs: JobQueue, database: Database) -> None:
+        collection = await documents.ensure_collection(f"proc-{uuid4()}")
+        registered = await documents.register_version(pending(collection, "scan"))
+        marked = [
+            ProcessedChunk(0, "dose 12.5 mg", "", 1, 1, (1.0, 0.0, 0.0, 0.0), ("ocr-numbers-unverified",)),
+            ProcessedChunk(1, "no digits", "", 1, 1, (0.0, 1.0, 0.0, 0.0)),
+        ]
+        ready, _ = await documents.save_processed(
+            registered.version_id, marked, model=MODEL, parser_version="pypdf/2", chunker_version="chunker-2"
+        )
+        async with database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT ordinal, flags FROM chunks WHERE version_id = $1 ORDER BY ordinal", ready
+            )
+        assert [(r["ordinal"], list(r["flags"])) for r in rows] == [(0, ["ocr-numbers-unverified"]), (1, [])]
+
+        await documents.drop_embeddings(ready)
+        assert await state(database, ready) == ("ready", 2, 0)  # the chunks stay, the vectors go
+        await documents.drop_embeddings(ready)  # repeating changes nothing
+        assert await state(database, ready) == ("ready", 2, 0)
+
+    run(connection, scenario)

@@ -65,6 +65,7 @@ nav:
       - Ingestion: design/ingestion.md
       - Chunking: design/chunking.md
       - Object storage: design/storage.md
+      - Search index: design/search-index.md
       - Retrieval and generation: design/retrieval.md
       - Agents: design/agents.md
       - Data, consistency and recovery: design/data.md

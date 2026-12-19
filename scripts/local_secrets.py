@@ -8,11 +8,14 @@ unprivileged user in a container can read them through the mount.
 """
 
 import base64
+import json
 import secrets
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import bcrypt
 
 DIRECTORY = Path(__file__).resolve().parent.parent / ".secrets"
 NAMES = (
@@ -27,14 +30,29 @@ NAMES = (
     "airflow_jwt_secret",
     "airflow_api_secret_key",
     "airflow_admin_password",
+    # Search: the administrator (never given to the application), and the two accounts it uses.
+    "opensearch_admin_password",
+    "rag_opensearch_indexer_password",
+    "rag_opensearch_searcher_password",
 )
 FERNET_KEY = "airflow_fernet_key"  # 32 random bytes, URL-safe base64, as Fernet requires
 # The master key for encryption at rest. Losing it loses every stored object.
 ENCRYPTION_KEY = "objectstore_encryption_key"
 CERTIFICATES = ("objectstore_ca", "objectstore_tls_cert", "objectstore_tls_key")
+OPENSEARCH_CERTIFICATES = ("opensearch_ca", "opensearch_tls_cert", "opensearch_tls_key")
+# Users of the search service, with bcrypt hashes of the passwords above, in the file OpenSearch loads.
+OPENSEARCH_USERS = "opensearch_internal_users.yml"
+# The health check of the search service reads its account from a curl configuration file, not a command line.
+OPENSEARCH_HEALTH = "opensearch_health.curlrc"
+OPENSEARCH_ACCOUNTS: tuple[tuple[str, str, list[str]], ...] = (
+    ("admin", "opensearch_admin_password", ["admin"]),
+    ("rag-indexer", "rag_opensearch_indexer_password", []),
+    ("rag-searcher", "rag_opensearch_searcher_password", []),
+)
 # Storage keys per trust group: the application, reconciliation and backup.
 ROLES = ("rw", "maint", "ro")
 HOSTS = "DNS:objectstore,DNS:localhost,IP:127.0.0.1"
+OPENSEARCH_HOSTS = "DNS:opensearch,DNS:localhost,IP:127.0.0.1"
 CERTIFICATE_DAYS = "365"
 
 
@@ -48,34 +66,76 @@ def _write(target: Path, content: str) -> None:
     target.chmod(0o644)
 
 
-def _certificates(directory: Path) -> list[str]:
-    """Issue the three files together, or none: a mixture would not verify."""
-    present = [name for name in CERTIFICATES if (directory / name).exists()]
-    if len(present) == len(CERTIFICATES):
+def _issue(
+    directory: Path, names: tuple[str, str, str], common_name: str, hosts: str, *, search: bool = False
+) -> list[str]:
+    """Issue a certificate authority, a server certificate and its key together, or none: a mixture would not
+    verify. The authority's key is not kept. `search` makes the key PKCS#8 and the certificate usable by the
+    server and, for the node talking to itself, as a client."""
+    present = [name for name in names if (directory / name).exists()]
+    if len(present) == len(names):
         return []
     if present:
         raise SecretsError(f"only {', '.join(present)} exist; remove them to issue a new set")
+    usage = "serverAuth,clientAuth" if search else "serverAuth"
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
         (work / "extensions").write_text(
-            f"subjectAltName={HOSTS}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n"
+            f"subjectAltName={hosts}\nbasicConstraints=CA:FALSE\nextendedKeyUsage={usage}\n"
         )
-        for command in (
+        commands = [
             "req -x509 -newkey rsa:2048 -nodes -subj /CN=rag-engine-local-ca -keyout ca.key -out ca.crt "
             f"-days {CERTIFICATE_DAYS}",
-            "req -newkey rsa:2048 -nodes -subj /CN=objectstore -keyout server.key -out server.csr",
+            f"req -newkey rsa:2048 -nodes -subj /CN={common_name} -keyout server.key -out server.csr",
             "x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt "
             f"-extfile extensions -days {CERTIFICATE_DAYS}",
-        ):
+        ]
+        if search:
+            commands.append("pkcs8 -topk8 -nocrypt -in server.key -out server.pk8")
+        for command in commands:
             subprocess.run(  # noqa: S603  fixed arguments
                 ["openssl", *command.split()],  # noqa: S607
                 cwd=work,
                 check=True,
                 capture_output=True,
             )
-        for name, source in zip(CERTIFICATES, ("ca.crt", "server.crt", "server.key"), strict=True):
+        key = "server.pk8" if search else "server.key"
+        for name, source in zip(names, ("ca.crt", "server.crt", key), strict=True):
             _write(directory / name, (work / source).read_text())
-    return list(CERTIFICATES)
+    return list(names)
+
+
+def _certificates(directory: Path) -> list[str]:
+    return _issue(directory, CERTIFICATES, "objectstore", HOSTS) + _issue(
+        directory, OPENSEARCH_CERTIFICATES, "opensearch", OPENSEARCH_HOSTS, search=True
+    )
+
+
+def _opensearch_users(directory: Path) -> list[str]:
+    """The internal users file, with a bcrypt hash of each account's password. Written once; the passwords are
+    the files above, so a rotation means new passwords, a new file and a fresh search volume."""
+    health = directory / OPENSEARCH_HEALTH
+    made = []
+    if not health.exists():
+        searcher = (directory / "rag_opensearch_searcher_password").read_text().strip()
+        _write(health, f'user = "rag-searcher:{searcher}"\n')
+        made.append(OPENSEARCH_HEALTH)
+    target = directory / OPENSEARCH_USERS
+    if target.exists():
+        return made
+    lines = ["---", "_meta:", "  type: internalusers", "  config_version: 2", ""]
+    for user, secret, roles in OPENSEARCH_ACCOUNTS:
+        password = (directory / secret).read_text().strip().encode()
+        hashed = bcrypt.hashpw(password, bcrypt.gensalt(rounds=12)).decode()
+        lines += [
+            f"{user}:",
+            f'  hash: "{hashed}"',
+            f"  backend_roles: {json.dumps(roles)}",
+            f'  description: "{user}"',
+            "",
+        ]
+    _write(target, "\n".join(lines))
+    return [*made, OPENSEARCH_USERS]
 
 
 def group_directories(directory: Path) -> None:
@@ -103,7 +163,7 @@ def create(directory: Path) -> list[str]:
             value = secrets.token_urlsafe(32)
         _write(target, value)
         created.append(name)
-    return created + _certificates(directory)
+    return created + _certificates(directory) + _opensearch_users(directory)
 
 
 def main(argv: list[str]) -> int:

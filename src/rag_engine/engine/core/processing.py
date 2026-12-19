@@ -35,6 +35,7 @@ class ProcessedChunk:
     page_start: int | None
     page_end: int | None
     vector: tuple[float, ...]
+    flags: tuple[str, ...] = ()  # the chunker's flags, such as ocr-numbers-unverified
 
 
 @dataclass(frozen=True)

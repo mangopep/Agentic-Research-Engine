@@ -1,7 +1,7 @@
 # Data, Consistency and Recovery
 
 !!! info "Status: partly implemented"
-    The schema, migrations, document versioning and job queue below are implemented and tested against PostgreSQL. Ingestion makes versions and jobs, and the processing stage (below) turns stored versions into chunks and vectors; nothing reads them for search yet. [Object storage](storage.md) and its reconciliation are implemented. The search index, conversations and backups are target design.
+    The schema, migrations, document versioning and job queue below are implemented and tested against PostgreSQL. Ingestion makes versions and jobs, and the processing stage (below) turns stored versions into chunks and vectors; the [search index](search-index.md) is made from them; nothing searches it yet. [Object storage](storage.md) and its reconciliation are implemented. Conversations are target design.
 
 ## Implemented
 
@@ -142,10 +142,9 @@ Workers claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED` and hold a lease the
 
 PostgreSQL and OpenSearch cannot share a transaction, so the design does not pretend they do.
 
-- PostgreSQL decides what exists, which version is active and who may read it.
-- The index is written first for a new version, then PostgreSQL activates it.
-- Every search result is checked against PostgreSQL before use. Stale, deleted or forbidden chunks are dropped, which is why search over-fetches.
-- A reconciliation job compares the two and repairs differences.
+- PostgreSQL decides what exists, which version is active, who may read it and what the rights allow.
+- The index is derived: after a version is activated, `index sync` writes its chunks and removes the old version's. The sync compares two sets of chunk IDs, so a crash or a failed write is repaired by running it again (implemented, tested; see [Search index](search-index.md)).
+- Every search result is checked against PostgreSQL before use (`DocumentStore.active_chunks`, implemented). Stale, deleted or forbidden chunks are dropped, which is why search will over-fetch (search itself is not built yet).
 
 The read path therefore never returns removed content, although a very recent version may take a moment to become searchable.
 
@@ -153,8 +152,8 @@ The read path therefore never returns removed content, although a very recent ve
 
 | Event | Effect |
 |---|---|
-| New version | Indexed beside the old one, activated, old chunks removed |
-| Delete | Hidden immediately in PostgreSQL, then purged from index and files |
+| New version | Activated when ready; the next index sync writes its chunks and removes the old version's |
+| Delete | Hidden immediately in PostgreSQL, then purged from files and removed from the index at the next sync (at once when a withdrawn right requires it) |
 | Conversation expiry | Messages, runs and checkpoints removed after the retention period |
 | Failed ingestion | Previous active version stays |
 
