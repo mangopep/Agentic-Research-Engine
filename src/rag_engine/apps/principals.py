@@ -7,9 +7,12 @@ A **principal** has a name, a role and a list of collections (by name; none list
 * `admin`: an editor who may also read everyone's feedback.
 
 Tokens are never stored: the principals file holds each token's SHA-256, so the file can sit next to the
-configuration without being a credential. The single `RAG_API_TOKEN` of earlier versions still works and is
-an admin for every collection. The application checks the principal on every route; the search index is
-only ever asked about the collections the principal may use.
+configuration without being a credential. That holds for the random tokens `scripts/principals.py add` makes
+(256 bits); a hand-made digest of a chosen word is not supported. A fast hash is right for tokens like these
+and wrong for passwords: see "Reviewed code-scanning findings" in docs/production/security.md (CodeQL
+alert 9). The single `RAG_API_TOKEN` of earlier versions still works and is an admin for every collection.
+The application checks the principal on every route; the search index is only ever asked about the
+collections the principal may use.
 
 Rate limits are per principal (a token bucket for all requests and a smaller one for questions that wait for a
 model), and failed sign-ins are throttled per address so a token cannot be guessed at speed. All of this is
@@ -95,6 +98,8 @@ class Directory:
     def build(cls, api_token: str | None, principals_file: Path | None) -> "Directory":
         entries: list[tuple[bytes, Principal]] = []
         if api_token:
+            # SHA-256 of a long random bearer token, kept in memory only: not password hashing
+            # (docs/production/security.md, "Reviewed code-scanning findings").
             entries.append((hashlib.sha256(api_token.encode()).digest(), Principal("admin", Role.ADMIN)))
         if principals_file is not None:
             raw = TypeAdapter(list[_Entry]).validate_json(principals_file.read_text())

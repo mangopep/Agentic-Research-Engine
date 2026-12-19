@@ -59,6 +59,60 @@ Documents and their access rules, questions and conversations, credentials, the 
 
 **Known limits.** The access token is kept in `sessionStorage` (this tab only, never `localStorage`), which a script on the page could read; the policy above is what keeps scripts off the page. An HttpOnly cookie session with CSRF protection and per-user sign-in is not built, and is a significant change (REQ-36, REQ-76); until then this is a single-organisation, trusted-network design. Answers and questions are kept in the browser's `localStorage` history, in clear, on that device.
 
+## Reviewed code-scanning findings
+
+### CodeQL `py/weak-sensitive-data-hashing` (alert 9): SHA-256 of API tokens
+
+**Category.** CWE-327, CWE-328, CWE-916: sensitive data hashed with a fast hash. The query's concern is a
+*low-entropy* secret (a password) whose hash can be attacked offline because the hash is cheap to compute.
+
+**Where.** `src/rag_engine/apps/principals.py:98`, `hashlib.sha256(api_token.encode()).digest()` in
+`Directory.build`. The same pattern is in `Directory.identify` (the presented token) and `token_digest` (the
+principals file); the scanner reports only the first.
+
+**Flow, source to sink.**
+1. Source: `RAG_API_TOKEN` (a secret file in Compose; created by `scripts/local_secrets.py` with
+   `secrets.token_urlsafe(32)`, 256 random bits) or a principal's token (created by `scripts/principals.py add`, also
+   `secrets.token_urlsafe(32)`, shown once).
+2. `Settings.api_token` (a `SecretStr`, at least 32 characters) is hashed once at start.
+3. The digest is kept in `Directory._entries`, in process memory. For each request the presented bearer token is
+   hashed and compared with `hmac.compare_digest` against every entry.
+4. Sink: nothing. The digest of `RAG_API_TOKEN` is not written to a file, a log line, a metric, a trace, a
+   response or the database. The digests of principals are written to the principals file, which holds nothing
+   else that grants access.
+
+**Exploitability.** An offline attack needs the digest and a guessable preimage.
+* The preimage of every token the tools issue has 256 bits of entropy. At 10^11 SHA-256 hashes a second (a generous
+  figure for specialised hardware; one core of this machine does 3 x 10^6), trying 2^256 candidates takes about
+  4 x 10^58 years. Salting and a slow function add nothing to that. A slow password hash exists to make a *small*
+  space (human passwords) expensive to search; here the space is not small.
+* No digest of `RAG_API_TOKEN` leaves memory, so there is nothing to attack offline. An attacker who can read
+  the process memory can read the plaintext token that the settings object also holds.
+* Online guessing is bounded by the token's entropy and by the per-address throttle on failed sign-ins (20 a
+  minute, then the address is paused whatever it presents; `test_failed_sign_ins_are_throttled_per_address...`).
+* The change the query asks for would make things worse. The presented token is hashed on every request,
+  including requests from unauthenticated clients. A memory-hard hash there is a CPU and memory lever any client can pull
+  with a made-up token, in an API that is otherwise protected by cheap checks first.
+
+**Conclusion.** For tokens that the tools generate this is a false positive: the scanner sees a variable
+named like a secret and cannot see that its value is 256 random bits. SHA-256 is correct for high-entropy bearer
+tokens (the same construction is used for API keys by most services).
+
+**What was real, and is fixed.** The conclusion depends on the token being random. Two ways around that existed:
+1. An operator could set `RAG_API_TOKEN` to 32 characters of anything (`aaaa...`). Its digest stays in memory, so
+   the only attack is online guessing, throttled; but a token like that is a password in disguise. Settings now
+   refuse a token that has fewer than 10 different characters, fewer than 3 bits of entropy per character, or that
+   repeats itself (compresses below 75 %). Across 20,000 random 32-character hex and URL-safe tokens the lowest
+   compressed share was 1.09, so no generated token is refused. This is a floor against typing mistakes, not a proof
+   of randomness (`tests/runtime/test_config.py`).
+2. A principals file edited by hand with the SHA-256 of a weak token would be crackable offline if the file leaked.
+   The file cannot check that. The supported way is `scripts/principals.py add`, which makes the token; this page
+   and the module's docstring say that a hand-made digest of a chosen word is not supported.
+
+**When to reopen this.** If a login with human-chosen passwords is added (REQ-36, REQ-76), they must be hashed with
+Argon2id or scrypt and a per-user salt. The same applies if token digests are ever stored where a leak of them is
+less harmful than the tokens themselves are assumed to be, or are sent anywhere.
+
 ## Baseline for local use
 
 - Services listen on `127.0.0.1`. Only the API may be exposed, deliberately.

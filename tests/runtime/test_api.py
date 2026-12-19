@@ -1,6 +1,7 @@
 """The HTTP contract, against the real application with a stand-in dependency."""
 
 import asyncio
+import string
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from rag_engine.apps.config import Settings
 from rag_engine.engine.core.errors import DependencyUnavailableError
 from rag_engine.engine.core.limits import Limits
 
-TOKEN = "t" * 40
+TOKEN = "".join(string.ascii_letters[(i * 11) % 52] for i in range(40))  # varied, but not a secret
 AUTH = {"authorization": f"Bearer {TOKEN}"}
 
 

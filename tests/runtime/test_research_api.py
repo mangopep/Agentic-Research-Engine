@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import string
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from rag_engine.engine.core.limits import Limits
 from rag_engine.engine.core.observe import NullObserver
 from rag_engine.engine.core.retrieval import Passage, RetrievalResult, Retrieved, SearchMode
 
-TOKEN = "t" * 40
+TOKEN = "".join(string.ascii_letters[(i * 11) % 52] for i in range(40))  # varied, but not a secret
 AUTH = {"authorization": f"Bearer {TOKEN}"}
 COLLECTION = UUID(int=1)
 SECRET = UUID(int=9)

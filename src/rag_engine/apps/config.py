@@ -5,7 +5,10 @@ No file is read unless the caller names it, so a `.env` in the working directory
 """
 
 import ipaddress
+import math
 import os
+import zlib
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
@@ -18,6 +21,27 @@ from rag_engine.engine.core.limits import Limits
 
 PREFIX = "RAG_"
 MIN_TOKEN_LENGTH = 32
+MIN_TOKEN_DISTINCT = 10  # a token made of a few repeated characters is a password in disguise
+MIN_TOKEN_BITS_PER_CHARACTER = 3.0  # Shannon entropy of its characters; generated tokens measure about 5
+MIN_TOKEN_COMPRESSED_SHARE = 0.75  # a token that repeats itself shrinks; a random one does not
+
+
+def token_weakness(token: str) -> str:
+    """Why an operator-chosen token is guessable, or "" when it looks random enough.
+
+    The supported way to get a token is `scripts/local_secrets.py` or `scripts/principals.py add`, which draw
+    256 random bits. This only stops the obvious mistakes of a hand-typed one (`aaaa...`, `abcabc...`):
+    a floor, not a proof of randomness.
+    """
+    if len(set(token)) < MIN_TOKEN_DISTINCT:
+        return f"it uses only {len(set(token))} different characters"
+    counts = Counter(token)
+    bits = -sum(n / len(token) * math.log2(n / len(token)) for n in counts.values())
+    if bits < MIN_TOKEN_BITS_PER_CHARACTER:
+        return f"its characters carry {bits:.1f} bits each, too regular for a secret"
+    if len(zlib.compress(token.encode(), 9)) / len(token) < MIN_TOKEN_COMPRESSED_SHARE:
+        return "it repeats itself"
+    return ""
 
 
 class ConfigurationError(EngineError):
@@ -116,6 +140,15 @@ class Settings(BaseSettings):
     def empty_search_address_is_none(cls, value: object) -> object:
         """Compose passes an empty address when no search index is configured."""
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("api_token")
+    @classmethod
+    def api_token_is_not_obviously_guessable(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and (weak := token_weakness(value.get_secret_value())):
+            raise ValueError(
+                f"RAG_API_TOKEN is too guessable: {weak}; make one with scripts/local_secrets.py"
+            )
+        return value
 
     @field_validator("arxiv_arrangement", mode="before")
     @classmethod
