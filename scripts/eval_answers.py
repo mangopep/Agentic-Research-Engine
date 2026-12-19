@@ -193,14 +193,19 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         if arguments.only:
             questions = [q for q in questions if q["id"] in arguments.only.split(",")]
         rows: list[dict[str, Any]] = []
-        counts: Counter[tuple[str, Any]] = Counter()
-        latencies: list[float] = []
+        progress = Path(arguments.progress) if arguments.progress else None
+        finished: dict[str, dict[str, Any]] = {}
+        if progress and progress.exists():  # a run that stopped is continued, not repeated
+            finished = {r["id"]: r for r in map(json.loads, progress.read_text().splitlines()) if r}
         for item in questions:
+            if item["id"] in finished:
+                rows.append(finished[item["id"]])
+                continue
             where = await diagnose(retriever, scope, item, arguments)
             traced.calls.clear()
             started = time.monotonic()
             answer = await service.answer(scope, item["question"], trace_id=f"eval-{item['id']}")
-            latencies.append(time.monotonic() - started)
+            seconds_taken = time.monotonic() - started
             cited_texts = []
             if answer.citations:
                 async with database.transaction() as connection:
@@ -215,29 +220,34 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
             if item["kind"] == "answerable":
                 verdict["contains_expected"] = has_all(item["expected"], squash(answer.text))
             cause = classify(item, answer, verdict, where)
-            counts[("cause", cause)] += 1
-            counts[(item["kind"], verdict["correct"])] += 1
-            counts[("status", answer.status.value)] += 1
-            if item["kind"] == "answerable":
-                counts[("cited", verdict["cited_evidence"])] += 1
-            rows.append(
-                {
-                    "id": item["id"],
-                    "kind": item["kind"],
-                    "question": item["question"],
-                    "answer": answer.text,
-                    "status": answer.status.value,
-                    "attempts": answer.attempts,
-                    "citations": [c.number for c in answer.citations],
-                    "violations": [(v.kind.value, v.detail) for v in answer.violations],
-                    **verdict,
-                    "support": answer.support,
-                    "cause": cause,
-                    "where": where,
-                    "seconds": round(latencies[-1], 1),
-                    **({"trace": list(traced.calls)} if item["id"] in arguments.trace.split(",") else {}),
-                }
-            )
+            row = {
+                "id": item["id"],
+                "kind": item["kind"],
+                "question": item["question"],
+                "answer": answer.text,
+                "status": answer.status.value,
+                "attempts": answer.attempts,
+                "citations": [c.number for c in answer.citations],
+                "violations": [(v.kind.value, v.detail) for v in answer.violations],
+                **verdict,
+                "support": answer.support,
+                "cause": cause,
+                "where": where,
+                "seconds": round(seconds_taken, 1),
+                **({"trace": list(traced.calls)} if item["id"] in arguments.trace.split(",") else {}),
+            }
+            rows.append(row)
+            if progress:
+                with progress.open("a") as handle:
+                    handle.write(json.dumps(row) + "\n")
+        counts: Counter[tuple[str, Any]] = Counter()
+        for r in rows:
+            counts[("cause", r["cause"])] += 1
+            counts[(r["kind"], r["correct"])] += 1
+            counts[("status", r["status"])] += 1
+            if r["kind"] == "answerable":
+                counts[("cited", r["cited_evidence"])] += 1
+        latencies = [r["seconds"] for r in rows]
         calls = await _count_calls(database)
         ordered = sorted(latencies)
         summary = {
@@ -304,6 +314,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--rerank", choices=["fast", "precise"])
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--progress", default="", help="append each answer to this file and resume from it")
     parser.add_argument("--only", default="", help="comma-separated question ids to run")
     parser.add_argument(
         "--no-widen", action="store_true", help="do not look at more passages after a refusal"
