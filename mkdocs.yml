@@ -90,6 +90,7 @@ nav:
   - Reference:
       - Python: reference/python.md
       - Requirements: reference/requirements.md
+      - Delivery plan: reference/delivery-plan.md
   - Decisions:
       - Index: adr/index.md
       - "0001. Modular monolith with API and worker processes": adr/0001-modular-monolith.md
