@@ -66,9 +66,13 @@ class IndexedChunk:
 
 @dataclass(frozen=True)
 class AccessScope:
-    """The collections a caller may search. Empty means nothing, and a search with it is refused."""
+    """The collections a caller may search, and optionally only some documents of them.
+
+    No collections means nothing may be read, and a search with it is refused. No documents means every
+    document of the collections."""
 
     collection_ids: frozenset[UUID]
+    document_ids: frozenset[UUID] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.collection_ids:

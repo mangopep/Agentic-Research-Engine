@@ -298,6 +298,28 @@ async def test_keyword_and_vector_queries_always_carry_the_collection_filter_and
 
 
 @sync
+async def test_a_search_limited_to_chosen_documents_adds_that_filter_next_to_the_collection_filter() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return ok({"hits": {"hits": []}})
+
+    store = index(Server(handler))
+    documents = frozenset({UUID(int=5), UUID(int=4)})
+    await store.keyword(AccessScope(frozenset({COLLECTION}), documents), "dose", 5)
+    await store.vector(AccessScope(frozenset({COLLECTION}), documents), (0.1, 0.2, 0.3), 5)
+    wanted = [
+        {"terms": {"collection_id": [str(COLLECTION)]}},
+        {"terms": {"document_id": [str(UUID(int=4)), str(UUID(int=5))]}},
+    ]
+    assert bodies[0]["query"]["bool"]["filter"] == wanted
+    assert bodies[1]["query"]["knn"]["embedding"]["filter"]["bool"]["filter"] == wanted
+    await store.keyword(AccessScope(frozenset({COLLECTION})), "dose", 5)
+    assert len(bodies[2]["query"]["bool"]["filter"]) == 1  # no documents chosen: the whole collection
+
+
+@sync
 async def test_a_search_is_bounded_and_refuses_a_bad_question_or_vector() -> None:
     sent: list[dict[str, Any]] = []
 

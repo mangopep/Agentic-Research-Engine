@@ -145,6 +145,14 @@ def collection_filter(collection_ids: Any) -> dict[str, Any]:
     return {"terms": {"collection_id": sorted(str(c) for c in collection_ids)}}
 
 
+def scope_filters(scope: Any) -> list[dict[str, Any]]:
+    """The filters every search carries: the collections, and the chosen documents when there are any."""
+    filters = [collection_filter(scope.collection_ids)]
+    if scope.document_ids:
+        filters.append({"terms": {"document_id": sorted(str(d) for d in scope.document_ids)}})
+    return filters
+
+
 MAX_QUERY_CHARS = 2000
 
 
@@ -167,7 +175,7 @@ def keyword_query(text: str, scope: Any, size: int) -> dict[str, Any]:
                         }
                     }
                 ],
-                "filter": [collection_filter(scope)],
+                "filter": scope_filters(scope),
             }
         },
     }
@@ -186,7 +194,7 @@ def vector_query(vector: Any, scope: Any, size: int) -> dict[str, Any]:
                 "embedding": {
                     "vector": list(vector),
                     "k": size,
-                    "filter": {"bool": {"filter": [collection_filter(scope)]}},
+                    "filter": {"bool": {"filter": scope_filters(scope)}},
                 }
             }
         },

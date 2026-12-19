@@ -237,13 +237,13 @@ class OpenSearchIndex:
     async def keyword(self, scope: AccessScope, text: str, size: int) -> list[Candidate]:
         if not text.strip():
             raise InvalidInputError("the question is empty")
-        body = mapping.keyword_query(text, scope.collection_ids, self._bounded(size))
+        body = mapping.keyword_query(text, scope, self._bounded(size))
         return await self._candidates(body, "keyword")
 
     async def vector(self, scope: AccessScope, vector: Sequence[float], size: int) -> list[Candidate]:
         if len(vector) != self.model.dimension:
             raise InvalidInputError("the query vector has the wrong dimension")
-        body = mapping.vector_query(vector, scope.collection_ids, self._bounded(size))
+        body = mapping.vector_query(vector, scope, self._bounded(size))
         return await self._candidates(body, "vector")
 
     @staticmethod

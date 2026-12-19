@@ -107,10 +107,12 @@ class PostgresPassageStore:
                 "r.decision->>'retracted' = 'true' AS retracted, "
                 "r.decision->>'licence_uri' AS licence, r.decision->>'attribution' AS attribution "
                 + _SCOPED
-                + " AND c.id = ANY($3::text[])",
+                + " AND c.id = ANY($3::text[])"
+                + " AND (cardinality($4::uuid[]) = 0 OR v.document_id = ANY($4::uuid[]))",
                 list(scope.collection_ids),
                 model,
                 list(chunk_ids),
+                list(scope.document_ids),
             )
         found = []
         for row in rows:
