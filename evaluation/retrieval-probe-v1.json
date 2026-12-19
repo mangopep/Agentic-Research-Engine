@@ -1,0 +1,1213 @@
+[
+ {
+  "id": "v2:ba1",
+  "question": "In the survey of antiviral drug residues in Wuhan waters during the COVID-19 outbreak, in how many of the wastewater samples from the Leishenshan Hospital treatment system and the Huangjiahu wastewater treatment plant was cortisone detected, out of how many samples?",
+  "document": "PMC9500520",
+  "evidence": "Cortisone was detected in only three of the seven wastewater samples collected from the wastewater treatment system of Leishenshan Hospital and the Huangjiahu wastewater treatment plant.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba2",
+  "question": "In the late stage of the COVID-19 outbreak in Wuhan, what was the concentration range of chloroquine phosphate in surface water from East Lake?",
+  "document": "PMC9500520",
+  "evidence": "It had a high concentration of 22.28–166.74 ng/L (average: 67.72 ng/L) in East Lake and a concentration of 22.24–39.35 ng/L (average: 32.36 ng/L) in Huangjia Lake.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba3",
+  "question": "In how many of the groundwater samples collected in Wuhan in the late stage of the COVID-19 outbreak was chloroquine phosphate detected?",
+  "document": "PMC9500520",
+  "evidence": "The test results showed that chloroquine phosphate was detected in six samples, with a detection rate of 28.57% and a maximum concentration of 105 ng/L",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba4",
+  "question": "Which two antiviral drugs and which two glucocorticoids were detected in water samples from Wuhan during the COVID-19 outbreak?",
+  "document": "PMC9500520",
+  "evidence": "As a result, two antiviral drugs (chloroquine phosphate and lopinavir) and two glucocorticoid drugs (cortisone and prednisone) were detected in the water samples.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba5",
+  "question": "What was the limit of quantification (LOQ) of the LC high-resolution mass spectrometry method used to measure COVID-19 antiviral drugs in Wuhan surface water and groundwater?",
+  "document": "PMC9500520",
+  "evidence": "The liquid chromatography tandem high-resolution mass spectrometer used in this study had a limit of detection (LOD) of 0.50–1.00 μg/L and a limit of quantification (LOQ) of 1.67–3.33 μg/L.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba6",
+  "question": "Which liquid chromatography tandem high-resolution mass spectrometer model was used to test Wuhan water samples for COVID-19 antiviral drugs?",
+  "document": "PMC9500520",
+  "evidence": "tested using a liquid chromatography tandem high-resolution mass spectrometer (Q Exactive, Thermofisher)",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba7",
+  "question": "How many apparently healthy participants were recruited to determine the in vivo glycemic index of pounded yam and amala made from White Yam (Dioscorea rotundata) varieties?",
+  "document": "PMC9500522",
+  "evidence": "n = 33) were recruited and screened before being admitted to the procedure.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba8",
+  "question": "In the White Yam (Dioscorea rotundata) glycemic index study, which variety had the highest in vivo GI when made into pounded yam, and what was that GI?",
+  "document": "PMC9500522",
+  "evidence": "All the products made from the yam varieties were in the high category of GI with Amula having highest GI of 89 in Amala and Alumaco (104) in pounded Yam.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba9",
+  "question": "What equation was used to calculate the estimated glycemic index (eGI) from the hydrolysis index (HI) for products made from White Yam varieties?",
+  "document": "PMC9500522",
+  "evidence": "eGI = 39.71 + 0.54HI.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba10",
+  "question": "At what temperature and for how long were White Yam slices deep fried to prepare fried yam in the yam glycemic index study?",
+  "document": "PMC9500522",
+  "evidence": "Washed yam slices were deep fried in vegetable oil at constant heat of 180°C for 5 min.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba11",
+  "question": "What was the range of carbohydrate content in pounded yam made from five White Yam varieties, and which varieties had the lowest and highest values?",
+  "document": "PMC9500522",
+  "evidence": "The average moisture content of pounded yam was 72.15/100 g while the carbohydrate content ranged from 19.41/100 g in Oju-iyawo to 24.12/100 g in TDr/02665.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba12",
+  "question": "When White Yam was processed into fried yam, which variety showed the highest increase in resistant starch compared with its raw tuber, and by what percentage?",
+  "document": "PMC9500522",
+  "evidence": "After processing into fried yam, the highest depletion in resistant starch was in TDr 02665 (30.03%) while the highest increase was in Alumaco which showed a 29.13% increase compared to the resistant starch content in its raw tubers.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba13",
+  "question": "In the 1-week escitalopram versus placebo trial in healthy women taking oral contraceptives, how many participants in the escitalopram group discontinued participation during the assessment week because of self-reported side effects?",
+  "document": "PMC9500523",
+  "evidence": "Due to self-reported side effects, 6 participants voluntarily discontinued participation during the assessment week (placebo = 2, escitalopram = 4).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba14",
+  "question": "In the escitalopram emotional flanker task study in women on oral contraceptives, how many participants were enrolled and how many completed the assessment week?",
+  "document": "PMC9500523",
+  "evidence": "Seventy-one participants were enrolled, of whom 65 completed the assessment week.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba15",
+  "question": "In the escitalopram versus placebo study in healthy women on oral contraceptives, what was the p-value for the group difference in self-reported side effects (ASEC scores) after a single dose?",
+  "document": "PMC9500523",
+  "evidence": "t = −3.389, p = 0.001) but not at steady state",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba16",
+  "question": "Which software was used to run the Bayesian repeated measures ANOVAs in the study of escitalopram and the attention-emotion interaction in women taking oral contraceptives?",
+  "document": "PMC9500523",
+  "evidence": "To this end, we used JASP (v0.12.2—JASP Team, 2020) to implement a Bayesian repeated measures ANOVA for each condition in all cognitive and valence specific analyses",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba17",
+  "question": "What Bonferroni-corrected significance threshold was used for the correlations between plasma escitalopram levels and emotional flanker task performance in women on oral contraceptives?",
+  "document": "PMC9500523",
+  "evidence": "Results were considered statistically significant at a Bonferroni corrected threshold of p < 0.008 (0.05/6) to account for multiple testing.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba18",
+  "question": "What was the age range of the healthy female oral contraceptive users in the 1-week escitalopram emotional flanker task study?",
+  "document": "PMC9500523",
+  "evidence": "Participants were between 18 and 35 years of age.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba19",
+  "question": "In the ancient mitochondrial genome study of Sicily, how many Baucina individuals were classified as Sicanian and how many as Greek based on burial rites?",
+  "document": "PMC9500526",
+  "evidence": "For Baucina, we analyzed samples from two cultural contexts classified on the basis of the burial rites: 31 Sicanian and three Greeks",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba20",
+  "question": "From how many ancient individuals were complete or nearly complete mitochondrial genomes obtained in the study of Bronze Age to Iron Age Sicily?",
+  "document": "PMC9500526",
+  "evidence": "We obtained complete or nearly complete mitochondrial sequences from 43 individuals, with an average coverage between 6x and 511x and modern human contamination level lower than 6% for all the samples with the exception of the sample MOK2 that showed a contamination level of 32%",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba21",
+  "question": "What was the overall frequency of mitochondrial haplogroup L among the 175 modern Sicilians analysed in the ancient Sicily mitogenome study?",
+  "document": "PMC9500526",
+  "evidence": "The most frequent haplogroup in modern Sicilians is H (34.4%), followed by T (12.6%), L (12.0%), HV (7.4%) and J (6.3%).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba22",
+  "question": "What AMOVA FST value was reported for the genetic structure among ancient Sicilian groups in the mitochondrial genome study?",
+  "document": "PMC9500526",
+  "evidence": "Indeed, we observed a statistically significant genetic structure within Sicilian groups (AMOVA FST: 0.08947;",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba23",
+  "question": "In the Approximate Bayesian Computation analysis of the origin of the Sicanians of Baucina, which demographic model was selected and with what posterior probability?",
+  "document": "PMC9500526",
+  "evidence": "We then performed the model selection analysis, which selected the Continuity model as the most supported by the observed data, with a posterior probability of 63%.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba24",
+  "question": "How many simulations were generated under each demographic model in the Approximate Bayesian Computation analysis of the origin of the Sicanians of Baucina, Sicily?",
+  "document": "PMC9500526",
+  "evidence": "We generated 50,000 simulations under each model, with parameters values drawn from prior distributions",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:ba27",
+  "question": "What was the sample size of the study?",
+  "document": "PMC9500523",
+  "evidence": "To address this inconsistency, we administered 20 mg escitalopram or placebo for seven consecutive days in a randomized, double-blind, placebo-controlled design to sixty healthy female participants with a minimum of 3 months oral contraceptive (OC) intake.",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:ba28",
+  "question": "Which statistical software was used for the analyses?",
+  "document": "PMC9500523",
+  "evidence": "Statistical analyses were conducted with the Statistical Package for the Social Sciences (SPSS, v24).",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:ba29",
+  "question": "What was the ethics approval number for the study?",
+  "document": "PMC9500522",
+  "evidence": "Ethical guidelines including informed consent before blood collection were followed as prescribed by the University College Hospital/University of Ibadan ethical review committee where the study's ethical clearance was registered with approval number UI/EC/17/0407 (approved 28/11/2017).",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:ba30",
+  "question": "How many samples were collected?",
+  "document": "PMC9500520",
+  "evidence": "A total of 21 groundwater samples were collected from 10 more boreholes than those in which water was sampled in the middle of the COVID-19 outbreak (samples could not be obtained from the groundwater in two boreholes sampled in the middle of the outbreak).",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:bb1",
+  "question": "In the mini review on membrane interaction and intercellular spread of Alzheimer's disease pathology, in which year was cell-to-cell spreading of prion via tunneling nanotubes (TNTs) first demonstrated?",
+  "document": "PMC9500529",
+  "evidence": "Cell-to-cell spreading of prion via TNTs was first demonstrated in 2009 (Gousset and Zurzolo, 2009).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb2",
+  "question": "In the review of amyloid-β membrane interactions and intercellular spread in Alzheimer's disease, between which hydrophobic residues does the C-terminal cleavage occur that gives Aβ peptides their strong hydrophobicity?",
+  "document": "PMC9500529",
+  "evidence": "C-terminal cleavage between 40 and 42 hydrophobic residues is responsible for strong hydrophobicity in Aβ peptides (Nixon, 2017).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb3",
+  "question": "In the review on intercellular spread of Alzheimer's disease pathology via exosomes and tunneling nanotubes, which small GTPase promotes TNT biogenesis by interacting with M-sec, and M-sec is a protein of which complex?",
+  "document": "PMC9500529",
+  "evidence": "Ras-related protein-A (RalA, small GTPase) promotes the biogenesis of TNTs by interacting with M-sec, a protein of exocyst complex (Hase et al., 2009).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb4",
+  "question": "In the review of Aβ-induced actin and cofilin regulation in Alzheimer's disease and tunneling nanotube formation, which conserved cofilin phosphatase isoform escapes 14-3-3ζ mediated inhibition after Aβ-induced activation?",
+  "document": "PMC9500529",
+  "evidence": "Slingshot1 (SSH-1) is one of the conserved isoform of cofilin phosphatase, and Aβ induced activation escapes 14-3-3ζ mediated inhibition of SSH-1, which dephosphorylates cofilin.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb5",
+  "question": "In the Alzheimer's disease review on actin cytoskeleton pathways in the biogenesis of exosomes and tunneling nanotubes, which two small GTPases coordinate exosome biogenesis and its sequential regulation?",
+  "document": "PMC9500529",
+  "evidence": "This coordination is achieved with the help of two small GTPases RhoA and Cdc42 (Chi et al., 2013).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb6",
+  "question": "According to the review of Aβ membrane interaction and cell-to-cell spread in Alzheimer's disease, is Aβ internalization in primary neurons dependent on dynamin and on clathrin?",
+  "document": "PMC9500529",
+  "evidence": "In primary neurons Aβ internalization takes place by a sphingolipid and cholesterol sensitive lipid rafts mediated dynamin dependent but clathrin independent pathway (Saavedra et al., 2007; Marshall et al., 2020).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb7",
+  "question": "According to the review of exosome- and tunneling-nanotube-mediated spread of Alzheimer's disease pathology, in which decade were exosomes identified in the extracellular space as a subtype of extracellular vesicles?",
+  "document": "PMC9500529",
+  "evidence": "In 1980s, exosomes were identified in the extracellular space as one of the subtypes of extracellular vesicles (EVs) (Johnstone et al., 1987).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb8",
+  "question": "In the systematic review and meta-analysis of brucellosis prevalence in livestock of African and Asian continents, how many of the 80 included articles came from the African continent?",
+  "document": "PMC9500530",
+  "evidence": "A full article review was independently conducted by two authors on the remaining 180 articles for assessment of the quality of studies using Aiken's Index for an agreement finally, we have considered a total of 80 articles, wherein 28 articles were from seven countries of the African continent and 52 articles from nine countries of the Asian continent, of which 29 articles were from India and included for conducting meta-analysis.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb9",
+  "question": "In the meta-analysis of brucellosis prevalence in African and Asian livestock, how many samples were tested in the African continent subgroup?",
+  "document": "PMC9500530",
+  "evidence": "Sub-group analysis revealed that the African continent showed a prevalence of 8% (95% CI: 7–10%, I2 = 96%, τ2 = 0.0104, p < 0.001) from the 58,509 tested samples (Table 3a).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb10",
+  "question": "In the brucellosis livestock prevalence meta-analysis covering Asia and Africa, how many animals in total were tested in the Indian studies, and what was the pooled prevalence of brucellosis in Indian livestock?",
+  "document": "PMC9500530",
+  "evidence": "Using the Random Effects model, the pooled prevalence of brucellosis in livestock of India was estimated to be 12% (95% CI: 10%−12%, I2=97%, τ2 = 0.0265, p < 0.001) from the overall 68,978 animals tested (Supplementary Figure S5).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb11",
+  "question": "In the region-wise analysis of brucellosis prevalence in Indian livestock (from the Africa/Asia brucellosis meta-analysis), what was the pooled prevalence in the Central region of India?",
+  "document": "PMC9500530",
+  "evidence": "Prevalence of the disease was found to be highest in the Central and Western regions with 19% (95% CI: 11%−28%, I2= 96%, τ2 = 0.0409, p < 0.001) and 15% (95% CI: 12%−19%, I2= 97%, τ2 = 0.0178, p < 0.001), respectively.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb12",
+  "question": "In the meta-analysis of brucellosis prevalence in African and Asian livestock, what prevalence and 95% confidence interval were found for samples confirmed by PCR?",
+  "document": "PMC9500530",
+  "evidence": "Stratification based on confirmatory test revealed that samples tested by PCR and CFT showed the highest prevalence of 11% (95% CI: 2%−26%) and 10% (95% CI: 8%−11%), respectively (Table 3b).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb13",
+  "question": "In the systematic review of brucellosis prevalence in cattle, buffalo, sheep and goats in Africa and Asia, which two software tools were used for the systematic review?",
+  "document": "PMC9500530",
+  "evidence": "Both, Zotero 5.0 and Rayyan QCRI (the Systematic Reviews web app) were used for systematic review.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb14",
+  "question": "In the brucellosis livestock prevalence meta-analysis for Africa and Asia, what were Kendall's tau and the Egger's test z value when testing funnel plot asymmetry for publication bias?",
+  "document": "PMC9500530",
+  "evidence": "Further, funnel plot for asymmetry was assessed with significance testing by rank correlation test by Kendall's Tau (Kendall's tau = 0.2090, p < 0.0001) and Egger's test (z = 12.32, p < 0.010) indicating the presence of asymmetry due to publication bias which may be attributed to the specific type of heterogeneity leading to smaller studies showing effects that differ significantly from larger studies.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb15",
+  "question": "In the literature search for the meta-analysis of brucellosis prevalence in African and Asian livestock, how many articles were retrieved from Google Scholar?",
+  "document": "PMC9500530",
+  "evidence": "The databases like PubMed (268 articles), Google Scholar (392 articles), Science Direct (52 articles), Scopus (95 articles), and Consortium for e-Resources in Agriculture (CeRA, India; 48 articles) were used to comprehensively capture articles published both nationally and internationally.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb16",
+  "question": "In the meta-regression of brucellosis prevalence in African and Asian livestock, what R2 value (proportion of heterogeneity explained) was found for the diagnostic test variable?",
+  "document": "PMC9500530",
+  "evidence": "R2 was found to be highest among variables such as region (17.76%), the test used in diagnosis (8.78%), and species (2.26%).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb17",
+  "question": "In the 16S rRNA study of gut microbiota dysbiosis in diarrheic adult yaks, what was the Shannon index of the diarrheic (case) group?",
+  "document": "PMC9500532",
+  "evidence": "From the point of view of microflora abundance, the Shannon and Simpson indices were 6.81 and 0.94, and 7.67 and 0.98 for the case and control groups, respectively, and revealed that the case group had significantly lower gut microbial abundance (p < 0.05; Figures 1A,B).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb18",
+  "question": "In the 16S rRNA gut microbiota study comparing diarrheic and healthy adult yaks, what was the Chao1 index of the healthy control group?",
+  "document": "PMC9500532",
+  "evidence": "In terms of flora diversity, the Chao1 index and observed features were 780.92 and 689.47, and 864.65 and 810.13 for the case and control groups, respectively, revealing significantly lower indices of the case group when compared to the control group (p < 0.01; Figures 1C,D).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb19",
+  "question": "In the gut microbiota study of diarrheic adult yaks, which genus was the most abundant in the diarrheic case group and what was its relative abundance?",
+  "document": "PMC9500532",
+  "evidence": "Especially, an obvious difference in predominant bacterial genera was observed in the case group, in which, Escherichia-Shigella (15.08%), Rikenellaceae_RC9_gut_group (13.34%), and Alistipes (7.56%) were the most abundant taxonomy (Figure 3C).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb20",
+  "question": "Which primer pair was used to amplify the V3–V4 region of the 16S rRNA gene in the study of gut microbiota in diarrheic adult yaks?",
+  "document": "PMC9500532",
+  "evidence": "The V3–V4 regions of 16S rRNA genes were amplified using a specific primer (338F: 5′-ACTCCTACGGGAGGCAGCA-3′ and 806R:5′-GGACTACHVGGGTWTCTAAT-3′) with a barcode.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb21",
+  "question": "In the 16S rRNA sequencing study of diarrheic and healthy adult yaks, what was the average number of high-quality reads per sample after quality control, and what was the range across samples?",
+  "document": "PMC9500532",
+  "evidence": "After quality control processing and eliminating the unqualified data, a total of 2,363,058 high-quality reads were obtained from all the samples, with an average of 78,769 reads per sample (ranging: 78,301–79,218).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb22",
+  "question": "In the 16S rRNA gut microbiota study of diarrheic adult yaks, to how many genera were more than 80% of the constructed OTUs taxonomically assigned?",
+  "document": "PMC9500532",
+  "evidence": "According to DEBLUR program, a total of 3,904 OTUs were identified based on clustering at the single-nucleotide level, and these OTUs were assigned to 12 bacterial phyla, and more than 80% of the constructed OTUs were taxonomically assigned to 198 genera.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb23",
+  "question": "In which prefecture, and at approximately what altitude above sea level, were the adult domestic yaks sampled for the 16S rRNA study of diarrheic yak gut microbiota?",
+  "document": "PMC9500532",
+  "evidence": "The experimental animals for this study were taken from adult domestic yaks (2–3 years old) in the Ganzi Tibetan Autonomous Prefecture, located in western Sichuan Province, China (approximately 3,700 m above sea level).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb24",
+  "question": "In the LEfSe analysis of gut microbiota in diarrheic versus healthy adult yaks, how many bacterial taxa were found abundant in the diarrheic case group?",
+  "document": "PMC9500532",
+  "evidence": "As shown in Figure 4, a total of 16 and 9 bacterial taxa are abundant in the control and case groups, respectively.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb25",
+  "question": "In the chronic polymethylpentene (PMP) cranial window protocol for longitudinal multimodal imaging of the whole mouse cortex, how thick was the PMP sheet that replaced the glass coverslip?",
+  "document": "PMC9500537",
+  "evidence": "Because glass is not US-compatible, we replaced the conventional glass coverslip with a transparent PMP (or TPX®) sheet (90 to 100 μm thick).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb26",
+  "question": "In the whole-mouse-cortex PMP cranial window imaging study, at what doses were ketamine and medetomidine given to anesthetize mice during imaging sessions?",
+  "document": "PMC9500537",
+  "evidence": "During imaging sessions, mice were either anesthetized with a mixture of ketamine and medetomidine (100 and 0.5 mg/kg, respectively, intraperitoneal (i.p.)) or sedated with a continuous perfusion of dexmedetomidine (induction with 3% isoflurane and decreased by 0.5% every 5 min down to 0% within 30 min, bolus of dexmedetomidine 0.025 mg/kg subcutaneous (s.c.) at the beginning, and s.c. perfusion of 0.1 mg/kg/h dexmedetomidine during the entire session).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb27",
+  "question": "In the multimodal cranial window study of the whole mouse cortex, how many elements and what central frequency did the linear probe used for functional ultrasound (fUS) imaging have?",
+  "document": "PMC9500537",
+  "evidence": "fUS imaging was performed using an ultrasound scanner (Iconeus One, Iconeus, Paris, France) with a linear ultrasound probe (128 elements, 15 MHz central frequency, Vermon, Tours, France) placed 2 mm above the cranial window.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb28",
+  "question": "What magnetic field strength, and which manufacturer's scanner, was used for the BOLD fMRI acquisitions in the whole-mouse-cortex polymethylpentene cranial window study?",
+  "document": "PMC9500537",
+  "evidence": "The MR acquisitions were performed on a horizontal 17.2 T small animal MRI scanner (Biospec, Bruker Biospin, Etlingen, Germany) using a volume coil for mouse brain imaging (Rapid Biomedical, Rimpar, Germany).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb29",
+  "question": "In the whole-mouse-cortex PMP cranial window study, what was the optical transmittance of the 80 μm PMP window and over what wavelength range?",
+  "document": "PMC9500537",
+  "evidence": "Note that the optical transmittance of the PMP window (80 μm) was >90% from 800 to 1200 nm.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb30",
+  "question": "In the mouse whole-cortex PMP cranial window study, after how long did the PMP-induced microglial activation in the covered cortex disappear?",
+  "document": "PMC9500537",
+  "evidence": "The craniotomy with PMP-induced microglial activation only in the cortex side covered with the PMP window, an effect that disappeared after 4 weeks, demonstrating that as with glass, brain inflammation fades away with time.",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb31",
+  "question": "In the head bar surgery protocol for the mouse whole-cortex PMP cranial window, what dose of buprenorphine was injected 2 h before surgery?",
+  "document": "PMC9500537",
+  "evidence": "The mouse was injected with dexamethasone (6 mg/kg, s.c.) and buprenorphine (0.3 mg/kg s.c.) 2 h before surgery and then anesthetized with isoflurane (3% induction and 1.5% maintenance).",
+  "kind": "specific-v2"
+ },
+ {
+  "id": "v2:bb34",
+  "question": "Which version of R was used for the statistical analysis?",
+  "document": "PMC9500530",
+  "evidence": "All quantitative analyses were performed in R Open-source scripting software (version 4.0.2, R Foundation for Statistical Computing, Vienna, Austria).",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:bb35",
+  "question": "What was the sample size?",
+  "document": "PMC9500530",
+  "evidence": "The modeling through meta-analysis of 80 studies indicated the significant presence of heterogeneity leading to further analysis by meta-regression for identifying the statistically significant contributing factors.",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:bb36",
+  "question": "How old were the animals used in the study?",
+  "document": "PMC9500532",
+  "evidence": "The experimental animals for this study were taken from adult domestic yaks (2–3 years old) in the Ganzi Tibetan Autonomous Prefecture, located in western Sichuan Province, China (approximately 3,700 m above sea level).",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "v2:bb37",
+  "question": "Which organization funded the research?",
+  "document": "PMC9500529",
+  "evidence": "We thank the Intramural fund of Manipal Academy of Higher Education, Manipal, India, the Indian Council of Medical Research of India (#5/4-5/Ad hoc/Neuro/216/2020-NCD-I), and the Science and Engineering Research Board of India for the SERB-SRG (#SRG/2021/001315).",
+  "kind": "ambiguous-v2"
+ },
+ {
+  "id": "acc:a1",
+  "question": "How many patients with relapsing-remitting MS and how many healthy cases took part in the EEG study?",
+  "document": "PMC9500502.1",
+  "evidence": "For this study, 20 patients with MS and 18 healthy cases were selected.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:a2",
+  "question": "What lower cutoff frequency and what filter order were used in the high-pass FIR filter?",
+  "document": "PMC9500502.1",
+  "evidence": "Frequencies lower than 0.5 Hz were removed using a high-pass FIR filter with an order of 826.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:a3",
+  "question": "On how many expert-rated components does the MARA algorithm learn?",
+  "document": "PMC9500502.1",
+  "evidence": "learns from expert ratings of 1,290 components",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:a4",
+  "question": "Was there a difference between the two groups in the average activity of the independent components over the whole frequency range?",
+  "document": "PMC9500502.1",
+  "evidence": "no meaningful difference between the average activity of ICs for the entire frequency range was revealed between the two groups",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:b1",
+  "question": "How many people were notified with MDR or rifampicin mono-resistant TB in 2019?",
+  "document": "PMC9500503.1",
+  "evidence": "206,030 people notified with multidrug-resistant or rifampicin mono-resistant TB (MDR/RMR-TB) in 2019",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:b2",
+  "question": "What caused the large number of screen failures?",
+  "document": "PMC9500503.1",
+  "evidence": "The large number of screen failures was due to negative culture results (n=21)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:b3",
+  "question": "What proportion of the cohort's treatment regimens contained bedaquiline and linezolid?",
+  "document": "PMC9500503.1",
+  "evidence": "The treatment regimen for 81% of the patients in our cohort contained bedaquiline and linezolid.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:b4",
+  "question": "Did MGIT time to positivity differ between the RMR, MDR and XDR groups?",
+  "document": "PMC9500503.1",
+  "evidence": "There was no difference in MGIT time to positivity or CFU between the RMR, MDR, and XDR groups",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:c1",
+  "question": "Which country had the highest frequency of publications on subjective well-being of older adults, and how many?",
+  "document": "PMC9500504.1",
+  "evidence": "The United States had the highest frequency of occurrence (71)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:c2",
+  "question": "What value of betweenness centrality is considered high?",
+  "document": "PMC9500504.1",
+  "evidence": "A betweenness centrality ≥ 0.1 is considered to indicate high betweenness centrality.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:c3",
+  "question": "Which paper was the most cited?",
+  "document": "PMC9500504.1",
+  "evidence": "George (2010) was the most cited paper",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:c4",
+  "question": "How many publications did China and Germany have?",
+  "document": "PMC9500504.1",
+  "evidence": "followed by China and Germany, with 51 and 46 publications, respectively",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:d1",
+  "question": "How many men and how many women were in the stellate ganglion study?",
+  "document": "PMC9500505.1",
+  "evidence": "There were 10 men and 40 women, with an average age of 27.22",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:d2",
+  "question": "In what proportion of subjects was the right and the left stellate ganglion identified by ultrasound?",
+  "document": "PMC9500505.1",
+  "evidence": "The right SG was identified in 66% (33/50), and the left SG was identified in 92% (46/50).",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:d3",
+  "question": "Which statistical test evaluated differences in position between the right and left sides?",
+  "document": "PMC9500505.1",
+  "evidence": "The χ2-test was applied to evaluate differences in the position between the right and left sides.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:d4",
+  "question": "How many stellate ganglia had their superior poles behind the C7 transverse process level?",
+  "document": "PMC9500505.1",
+  "evidence": "The superior poles of 29 (37%) SGs were located behind the C7 transverse process level.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:e1",
+  "question": "On average, how long did participants take to answer the online form?",
+  "document": "PMC9500506.1",
+  "evidence": "on average people responded in 15 min",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:e2",
+  "question": "Which programming language was used for the statistical analyses?",
+  "document": "PMC9500506.1",
+  "evidence": "Statistical analyses were performed using the R programming language",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:e3",
+  "question": "How is fear of loneliness defined?",
+  "document": "PMC9500506.1",
+  "evidence": "Fear of loneliness can be defined as worry responses and avoidance behavior to the experience of being alone",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:e4",
+  "question": "Why were symptoms of loneliness fear not relevant in the network, according to the authors?",
+  "document": "PMC9500506.1",
+  "evidence": "Symptoms of loneliness fear were not relevant in the network possibly because, during the lockdown, people were with their families",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:f1",
+  "question": "For how many weeks were the plants cultivated?",
+  "document": "PMC9500508.1",
+  "evidence": "Plants were cultivated for 4 weeks at 70% WHC",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:f2",
+  "question": "How many bacterial and fungal reads were recovered from the rhizosphere samples?",
+  "document": "PMC9500508.1",
+  "evidence": "A total of 606,069 16S bacterial and 557,603 ITS fungal high-quality reads were recovered from the 12 rhizosphere samples",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:f3",
+  "question": "Into how many bacterial and fungal amplicon sequence variants did the reads cluster?",
+  "document": "PMC9500508.1",
+  "evidence": "which clustered into 1,914 bacterial and 518 fungal amplicon sequence variants (ASVs)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:f4",
+  "question": "At what wavelength was the absorbance measured spectrophotometrically?",
+  "document": "PMC9500508.1",
+  "evidence": "The absorbance was measured spectrophotometrically at 390 nm",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:g1",
+  "question": "What were the median numbers of pre-pandemic and early-pandemic days?",
+  "document": "PMC9500509.1",
+  "evidence": "The median and 95% Prediction Interval (PI) of the pre- and early pandemic days were 342 (25, 912) and 162 (118, 223), respectively.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:g2",
+  "question": "What was found about the number of females in the second cluster when the clustering was cut to three clusters?",
+  "document": "PMC9500509.1",
+  "evidence": "consisted of fewer females (p-val < 0.001)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:g3",
+  "question": "What was pre-pandemic exercise associated with?",
+  "document": "PMC9500509.1",
+  "evidence": "Pre-pandemic exercise was associated with increased diversity",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:g4",
+  "question": "Which analysis identified the taxonomic members that differentiate a cluster from other clusters?",
+  "document": "PMC9500509.1",
+  "evidence": "identified with an R2 ratio analyses",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:h1",
+  "question": "What proportion of the participants were female?",
+  "document": "PMC9500511.1",
+  "evidence": "Most participants were aged < 40 years (66.9%) and female (96.1%).",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:h2",
+  "question": "What was the most frequently performed care practice in the intervention subscale and how often?",
+  "document": "PMC9500511.1",
+  "evidence": "The most frequently performed care practices were discussing and managing patient pain (75.7%)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:h3",
+  "question": "How often was discussing and managing fertility issues delivered?",
+  "document": "PMC9500511.1",
+  "evidence": "discussing and managing fertility issues (3.9%)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:h4",
+  "question": "On what scale were confidence levels rated?",
+  "document": "PMC9500511.1",
+  "evidence": "Confidence levels were rated on a numeric analog scale from 0 (cannot do at all) to 10 (highly certain can do).",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:i1",
+  "question": "How many questionnaires were collected and how many were excluded as invalid?",
+  "document": "PMC9500512.1",
+  "evidence": "After collecting 239 questionnaires, 47 were invalid and excluded",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:i2",
+  "question": "How many symptoms does the core symptom severity domain have?",
+  "document": "PMC9500512.1",
+  "evidence": "has 13 symptoms",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:i3",
+  "question": "Which software was used for structural equation modeling?",
+  "document": "PMC9500512.1",
+  "evidence": "using IBM SPSS AMOS 22.0",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:i4",
+  "question": "What proportion of the participants were Han Chinese?",
+  "document": "PMC9500512.1",
+  "evidence": "Ninety-nine percent of the participants were Han Chinese",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:j1",
+  "question": "Which stage of cancer did eligible patients have?",
+  "document": "PMC9500513.1",
+  "evidence": "had a confirmed diagnosis of stage III or IV cancer",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:j2",
+  "question": "How many items does the Wang scale have?",
+  "document": "PMC9500513.1",
+  "evidence": "Wang has 28 items",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:j3",
+  "question": "What was the internal consistency reliability of the original MiLS?",
+  "document": "PMC9500513.1",
+  "evidence": "The internal consistency reliability of the original MiLS was 0.725.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:j4",
+  "question": "What range does the total score run over?",
+  "document": "PMC9500513.1",
+  "evidence": "The total score ranges from 0 (death) to 100 (normal activity, no evidence of disease).",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:k1",
+  "question": "How many studies were identified in the database search?",
+  "document": "PMC9500514.1",
+  "evidence": "We identified 439 studies from our search of the above-mentioned databases.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:k2",
+  "question": "How many research papers were extracted after duplicates were removed?",
+  "document": "PMC9500514.1",
+  "evidence": "Duplicates were removed, and 194 research papers were extracted.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:k3",
+  "question": "Which languages were included in the review?",
+  "document": "PMC9500514.1",
+  "evidence": "Research papers published included those in English and Korean",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:k4",
+  "question": "Among patients who did not know their bone density status, what share were in the osteopenic range?",
+  "document": "PMC9500514.1",
+  "evidence": "the majority were in the osteopenic (37.1%) or osteoporotic range (24.1%)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:l1",
+  "question": "How many communities and hospitals does the health system serve?",
+  "document": "PMC9500515.1",
+  "evidence": "serves 44 communities with 16 hospitals and 46 clinics",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:l2",
+  "question": "On what date did the project officially begin?",
+  "document": "PMC9500515.1",
+  "evidence": "The project officially began June 30, 2021",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:l3",
+  "question": "What share of patients were White?",
+  "document": "PMC9500515.1",
+  "evidence": "Most patients were White (95.4%)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:l4",
+  "question": "What population does each of the communities approximately have?",
+  "document": "PMC9500515.1",
+  "evidence": "These communities each have an approximate population of 3000 or less.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:m1",
+  "question": "What was the participation rate in KNHANES VII?",
+  "document": "PMC9500516.1",
+  "evidence": "The participation rate was 78.3% in KNHANES VI, 76.6% in KNHANES VII, and 71.1% in KNHANES VIII.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:m2",
+  "question": "Which group had the lowest treatment rate for diabetes, and what was the rate?",
+  "document": "PMC9500516.1",
+  "evidence": "group 2 had the lowest treatment rate (53.1%",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:m3",
+  "question": "How many levels was household income categorized into?",
+  "document": "PMC9500516.1",
+  "evidence": "It was categorized into 4 levels: highest, upper-middle, lower-middle, and lowest",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:m4",
+  "question": "What survey years did KNHANES VI cover?",
+  "document": "PMC9500516.1",
+  "evidence": "Data from the KNHANES VI (2013–2015), VII (2016–2018), and VIII (2019)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:n1",
+  "question": "How many titles and abstracts were reviewed after duplicates were removed?",
+  "document": "PMC9500517.1",
+  "evidence": "After removing duplicates, we reviewed 2351 titles and abstracts.",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:n2",
+  "question": "What range was the average age of the study population in?",
+  "document": "PMC9500517.1",
+  "evidence": "The average age of the study population ranged from 55 to 80 years",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:n3",
+  "question": "What NOS score is regarded as low risk of bias?",
+  "document": "PMC9500517.1",
+  "evidence": "A cohort study with a NOS score of ≥ 7 is regarded as having low risk of bias",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:n4",
+  "question": "When was the random-effects model used?",
+  "document": "PMC9500517.1",
+  "evidence": "The random-effects model was used if the heterogeneity was significant (I2 > 50% or P < 0.10).",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:o1",
+  "question": "Why are M2 macrophages more sensitive to ferroptosis?",
+  "document": "PMC9500500.1",
+  "evidence": "The lower iNOS content makes M2 macrophages produce less NO free radicals",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:o2",
+  "question": "What are the two phenotypes of neutrophils in the tumor microenvironment?",
+  "document": "PMC9500500.1",
+  "evidence": "tumor-fighting effector cells (N1) and tumor-promoting effector cells (N2)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:o3",
+  "question": "What did CAF-derived exosomal miR-522 promote in gastric cancer?",
+  "document": "PMC9500500.1",
+  "evidence": "CAF-derived exosomal miR-522 not only inhibited ferroptosis but also promoted acquired cisplatin and paclitaxel resistance in gastric cancer",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:o4",
+  "question": "Through which chemokine do ferroptotic cells induce aggregation and chemotaxis of macrophages?",
+  "document": "PMC9500500.1",
+  "evidence": "induce aggregation and chemotaxis of macrophages through CCL2",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:p1",
+  "question": "What support values did the monophyletic clade of the three Fasciola species receive?",
+  "document": "PMC9500510.1",
+  "evidence": "The ML topology obtained shows a monophyletic clade for the three Fasciola species with the highest supports (100/100 in ML/NJ).",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "acc:p2",
+  "question": "Which animals secondarily participate in the transmission and spread of fascioliasis?",
+  "document": "PMC9500510.1",
+  "evidence": "equids and Old World camelids also participate in the transmission and spread of this disease",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q01",
+  "question": "How many patients treated with immune checkpoint inhibitors could be assessed for clinical outcome in the molecular tumor board study?",
+  "document": "PMC9500013.1",
+  "evidence": "80 individuals were treated with immune checkpoint inhibitors and assessable for therapeutic clinical outcome",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q02",
+  "question": "What was the most common cancer type among the immunotherapy patients?",
+  "document": "PMC9500013.1",
+  "evidence": "The most common diagnosis was gastroesophageal cancer (15% [12/80])",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q03",
+  "question": "How many carbon fiber pedicle screws were placed in the spinal oncology study, and in how many patients?",
+  "document": "PMC9500029.1",
+  "evidence": "243 navigated CFRP pedicle screws were implanted and assessed with iCT (93), rCBCT (99), or CBCT (51) imaging in 33 patients",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q04",
+  "question": "Why did the authors choose to study the calcium channel Cav2.2 in breast cancer?",
+  "document": "PMC9500045.1",
+  "evidence": "we focused on the calcium channel Cav2.2 because (1) very little is known about its functions in cancer development",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q05",
+  "question": "How many participants were measured with ultrasound for subcutaneous fat?",
+  "document": "PMC9500055.1",
+  "evidence": "We evaluated 53 participants for caliper and 54 for US measurements",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q06",
+  "question": "What fraction of CD19 transcripts retained intron 2 before CAR T-cell therapy and after relapse?",
+  "document": "PMC9500061.1",
+  "evidence": "the average frequency of intron 2 retention across patients is unexpectedly high (63%) before therapy and significantly increases to 82% after relapse",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q07",
+  "question": "How many papers on Nepalese ethnobotany contain ethnoveterinary knowledge?",
+  "document": "PMC9500146.1",
+  "evidence": "104 papers have contributed to the wealth of ethnoveterinary knowledge",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q08",
+  "question": "How many adults were in the Brazilian cohort used to define normal insulin ranges?",
+  "document": "PMC9500149.1",
+  "evidence": "The cohort of 1,015 adult study participants (751 men, 264 women)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q09",
+  "question": "What was the mean age at menopause among the Chinese postmenopausal women studied?",
+  "document": "PMC9500155.1",
+  "evidence": "the mean age at menarche and menopause, and reproductive lifespan were 15.9 (2.0), 48.7 (3.5), and 32.9 (3.9) years",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q10",
+  "question": "How many thymoma patients were in the final analysis of advanced infiltrative tumours?",
+  "document": "PMC9500164.1",
+  "evidence": "a total of 13 patients had clinical stage III or IVa thymoma and underwent open surgery and were included in the final analysis",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q11",
+  "question": "What was the mean ankle-brachial index of the right limbs in the peripheral artery disease study?",
+  "document": "PMC9500167.1",
+  "evidence": "The mean AHA-ABI was 0.88+/−0.30 for the right limbs",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q12",
+  "question": "How many older primary care adults in Wuhan completed the suicidal ideation survey?",
+  "document": "PMC9500179.1",
+  "evidence": "791 older primary care adults were invited to join the study and 769 completed the survey questionnaire",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q13",
+  "question": "What share of preterm infants with bronchopulmonary dysplasia went home on supplemental oxygen?",
+  "document": "PMC9500185.1",
+  "evidence": "29 (35.8%) infants went home with supplemental oxygen",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q14",
+  "question": "How many adolescents received electroconvulsive therapy at the Nanjing hospital?",
+  "document": "PMC9500191.1",
+  "evidence": "A total of 410 adolescents received ECT for mental disorders",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q15",
+  "question": "How many patients with skull base chordoma were included in the analysis after exclusions?",
+  "document": "PMC9500194.1",
+  "evidence": "a total of 310 patients were included in the statistical analysis",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q16",
+  "question": "How many records of Chinese children were used for the trend analysis of pulse pressure?",
+  "document": "PMC9500211.1",
+  "evidence": "a total of 15,022 records of children and adolescents",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q17",
+  "question": "How was nitrogen introduced into copper oxide to make the electrocatalyst?",
+  "document": "PMC9500010.1",
+  "evidence": "N-doped CuO was prepared by an acetamidine hydrochloride-assisted (C2H6N2·HCl) oxidation etching strategy",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q18",
+  "question": "What range of aspect ratios did the silica dumbbell colloids have?",
+  "document": "PMC9500018.1",
+  "evidence": "The silica DBCs with controlled RD (1.06–1.77), RL (0.08–1.81), and L/De (1.55–9.93",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q19",
+  "question": "Which plant species were previously reported to be harmed by statins?",
+  "document": "PMC9500038.1",
+  "evidence": "Previous studies have shown several statins to exhibit herbicidal activity against several plant species including Lemna gibba, Raphanus sativus, Scoparia dulcis and A. thaliana",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q20",
+  "question": "How was iron incorporated into the zinc chromite spinel catalyst?",
+  "document": "PMC9500042.1",
+  "evidence": "ZnCr2O4 spinel with increasing amounts of Fe (denoted as X% Fe-Zn/Cr where X refers to the weight percentage of Fe) were prepared",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q21",
+  "question": "Which polymer was the p-type component of the ambipolar transistor blend?",
+  "document": "PMC9500051.1",
+  "evidence": "Our selected p-type component is the poly(",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q22",
+  "question": "At which dilutions were titanium particle extracts cytotoxic to the cells?",
+  "document": "PMC9500064.1",
+  "evidence": "cells cultured with the undiluted extracts of Ti6Al4V and Ti particles and their 1:2 dilution were cytotoxic at 24 and 48 h",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q23",
+  "question": "Which donors were compared to test the effect of the prion protein mutation on heart cells?",
+  "document": "PMC9500067.1",
+  "evidence": "iPSCs from an asymptomatic E200K carrier donor (labelled E200K) and three control donors",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q24",
+  "question": "What happened to the inflow of trips between ZIP codes after the pandemic restrictions started?",
+  "document": "PMC9500070.1",
+  "evidence": "In-degree values dropped after March 16th",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q25",
+  "question": "What kind of inhibitor is BAPN and which enzymes does it block?",
+  "document": "PMC9500072.1",
+  "evidence": "BAPN has long been recognized as an irreversible, mechanism-based small molecule inhibitor of all lysyl oxidases",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q26",
+  "question": "What happens to SIRT1 in mesenchymal stem cells as they become senescent?",
+  "document": "PMC9500079.1",
+  "evidence": "SIRT1 is downregulated in hMSCs upon senescence caused by increasing passage number",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q27",
+  "question": "What percentage of trials were omitted in the action-contingent circle flash block?",
+  "document": "PMC9500020.1",
+  "evidence": "We omitted 1.2% of the trials in the action-contingent circle flash block",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q28",
+  "question": "How many epicardial adipose tissue samples from diabetic patients were analysed?",
+  "document": "PMC9500152.1",
+  "evidence": "9 EAT samples of diabetic patients and 10 samples of non-diabetic patients",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q29",
+  "question": "How well did the intact model recognise handwritten digit images in the catastrophic interference test?",
+  "document": "PMC9500484.1",
+  "evidence": "the model has a high recognition rate with the MNIST images, in particular between 80 and 90%",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q30",
+  "question": "What proportion of respondents in the COVID-19 preventive behaviour survey were female?",
+  "document": "PMC9500200.1",
+  "evidence": "The majority of the respondents were females, at 69.5% of the total respondents",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q31",
+  "question": "Which frequency were the relative permittivity and permeability of the ferrite composites measured at?",
+  "document": "PMC9500025.1",
+  "evidence": "at 20 MHz as a function of the average NiZn ferrite particle size",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "dev:q32",
+  "question": "How did students rate the effect of service-learning on their professional development?",
+  "document": "PMC9500161.1",
+  "evidence": "each indicate a favorable impact of service-learning on students' professional development",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h01",
+  "question": "How many patients' tissue samples were available for Nectin-4 staining in the papillary renal cell carcinoma study?",
+  "document": "PMC9500133.1",
+  "evidence": "Tissue samples from a total of 297 patients were available for Nectin-4 staining",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h02",
+  "question": "What share of type 1 papillary renal cell carcinoma specimens stained strongly or moderately for Nectin-4?",
+  "document": "PMC9500133.1",
+  "evidence": "Nectin-4 staining was strong or moderate positive in 92 (48.4%) of type 1 pRCC specimens",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h03",
+  "question": "Which antibody and dilution were used for the Nectin-4 immunohistochemistry?",
+  "document": "PMC9500133.1",
+  "evidence": "Anti-Nectin-4 antibody, abcam, ab192033, dilution 1:100",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h04",
+  "question": "Which drug that targets Nectin-4 has reached the clinic?",
+  "document": "PMC9500133.1",
+  "evidence": "approval of enfortumab vedotin-ejf (EV)",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h05",
+  "question": "How many stakeholders were interviewed about PROMs and what were their roles?",
+  "document": "PMC9500124.1",
+  "evidence": "fourteen stakeholders were interviewed including 6 hospital consultants, 5 hospital managers",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h06",
+  "question": "What participation level for pre-operative PROMs in orthopaedic surgery did one hospital aim for?",
+  "document": "PMC9500124.1",
+  "evidence": "they were aiming to achieve 90% participation for pre-operative PROMs in orthopaedic surgery",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h07",
+  "question": "Which software was used to analyse the interview notes?",
+  "document": "PMC9500124.1",
+  "evidence": "NVivo v 1.51",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h08",
+  "question": "In how many hospitals were the researchers directed to the chair of the Medical Advisory Committee?",
+  "document": "PMC9500124.1",
+  "evidence": "chair of the Medical Advisory Committee (MAC) in 75% (n = 6) of hospitals",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h09",
+  "question": "How many children with late-onset microcephaly had a brain MRI, and how many of those showed ventriculomegaly?",
+  "document": "PMC9500100.1",
+  "evidence": "Ten children (43.5%) underwent brain MRIs, and 8 (80.0%) presented with ventriculomegaly",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h10",
+  "question": "Which reference standards were used to classify birth weight against gestational age in the Zika cohort?",
+  "document": "PMC9500100.1",
+  "evidence": "using the INTERGROWTH-21st standards",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h11",
+  "question": "Which calculator produced the z-scores for head circumference, weight, length and BMI?",
+  "document": "PMC9500100.1",
+  "evidence": "WHO anthropometric calculator, the WHO Anthro 3.2.2",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h12",
+  "question": "Why could a vertically standing 6-ring cluster be a problem for growing graphene on silicon?",
+  "document": "PMC9500104.1",
+  "evidence": "6-ring standing vertically from the surface can impede the growth of flat graphene",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h13",
+  "question": "At what height above the surface were the carbon clusters placed at the start of the simulation?",
+  "document": "PMC9500104.1",
+  "evidence": "with the distance of 3 Å from on the surface as an initial condition",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h14",
+  "question": "How rough was the film surface prepared in carbon dioxide, and was that good enough for graphene?",
+  "document": "PMC9500104.1",
+  "evidence": "the roughness of 5 nm was still rough for graphene growth",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h15",
+  "question": "What did the scoping review conclude about fatigue and pain as signs that a palliative cancer patient is getting worse?",
+  "document": "PMC9500127.1",
+  "evidence": "fatigue (p < 0.001) and pain (p < 0.001) are indicators of disease progression",
+  "kind": "specific-dev"
+ },
+ {
+  "id": "held:h16",
+  "question": "What fraction of hospital consultants knew their hospital's PROMs response rates?",
+  "document": "PMC9500124.1",
+  "evidence": "only 33% of hospital consultants (n = 2) aware of the response rates",
+  "kind": "specific-dev"
+ }
+]

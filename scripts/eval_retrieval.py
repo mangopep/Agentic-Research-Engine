@@ -223,6 +223,7 @@ async def evaluate(
     latencies: list[float] = []
     missed: list[str] = []
     details: list[dict[str, Any]] = []
+    per_question: list[dict[str, Any]] = []
     for item in questions:
         started = time.monotonic()
         result = await retriever.retrieve(scope, item["question"], top_k=top_k, mode=mode, rerank=rerank)
@@ -232,6 +233,15 @@ async def evaluate(
         right_document = [h.passage.external_id == item["document"] for h in result.hits]
         by_kind[item.get("kind", "other")].append((relevant, right_document))
         by_kind["ALL"].append((relevant, right_document))
+        per_question.append(
+            {
+                "id": item["id"],
+                "kind": item.get("kind", "other"),
+                "gold_rank": next((i + 1 for i, r in enumerate(relevant) if r), None),
+                "papers": [h.passage.external_id for h in result.hits],
+                "scores": [round(float(h.score), 4) for h in result.hits],
+            }
+        )
         if not any(relevant):
             missed.append(item["id"])
             details.append(
@@ -258,6 +268,7 @@ async def evaluate(
         "latency_seconds": {"median": round(statistics.median(latencies), 3), "p95": round(ordered[int(0.95 * (len(ordered) - 1))], 3)},
         "not_found_in_top_k": missed,
         "misses": details,
+        "per_question": per_question,
     }  # fmt: skip
 
 
@@ -295,44 +306,57 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                 json.dumps([dict(r) for r in rows], indent=1, default=list)
             )
         questions = json.loads(Path(arguments.questions).read_text()) if arguments.questions else []
-        reranker: Any = None
-        reranker_facts: dict[str, Any] = {}
-        if arguments.cross_encoder:
-            before = rss_mib()
-            reranker = CrossEncoderReranker(arguments.cross_encoder, cache_dir=str(CACHE))
-            reranker_facts = {
-                "reranker": reranker.name,
-                "cold_start_seconds": reranker.load(),
-                "memory_mib_added_by_model": round(rss_mib() - before, 1),
-            }
+        rerankers: list[tuple[str, Any, dict[str, Any]]] = []
+        if arguments.cross_encoder:  # one or several, separated by commas: one corpus load for all of them
+            for name in arguments.cross_encoder.split(","):
+                before = rss_mib()
+                candidate = CrossEncoderReranker(name, cache_dir=str(CACHE))
+                facts = {
+                    "reranker": candidate.name,
+                    "cold_start_seconds": candidate.load(),
+                    "memory_mib_added_by_model": round(rss_mib() - before, 1),
+                }
+                rerankers.append((name, candidate, facts))
         elif arguments.rerank:
             chat_client = OllamaChat(OLLAMA)
-            reranker = OllamaReranker(chat_client, arguments.rerank_model)
-            reranker_facts = {"reranker": reranker.name + ":" + arguments.rerank_model}
-        retriever = Retriever(
-            reader,
-            PostgresPassageStore(database),
-            _QueryEmbedder(provider),
-            profiles={PRECISE: RerankProfile(reranker, arguments.rerank_pool, 900.0)} if reranker else {},
-            candidates=50,
-        )
+            chat_reranker = OllamaReranker(chat_client, arguments.rerank_model)
+            rerankers.append(
+                (
+                    arguments.rerank_model,
+                    chat_reranker,
+                    {"reranker": chat_reranker.name + ":" + arguments.rerank_model},
+                )
+            )
         scope = AccessScope(frozenset({collection}))
+
+        def retriever_with(reranker: Any) -> Retriever:
+            return Retriever(
+                reader,
+                PostgresPassageStore(database),
+                _QueryEmbedder(provider),
+                profiles={PRECISE: RerankProfile(reranker, arguments.rerank_pool, 900.0)} if reranker else {},
+                candidates=50,
+            )
+
         runs = []
         for mode in [SearchMode(m) for m in arguments.modes.split(",")]:
-            if questions:
-                if not (reranker and arguments.only_rerank):
-                    runs.append(
-                        await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=False)
+            if not questions:
+                continue
+            if not (rerankers and arguments.only_rerank):
+                runs.append(
+                    await evaluate(
+                        retriever_with(None), scope, questions, mode, arguments.top_k, rerank=False
                     )
-                if reranker:
-                    runs.append(
-                        await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=PRECISE)
-                    )
+                )
+            for name, reranker, facts in rerankers:
+                run_ = await evaluate(
+                    retriever_with(reranker), scope, questions, mode, arguments.top_k, rerank=PRECISE
+                )
+                runs.append({"reranker": name, **facts, **run_})
         return {
             "model": provider.model.identity,
             "corpus": {k: v for k, v in corpus.items() if k != "titles"},
             "rerank_pool": arguments.rerank_pool,
-            **reranker_facts,
             "runs": runs,
         }
     finally:
@@ -364,7 +388,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--rerank-pool", type=int, default=20, help="how many fused hits the reranker reads")
     parser.add_argument(
         "--cross-encoder",
-        help="rerank with this cross-encoder model (fastembed name) instead of the chat model",
+        help="rerank with this cross-encoder model (a fastembed name; several separated by commas) instead of the chat model",
     )
     parser.add_argument("--only-rerank", action="store_true", help="skip the runs without the reranker")
     parser.add_argument("--dump-chunks")
