@@ -191,6 +191,10 @@ services:
       RAG_S3_CAPACITY_URL: http://objectstore:9327/metrics
       RAG_S3_CA_FILE: /run/secrets/objectstore_ca
       RAG_S3_GROUP_KEYS_DIR: /run/groups
+      # Optional: also show model calls in a Langfuse you run (deploy/langfuse/compose.yaml); all three or none.
+      RAG_LANGFUSE_URL: ${RAG_LANGFUSE_URL:-}
+      RAG_LANGFUSE_PUBLIC_KEY: ${RAG_LANGFUSE_PUBLIC_KEY:-}
+      RAG_LANGFUSE_SECRET_KEY: ${RAG_LANGFUSE_SECRET_KEY:-}
       RAG_RERANK_CACHE_DIR: /models # the Quick reranker's model, fetched once on first start
       RAG_PRINCIPALS_FILE: /run/principals.json # named clients with roles; none by default (see docs/production/security.md)
     extra_hosts: ["host.docker.internal:host-gateway"]

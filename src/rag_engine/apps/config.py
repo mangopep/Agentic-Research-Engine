@@ -102,7 +102,9 @@ class Settings(BaseSettings):
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 
-    @field_validator("opensearch_url", "langfuse_url", mode="before")
+    @field_validator(
+        "opensearch_url", "langfuse_url", "langfuse_public_key", "langfuse_secret_key", mode="before"
+    )
     @classmethod
     def empty_search_address_is_none(cls, value: object) -> object:
         """Compose passes an empty address when no search index is configured."""

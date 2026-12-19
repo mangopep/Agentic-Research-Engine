@@ -49,6 +49,16 @@ Documents and their access rules, questions and conversations, credentials, the 
 | Compromised dependency or action | Lockfiles, hashes, audits, pinned actions, minimal permissions | Zero-day or trusted-maintainer compromise |
 | Tampered release image | Signed provenance and SBOM attestations, deploy by digest | Compromise of the build platform |
 
+## Access control and the browser interface
+
+**Who may do what.** The API knows clients by name. One token (`RAG_API_TOKEN`) is an administrator of every collection, as before. For more than one person, `scripts/principals.py add NAME ROLE --collections A,B` writes a file of **token hashes** (the token is shown once and never stored); point `RAG_PRINCIPALS_PATH` at it and restart the API. Roles: `viewer` (search, ask, compare, read passages, rate answers), `editor` (also add documents), `admin` (also read everyone's feedback). A client with a list of collections never sees the others: they are missing from listings, searches and answers are scoped to the allowed ones, a passage of another collection is "not found", and a request for one looks the same as a request for one that does not exist. Tested in `tests/runtime/test_research_api.py`.
+
+**How often.** Each client has a request budget (default 300 a minute) and a smaller one for questions that wait for a model (12 a minute); beyond it the answer is `429` with `Retry-After`. Failed sign-ins are counted per address (20 a minute), after which the address is paused whatever token it presents. These counters are in the API process; a second API process would need a shared store (not built, see [0019](../adr/0019-no-redis-cache-yet.md)).
+
+**What the interface does with untrusted text.** Everything that comes from a model, a paper, a file name or a citation label is put on the page as text, never as markup: no file under `src/rag_engine/apps/ui` may use `innerHTML`, `insertAdjacentHTML`, `document.write` or `eval` (a test reads every file). The page loads nothing from another host and allows no inline script or style (`script-src 'self'; style-src 'self'; default-src 'none'; frame-ancestors 'none'`, plus `Permissions-Policy`, a same-origin opener and resource policy, and `no-store` on every API response). Hostile markup arriving over the event stream is shown as text and does not run (browser test with a controlled stream).
+
+**Known limits.** The access token is kept in `sessionStorage` (this tab only, never `localStorage`), which a script on the page could read; the policy above is what keeps scripts off the page. An HttpOnly cookie session with CSRF protection and per-user sign-in is not built, and is a significant change (REQ-36, REQ-76); until then this is a single-organisation, trusted-network design. Answers and questions are kept in the browser's `localStorage` history, in clear, on that device.
+
 ## Baseline for local use
 
 - Services listen on `127.0.0.1`. Only the API may be exposed, deliberately.
