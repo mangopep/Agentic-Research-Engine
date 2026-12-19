@@ -208,10 +208,12 @@ def router(research: Research) -> APIRouter:
         scope = await research.scope(body.collection, body.documents)
         trace = str(uuid4())
         if not body.stream:
-            answer = await service.answer(scope, body.question, trace_id=trace)
+            async with research.model_slot():
+                answer = await service.answer(scope, body.question, trace_id=trace)
             return JSONResponse(answer_json(answer), headers={"X-Trace-ID": trace})
+        research.check_capacity()  # refused here, with a status, not after the stream has begun
         return StreamingResponse(
-            stream(request, service.answer, scope, body.question, trace),
+            stream(request, research, service.answer, scope, body.question, trace),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Trace-ID": trace},
         )
@@ -222,10 +224,12 @@ def router(research: Research) -> APIRouter:
         scope = await research.scope(body.collection, body.documents)
         trace = str(uuid4())
         if not body.stream:
-            answer = await service.compare(scope, body.question, trace_id=trace)
+            async with research.model_slot():
+                answer = await service.compare(scope, body.question, trace_id=trace)
             return JSONResponse(answer_json(answer), headers={"X-Trace-ID": trace})
+        research.check_capacity()
         return StreamingResponse(
-            stream(request, service.compare, scope, body.question, trace),
+            stream(request, research, service.compare, scope, body.question, trace),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Trace-ID": trace},
         )
@@ -256,7 +260,7 @@ def router(research: Research) -> APIRouter:
 
 
 async def stream(
-    request: Request, produce: Any, scope: Any, question: str, trace: str
+    request: Request, research: Research, produce: Any, scope: Any, question: str, trace: str
 ) -> AsyncIterator[bytes]:
     """Server-sent events: stages as they happen, then the checked claims, then `done`. A client that goes
     away cancels the work, so a closed page does not keep a model busy."""
@@ -267,7 +271,9 @@ async def stream(
 
     async def work() -> None:
         try:
-            answer = await produce(scope, question, trace_id=trace, progress=progress)
+            await events.put(("status", {"stage": "waiting"}))
+            async with research.model_slot():
+                answer = await produce(scope, question, trace_id=trace, progress=progress)
             await events.put(("sources", {"citations": [asdict(c) for c in answer.citations]}))
             if answer.status is AnswerStatus.UNVERIFIED:
                 await events.put(("withheld", answer_json(answer)))

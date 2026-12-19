@@ -84,7 +84,8 @@ def create_app(
 
     def problem(error: BaseException) -> JSONResponse:
         status, body = problem_details(error, redactor)
-        return JSONResponse(body, status_code=status, media_type=MEDIA_TYPE)
+        headers = {"Retry-After": str(body["retry_after_seconds"])} if "retry_after_seconds" in body else None
+        return JSONResponse(body, status_code=status, media_type=MEDIA_TYPE, headers=headers)
 
     @app.exception_handler(errors.EngineError)
     async def engine_error(_: Request, error: errors.EngineError) -> Response:

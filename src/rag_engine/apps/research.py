@@ -5,7 +5,10 @@ PostgreSQL. Without them the API still serves health and listings, and every que
 what is missing, instead of the process refusing to start.
 """
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from rag_engine.adapters.ollama import OllamaEmbeddings
@@ -23,7 +26,12 @@ from rag_engine.apps.config import Settings
 from rag_engine.apps.search_settings import index_config
 from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.embedding import Embedded
-from rag_engine.engine.core.errors import DependencyUnavailableError, InvalidInputError, NotFoundError
+from rag_engine.engine.core.errors import (
+    DependencyUnavailableError,
+    InvalidInputError,
+    NotFoundError,
+    OverloadedError,
+)
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCallLog
 from rag_engine.engine.core.retrieval import Passage
@@ -70,6 +78,10 @@ class Research:
         self._chat: OllamaChat | None = None
         self._index: OpenSearchIndex | None = None
         self._ledger: LlmCallLog = PostgresLlmCallLog(database)
+        limits = settings.limits
+        self._slots = asyncio.Semaphore(limits.max_concurrent_model_calls)
+        self._queue_limit = limits.max_concurrent_model_calls * 4
+        self._waiting = 0
 
     async def open(self) -> None:
         s = self._settings
@@ -144,6 +156,23 @@ class Research:
         if self._stores is not None:
             await self._stores.close()
             self._stores = None
+
+    def check_capacity(self) -> None:
+        """A request that would wait behind too many others is refused at once, with a time to come
+        back, instead of holding a connection until it times out."""
+        if self._waiting >= self._queue_limit:
+            raise OverloadedError("too many questions are waiting for the model", retry_after_seconds=30)
+
+    @asynccontextmanager
+    async def model_slot(self) -> AsyncIterator[None]:
+        """One of the few places a model call may run at once, entered by a request that has been admitted."""
+        self.check_capacity()
+        self._waiting += 1
+        try:
+            async with self._slots:
+                yield
+        finally:
+            self._waiting -= 1
 
     def require(self) -> tuple[Retriever, AnswerService, PostgresPassageStore]:
         if self.retriever is None or self.answers is None or self.passages is None:

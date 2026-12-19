@@ -2,7 +2,8 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -16,7 +17,7 @@ from rag_engine.adapters.postgres.catalog import CollectionInfo, DocumentInfo
 from rag_engine.apps.api import create_app
 from rag_engine.apps.config import Settings
 from rag_engine.engine.core.answering import Answer, AnswerStatus, Citation
-from rag_engine.engine.core.errors import DependencyUnavailableError, NotFoundError
+from rag_engine.engine.core.errors import DependencyUnavailableError, NotFoundError, OverloadedError
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.retrieval import Passage, RetrievalResult, Retrieved, SearchMode
 
@@ -92,9 +93,19 @@ class FakeResearch:
     missing: tuple[str, ...] = ()
     model_identity: str = "nomic@sha256:abc/768"
     chat_identity: str = "qwen@sha256:x"
+    full: bool = False
 
     async def open(self) -> None: ...
     async def close(self) -> None: ...
+
+    def check_capacity(self) -> None:
+        if self.full:
+            raise OverloadedError("too many questions are waiting", retry_after_seconds=30)
+
+    @asynccontextmanager
+    async def model_slot(self) -> AsyncIterator[None]:
+        self.check_capacity()
+        yield
 
     async def check(self) -> None:
         if not self.available:
@@ -247,8 +258,8 @@ def test_a_streamed_answer_reports_its_stages_then_each_claim_then_done() -> Non
 
     events = call(app, scenario)
     names = [name for name, _ in events]
-    assert names == ["start", "status", "status", "sources", "claim", "claim", "done"]
-    assert [d["stage"] for n, d in events if n == "status"] == ["retrieving", "generating"]
+    assert names == ["start", "status", "status", "status", "sources", "claim", "claim", "done"]
+    assert [d["stage"] for n, d in events if n == "status"] == ["waiting", "retrieving", "generating"]
     assert events[-1][1]["status"] == "verified"
 
 
@@ -324,3 +335,17 @@ def test_the_interface_has_no_inline_code_no_outside_hosts_and_never_writes_mark
     assert "innerHTML" not in script
     assert "insertAdjacentHTML" not in script
     assert "eval(" not in script
+
+
+def test_when_too_many_questions_wait_the_next_is_refused_at_once_with_a_time_to_come_back() -> None:
+    app, _ = build(full=True)
+
+    async def scenario(client: httpx.AsyncClient) -> list[httpx.Response]:
+        return [
+            await client.post("/v1/answers", json={"question": "x"}),
+            await client.post("/v1/answers", json={"question": "x", "stream": True}),
+        ]
+
+    for response in call(app, scenario):
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "30"

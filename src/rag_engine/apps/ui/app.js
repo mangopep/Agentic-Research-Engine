@@ -82,7 +82,7 @@ function updateCompare() { $("compare-button").disabled = chosen().length < 2 ||
 $("collection").addEventListener("change", loadChoosable);
 
 // ---- asking
-const STAGE_NAMES = { retrieving: "Finding passages", generating: "Writing", verifying: "Checking citations and numbers", correcting: "Correcting" };
+const STAGE_NAMES = { waiting: "Waiting for the model", retrieving: "Finding passages", generating: "Writing", verifying: "Checking citations and numbers", correcting: "Correcting" };
 
 function resetAnswer() {
   $("answer-card").hidden = false; $("answer-text").replaceChildren(); $("sources").replaceChildren();
