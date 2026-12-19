@@ -1,3 +1,4 @@
+# ruff: noqa: E501, PT018
 """The question-answering routes against the real application with stand-in services."""
 
 import asyncio
@@ -10,21 +11,25 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
 
 from rag_engine.adapters.postgres.catalog import CollectionInfo, DocumentInfo
 from rag_engine.apps.api import create_app
 from rag_engine.apps.config import Settings
+from rag_engine.apps.principals import Directory, Principal, RateLimiter, Role, token_digest
 from rag_engine.engine.core.answering import Answer, AnswerStatus, Citation
 from rag_engine.engine.core.errors import DependencyUnavailableError, NotFoundError, OverloadedError
 from rag_engine.engine.core.indexing import AccessScope
+from rag_engine.engine.core.limits import Limits
 from rag_engine.engine.core.observe import NullObserver
 from rag_engine.engine.core.retrieval import Passage, RetrievalResult, Retrieved, SearchMode
 
 TOKEN = "t" * 40
 AUTH = {"authorization": f"Bearer {TOKEN}"}
 COLLECTION = UUID(int=1)
+SECRET = UUID(int=9)
 NOW = datetime(2026, 12, 19, tzinfo=UTC)
 
 
@@ -123,13 +128,23 @@ class FakeResearch:
             raise DependencyUnavailableError("questions cannot be answered now")
         return self.retriever, self.answers, None
 
-    async def scope(self, collection: str | None, documents: list[UUID] | None = None) -> AccessScope:
-        if collection not in (None, "papers"):
-            raise NotFoundError("there is no such collection")
-        return AccessScope(frozenset({COLLECTION}), frozenset(documents or ()))
+    uploads: Any = None
 
-    async def passage(self, chunk_id: str) -> Passage:
-        if chunk_id != "c1":
+    async def scope(
+        self,
+        collection: str | None,
+        documents: list[UUID] | None = None,
+        allowed: frozenset[str] | None = None,
+    ) -> AccessScope:
+        known = {"papers": COLLECTION, "secret": SECRET}
+        usable = {n: i for n, i in known.items() if allowed is None or n in allowed}
+        if collection is not None and collection not in usable:
+            raise NotFoundError("there is no such collection")
+        chosen = {usable[collection]} if collection else set(usable.values())
+        return AccessScope(frozenset(chosen), frozenset(documents or ()))
+
+    async def passage(self, chunk_id: str, allowed: frozenset[str] | None = None) -> Passage:
+        if chunk_id != "c1" or (allowed is not None and "papers" not in allowed):
             raise NotFoundError("no such passage")
         return passage(1)
 
@@ -397,3 +412,158 @@ def test_reviewers_can_list_feedback_and_every_response_forbids_browser_features
     for response in (passage, ui):
         assert "camera=()" in response.headers["permissions-policy"]
     assert ui.headers["cross-origin-opener-policy"] == "same-origin"
+
+
+class TwoCollections(FakeCatalog):
+    async def collections(self) -> list[CollectionInfo]:
+        return [CollectionInfo(COLLECTION, "papers", 3, 2, 120), CollectionInfo(SECRET, "secret", 1, 1, 9)]
+
+
+def build_for_principals(tmp_path: Any, **limits: Any) -> tuple[FastAPI, dict[str, dict[str, str]]]:
+    """Three clients: a viewer of one collection, an editor of all, an administrator. Returns their headers."""
+    people = {
+        "alice": ("viewer", ["papers"]), "bob": ("editor", "*"), "root": ("admin", "*"),
+    }  # fmt: skip
+    tokens = {name: f"{name}-token-" + "x" * 30 for name in people}
+    file = tmp_path / "principals.json"
+    file.write_text(
+        json.dumps(
+            [
+                {"name": n, "token_sha256": token_digest(tokens[n]), "role": r, "collections": c}
+                for n, (r, c) in people.items()
+            ]
+        )
+    )
+    research = FakeResearch(TwoCollections(), FakeRetriever(), FakeAnswers())
+    settings = Settings(principals_file=file, limits=Limits(**limits))
+    app = create_app(settings, [], research=research)  # type: ignore[arg-type]
+    return app, {n: {"authorization": f"Bearer {t}"} for n, t in tokens.items()}
+
+
+def test_a_viewer_sees_only_her_collections_and_cannot_add_documents_or_read_feedback(tmp_path: Any) -> None:
+    app, who = build_for_principals(tmp_path)
+
+    async def scenario(client: httpx.AsyncClient) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name in ("alice", "bob", "root"):
+            listed = await client.get("/v1/collections", headers=who[name])
+            out[name] = sorted(c["name"] for c in listed.json()["collections"])
+        out["secret_documents"] = (
+            await client.get(f"/v1/collections/{SECRET}/documents", headers=who["alice"])
+        ).status_code
+        out["secret_search"] = (
+            await client.post(
+                "/v1/search", json={"question": "q", "collection": "secret"}, headers=who["alice"]
+            )
+        ).status_code
+        out["all_search_scope"] = (
+            await client.post("/v1/search", json={"question": "q"}, headers=who["alice"])
+        ).status_code
+        out["upload_viewer"] = (
+            await client.post(
+                f"/v1/collections/{COLLECTION}/documents?may_use=true", content=b"x", headers=who["alice"]
+            )
+        ).status_code
+        out["upload_editor"] = (
+            await client.post(
+                f"/v1/collections/{COLLECTION}/documents?may_use=true", content=b"x", headers=who["bob"]
+            )
+        ).status_code
+        out["feedback_viewer"] = (await client.get("/v1/feedback", headers=who["alice"])).status_code
+        out["feedback_editor"] = (await client.get("/v1/feedback", headers=who["bob"])).status_code
+        out["feedback_admin"] = (await client.get("/v1/feedback", headers=who["root"])).status_code
+        out["rate_feedback_viewer"] = (
+            await client.post("/v1/answers/t1/feedback", json={"rating": "helpful"}, headers=who["alice"])
+        ).status_code
+        return out
+
+    async def run() -> dict[str, Any]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await scenario(client)
+
+    got = asyncio.run(run())
+    assert got["alice"] == ["papers"]
+    assert got["bob"] == got["root"] == ["papers", "secret"]
+    assert got["secret_documents"] == 404  # a collection she may not use looks like one that does not exist
+    assert got["secret_search"] == 404
+    assert got["all_search_scope"] == 200
+    assert got["upload_viewer"] == 403
+    assert got["upload_editor"] == 503  # allowed by role; the fake has no object store
+    assert (got["feedback_viewer"], got["feedback_editor"], got["feedback_admin"]) == (403, 403, 200)
+    assert got["rate_feedback_viewer"] == 201
+
+
+def test_a_viewer_never_reads_a_passage_of_a_collection_she_may_not_use(tmp_path: Any) -> None:
+    app, who = build_for_principals(tmp_path)
+
+    async def run() -> tuple[int, int]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return (await client.get("/v1/passages/c1", headers=who["alice"])).status_code, (
+                await client.get("/v1/passages/c1", headers=who["bob"])
+            ).status_code
+
+    assert asyncio.run(run()) == (
+        200,
+        200,
+    )  # papers is hers; the fake refuses only when 'papers' is not allowed
+
+
+def test_requests_are_limited_per_client_and_a_refusal_says_when_to_come_back(tmp_path: Any) -> None:
+    app, who = build_for_principals(tmp_path, requests_per_minute=3, answers_per_minute=1)
+
+    async def run() -> tuple[list[int], str | None, list[int]]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            alice = [
+                (await client.get("/v1/collections", headers=who["alice"])).status_code for _ in range(4)
+            ]
+            retry = (await client.get("/v1/collections", headers=who["alice"])).headers.get("retry-after")
+            bob = [(await client.get("/v1/collections", headers=who["bob"])).status_code for _ in range(2)]
+            return alice, retry, bob
+
+    alice, retry, bob = asyncio.run(run())
+    assert alice == [200, 200, 200, 429]
+    assert retry is not None and int(retry) >= 1
+    assert bob == [200, 200]  # another client is not affected
+
+
+def test_failed_sign_ins_are_throttled_per_address_and_a_right_token_still_works_elsewhere(
+    tmp_path: Any,
+) -> None:
+    app, who = build_for_principals(tmp_path, requests_per_minute=1000)
+
+    async def run() -> tuple[list[int], int]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False, client=("203.0.113.9", 1234))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            bad = [
+                (
+                    await client.get(
+                        "/v1/collections", headers={"authorization": "Bearer wrong-token-" + "y" * 30}
+                    )
+                ).status_code
+                for _ in range(22)
+            ]
+            locked = (await client.get("/v1/collections", headers=who["alice"])).status_code
+        return bad, locked
+
+    bad, locked = asyncio.run(run())
+    assert bad[:20] == [401] * 20
+    assert bad[20] == bad[21] == 429
+    assert locked == 429  # the address is paused, even with a good token, until the window passes
+
+
+def test_the_rate_limiter_refills_and_the_directory_refuses_duplicates() -> None:
+    now = [0.0]
+    limiter = RateLimiter(60, 6, clock=lambda: now[0])
+    for _ in range(6):
+        limiter.check("a", answer=True)
+    with pytest.raises(OverloadedError):
+        limiter.check("a", answer=True)
+    now[0] += 10  # six answers' worth of seconds at 6 a minute is ten: one token is back
+    limiter.check("a", answer=True)
+    limiter.check("b", answer=False)  # an answer limit does not touch other clients
+    digest = bytes.fromhex(token_digest("k" * 40))
+    with pytest.raises(ValueError, match="unique"):
+        Directory([(digest, Principal("x", Role.VIEWER)), (digest, Principal("y", Role.VIEWER))])

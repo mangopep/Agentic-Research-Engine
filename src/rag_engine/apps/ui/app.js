@@ -1,7 +1,7 @@
 // Entry point: sign-in, the shell, and the routes. The interface shows what the API returns and nothing
 // else; text from papers and models is only ever put on the page as text, never as markup.
 import { h, icon, mark, clear, fill } from "./js/dom.js";
-import { call, onSignedOut } from "./js/api.js";
+import { onSignedOut } from "./js/api.js";
 import { session, prefs, setPref, state, history as saved } from "./js/store.js";
 import { applyTheme } from "./js/theme.js";
 import { initTooltips } from "./js/tooltip.js";
@@ -28,7 +28,8 @@ function signIn(message) {
   const error = h("p", { class: "notice err", role: "alert", hidden: !message }, message || "");
   const form = h("form", { class: "signin", onsubmit: async (e) => {
     e.preventDefault(); session.token = input.value.trim(); input.value = "";
-    const ok = await call("/v1/collections").then((r) => r.ok).catch(() => false);
+    // Not through call(): a refused token here is a wrong token, not a session that ended.
+    const ok = await fetch("/v1/collections", { headers: { Authorization: `Bearer ${session.token}` } }).then((r) => r.ok).catch(() => false);
     if (ok) start(); else { session.token = ""; error.hidden = false; error.textContent = "That token was not accepted."; }
   } }, h("div", {}, h("div", { class: "wordmark" }, mark(), "Agentic Research Engine"), h("h1", {}, "Sign in"), h("p", { class: "muted" }, "Enter the access token of this installation. It is kept in this browser tab only.")),
     h("label", { for: "token" }, "Access token", input), error, h("button", { class: "btn primary", type: "submit" }, "Continue"));

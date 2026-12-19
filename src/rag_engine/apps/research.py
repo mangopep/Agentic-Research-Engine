@@ -239,10 +239,15 @@ class Research:
             raise DependencyUnavailableError("questions cannot be answered now: " + "; ".join(self.missing))
         return self.retriever, self.answers, self.passages
 
-    async def scope(self, collection: str | UUID | None, documents: list[UUID] | None = None) -> AccessScope:
+    async def scope(
+        self,
+        collection: str | UUID | None,
+        documents: list[UUID] | None = None,
+        allowed: frozenset[str] | None = None,
+    ) -> AccessScope:
         """The collections a question may use. A name or id is checked against the catalog; none given means
         every collection, which is what a single-user local installation wants."""
-        known = await self.catalog.collections()
+        known = [c for c in await self.catalog.collections() if allowed is None or c.name in allowed]
         if collection is None:
             chosen = {c.id for c in known}
         else:
@@ -253,9 +258,9 @@ class Research:
             raise InvalidInputError("there are no collections to search yet")
         return AccessScope(frozenset(chosen), frozenset(documents or ()))
 
-    async def passage(self, chunk_id: str) -> Passage:
+    async def passage(self, chunk_id: str, allowed: frozenset[str] | None = None) -> Passage:
         _, _, passages = self.require()
-        scope = await self.scope(None)
+        scope = await self.scope(None, allowed=allowed)
         found = await passages.passages(scope, self.model_identity, [chunk_id])
         if not found:
             raise NotFoundError("there is no such passage, or it can no longer be read")

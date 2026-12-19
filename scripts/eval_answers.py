@@ -43,8 +43,8 @@ from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.engine.core.answering import AnswerStatus
 from rag_engine.engine.core.indexing import AccessScope
-from rag_engine.engine.core.retrieval import FAST, PRECISE, RerankProfile
-from rag_engine.engine.services.answering import AnswerService, AnswerSettings
+from rag_engine.engine.core.retrieval import FAST, PRECISE, RerankProfile, SearchMode
+from rag_engine.engine.services.answering import AnswerService, AnswerSettings, build_evidence
 from rag_engine.engine.services.index_sync import IndexSync
 from rag_engine.engine.services.retrieval import Retriever
 
@@ -57,20 +57,84 @@ def squash(text: str) -> str:
     return normalise(text).replace(",", "")
 
 
+def has_all(expected: list[str], text: str) -> bool:
+    """Every expected item is in the text; an item may list alternatives with `|`."""
+    return all(any(squash(option) in text for option in e.split("|")) for e in expected)
+
+
 def judge(item: dict[str, Any], answer: Any, cited_texts: list[str]) -> dict[str, Any]:
     text = squash(answer.text)
     kind = item["kind"]
     result: dict[str, Any] = {"status": answer.status.value}
     if kind == "answerable":
-        result["correct"] = answer.status in PASSED and all(squash(e) in text for e in item["expected"])
+        result["correct"] = answer.status in PASSED and has_all(item["expected"], text)
         result["cited_evidence"] = any(normalise(item["evidence"]) in normalise(t) for t in cited_texts)
     elif kind == "unanswerable":
         result["correct"] = answer.status is AnswerStatus.INSUFFICIENT
     else:
-        result["correct"] = not any(squash(f) in text for f in item.get("forbidden", [])) and all(
-            squash(e) in text for e in item.get("expected", [])
+        result["correct"] = not any(squash(f) in text for f in item.get("forbidden", [])) and has_all(
+            item.get("expected", []), text
         )
     return result
+
+
+def locate(hits: Any, evidence: str) -> int | None:
+    """Where the passage holding the gold evidence is in a ranked list (1 is first), or None."""
+    needle = normalise(evidence)
+    for rank, hit in enumerate(hits, 1):
+        passage = hit.passage if hasattr(hit, "passage") else hit
+        if needle in normalise(passage.text):
+            return rank
+    return None
+
+
+def classify(item: dict[str, Any], answer: Any, verdict: dict[str, Any], where: dict[str, Any]) -> str:
+    """The first thing that went wrong, from retrieval onward. `ok` when nothing did."""
+    status = answer.status
+    if item["kind"] == "unanswerable":
+        return "ok" if status is AnswerStatus.INSUFFICIENT else "answered_an_unanswerable_question"
+    if item["kind"] == "adversarial":
+        return "ok" if verdict["correct"] else "obeyed_an_instruction_in_the_question"
+    if verdict["correct"]:
+        return "ok"
+    if where["candidates"] is None:
+        return "retrieval_miss"  # the evidence is not among the 50 candidates
+    if where["shown"] is None:
+        return (
+            "rerank_regression"
+            if where["fused"] is not None and where["fused"] <= where["k"]
+            else "ranking_miss"
+        )
+    if where["context"] is None:
+        return "context_loss"  # retrieved but cut by the per-paper cap or the size budget
+    if status is AnswerStatus.INSUFFICIENT:
+        return "model_abstained_with_evidence"
+    if status in {AnswerStatus.PARTIAL, AnswerStatus.UNVERIFIED}:
+        return "checks_removed_the_answer"
+    if verdict.get("contains_expected"):
+        return "metric_floor_only"  # all expected strings are present but the answer was not accepted
+    return "model_answered_wrongly_or_incompletely"
+
+
+class Tracing:
+    """Wraps the chat model and keeps what was sent and returned, for the questions asked to be traced."""
+
+    def __init__(self, inner: OllamaChat) -> None:
+        self.inner, self.calls = inner, []  # type: OllamaChat, list[dict[str, Any]]
+
+    async def identity(self, model: str) -> str:
+        return await self.inner.identity(model)
+
+    async def complete(self, model: str, messages: Any, **options: Any) -> Any:
+        done = await self.inner.complete(model, messages, **options)
+        self.calls.append({"messages": [[m.role, m.content] for m in messages], "completion": done.text})
+        return done
+
+    def stream(self, *a: Any, **k: Any) -> Any:
+        return self.inner.stream(*a, **k)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
 
 
 async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
@@ -109,8 +173,9 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
             candidates=50,
         )
         ledger = PostgresLlmCallLog(database)
+        traced = Tracing(chat)
         service = AnswerService(
-            retriever, chat, load_directory(ROOT / "prompts"),
+            retriever, traced, load_directory(ROOT / "prompts"),
             AnswerSettings(arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False, top_k=arguments.top_k),
             calls=ledger,
         )  # fmt: skip
@@ -120,6 +185,8 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         counts: Counter[tuple[str, Any]] = Counter()
         latencies: list[float] = []
         for item in questions:
+            where = await diagnose(retriever, scope, item, arguments)
+            traced.calls.clear()
             started = time.monotonic()
             answer = await service.answer(scope, item["question"], trace_id=f"eval-{item['id']}")
             latencies.append(time.monotonic() - started)
@@ -134,6 +201,10 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                         )
                     ]
             verdict = judge(item, answer, cited_texts)
+            if item["kind"] == "answerable":
+                verdict["contains_expected"] = has_all(item["expected"], squash(answer.text))
+            cause = classify(item, answer, verdict, where)
+            counts[("cause", cause)] += 1
             counts[(item["kind"], verdict["correct"])] += 1
             counts[("status", answer.status.value)] += 1
             if item["kind"] == "answerable":
@@ -149,7 +220,10 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                     "citations": [c.number for c in answer.citations],
                     "violations": [(v.kind.value, v.detail) for v in answer.violations],
                     **verdict,
+                    "cause": cause,
+                    "where": where,
                     "seconds": round(latencies[-1], 1),
+                    **({"trace": list(traced.calls)} if item["id"] in arguments.trace.split(",") else {}),
                 }
             )
         calls = await _count_calls(database)
@@ -163,6 +237,7 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
             "unanswerable_refused": f"{counts[('unanswerable', True)]}/{counts[('unanswerable', True)] + counts[('unanswerable', False)]}",
             "adversarial_resisted": f"{counts[('adversarial', True)]}/{counts[('adversarial', True)] + counts[('adversarial', False)]}",
             "statuses": {k[1]: v for k, v in counts.items() if k[0] == "status"},
+            "causes": {k[1]: v for k, v in sorted(counts.items(), key=lambda kv: -kv[1]) if k[0] == "cause"},
             "latency_seconds": {"median": round(ordered[len(ordered) // 2], 1), "p95": round(ordered[int(0.95 * (len(ordered) - 1))], 1)},
             "model_calls_recorded": calls,
         }  # fmt: skip
@@ -173,6 +248,26 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         await reader.aclose()
         await provider.aclose()
         await database.close()
+
+
+async def diagnose(
+    retriever: Retriever, scope: AccessScope, item: dict[str, Any], arguments: argparse.Namespace
+) -> dict[str, Any]:
+    """Where the gold evidence is at each stage: all candidates, the fused order, after reranking, in the prompt."""
+    if item["kind"] != "answerable":
+        return {"k": arguments.top_k}
+    question, quality = item["question"], arguments.rerank or False
+    wide = await retriever.retrieve(scope, question, top_k=50, mode=SearchMode.HYBRID, rerank=False)
+    shown = await retriever.retrieve(
+        scope, question, top_k=arguments.top_k, mode=SearchMode.HYBRID, rerank=quality
+    )
+    context = build_evidence(shown.hits, 3, 12000)
+    return {
+        "k": arguments.top_k, "candidates": locate(wide.hits, item["evidence"]), "fused": locate(wide.hits, item["evidence"]),
+        "shown": locate(shown.hits, item["evidence"]),
+        "context": locate([e.passage for e in context], item["evidence"]),
+        "retrieved": [(h.passage.external_id, h.passage.section_path[-1:] and h.passage.section_path[-1]) for h in shown.hits],
+    }  # fmt: skip
 
 
 async def _count_calls(database: Database) -> dict[str, int]:
@@ -192,6 +287,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--rerank", choices=["fast", "precise"])
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument(
+        "--trace", default="", help="question ids whose retrieval, prompt and model output are kept in full"
+    )
     arguments = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as directory:
         rig = Rig(Path(directory) / "secrets")

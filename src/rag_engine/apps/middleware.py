@@ -5,7 +5,6 @@ skip all but the first, so that an overloaded or locked-down service can still b
 """
 
 import asyncio
-import hmac
 import json
 import logging
 import re
@@ -17,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from rag_engine.apps.config import Settings
 from rag_engine.apps.logs import Redactor
+from rag_engine.apps.principals import LOCAL, Directory, FailureThrottle, Principal, RateLimiter
 from rag_engine.apps.problems import MEDIA_TYPE, problem_details
 from rag_engine.apps.telemetry import Telemetry
 from rag_engine.engine.core import errors
@@ -54,7 +54,11 @@ class RequestGuard:
         self._app = app
         self._telemetry = telemetry
         self._limits = settings.limits
-        self._token = settings.api_token.get_secret_value().encode() if settings.api_token else None
+        self._directory = Directory.build(
+            settings.api_token.get_secret_value() if settings.api_token else None, settings.principals_file
+        )
+        self._rates = RateLimiter(self._limits.requests_per_minute, self._limits.answers_per_minute)
+        self._failures = FailureThrottle()
         self._redactor = Redactor(settings.secret_values())
         self._active = 0
 
@@ -127,7 +131,9 @@ class RequestGuard:
         if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES) or path == "/":
             await self._app(scope, receive, send)
             return
-        self._authenticate(headers)
+        principal = self._authenticate(headers, scope)
+        scope.setdefault("state", {})["principal"] = principal
+        self._rates.check(principal.name, answer=scope["method"] == "POST" and path in ANSWER_ROUTES)
         if self._active >= self._limits.max_concurrent_requests:
             raise errors.OverloadedError("too many concurrent requests", RETRY_AFTER_SECONDS)
         self._active += 1
@@ -150,13 +156,21 @@ class RequestGuard:
         finally:
             self._active -= 1
 
-    def _authenticate(self, headers: Headers) -> None:
-        if self._token is None:  # settings allow this only on a loopback address
-            return
+    def _authenticate(self, headers: Headers, scope: Scope) -> Principal:
+        if not self._directory.required:  # settings allow this only on a loopback address
+            return LOCAL
+        client = scope.get("client")
+        address = client[0] if client else "unknown"
+        self._failures.check(address)
         scheme, _, supplied = headers.get("authorization", "").partition(" ")
-        # Compare as bytes in constant time: header text may hold any Latin-1 character.
-        if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.encode("latin-1"), self._token):
+        # Hashed and compared in constant time: header text may hold any Latin-1 character.
+        principal = (
+            self._directory.identify(supplied.encode("latin-1")) if scheme.lower() == "bearer" else None
+        )
+        if principal is None:
+            self._failures.failed(address)
             raise errors.AuthenticationError("a valid bearer token is required")
+        return principal
 
     async def _limited(self, headers: Headers, receive: Receive, maximum: int) -> Receive:
         """Read the whole body within the size limit, then replay it to the application."""

@@ -82,6 +82,7 @@ def test_hostile_markup_arriving_over_the_stream_is_shown_as_text_and_never_runs
 
 def test_a_server_that_cannot_be_reached_is_reported_and_a_retry_recovers(signed_in: Page) -> None:
     page = signed_in
+    page.allowed.append("ERR_FAILED")  # type: ignore[attr-defined]  # the abort below is the point
     page.route("**/v1/answers", lambda route: route.abort())
     page.fill("#question", "How many adults were in the Brazilian cohort?")
     page.keyboard.press("Enter")
@@ -112,13 +113,13 @@ def test_an_expired_or_revoked_token_returns_to_sign_in_without_leaving_content_
 
 def test_the_token_is_never_in_local_storage_and_the_policy_blocks_inline_script(signed_in: Page) -> None:
     page = signed_in
+    page.allowed.append("Content Security Policy")  # type: ignore[attr-defined]  # the refusal below is the point
     assert page.evaluate("JSON.stringify(Object.entries(localStorage))").count("rag") == 0
-    response = page.request.get(f"{URL}/ui/")
-    policy = response.headers["content-security-policy"]
-    assert (
-        "unsafe-inline" not in policy and "unsafe-eval" not in policy and "frame-ancestors 'none'" in policy
-    )
-    assert (
-        page.evaluate("(() => { try { eval('1'); return 'ran'; } catch (e) { return 'blocked'; } })()")
-        == "blocked"
-    )
+    policy = page.request.get(f"{URL}/ui/").headers["content-security-policy"]
+    assert "unsafe-inline" not in policy
+    assert "unsafe-eval" not in policy
+    assert "frame-ancestors 'none'" in policy
+    page.add_script_tag(
+        content="window.__inline = 1"
+    )  # an inline script is what an injected payload would be
+    assert page.evaluate("window.__inline") is None  # the browser refused to run it

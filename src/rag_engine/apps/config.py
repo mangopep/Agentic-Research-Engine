@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     bind_host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     api_token: SecretStr | None = Field(default=None, min_length=MIN_TOKEN_LENGTH)
+    # Named clients with roles and collections (token hashes only); see apps/principals.py.
+    principals_file: Path | None = None
     database_host: str = "127.0.0.1"
     database_port: int = Field(default=5432, ge=1, le=65535)
     database_name: str = "rag"
@@ -115,9 +117,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_token_beyond_this_machine(self) -> "Settings":
-        if not is_loopback(self.bind_host) and self.api_token is None:
+        if not is_loopback(self.bind_host) and self.api_token is None and self.principals_file is None:
             raise ValueError(
-                f"{PREFIX}API_TOKEN is required when {PREFIX}BIND_HOST is not a loopback address"
+                f"{PREFIX}API_TOKEN is required (or {PREFIX}PRINCIPALS_FILE) when "
+                f"{PREFIX}BIND_HOST is not a loopback address"
             )
         return self
 

@@ -1,7 +1,9 @@
 // The one place that talks to the server. Every value the interface shows comes through here.
 import { session } from "./store.js";
 
-export class Unauthorised extends Error {}
+export class Unauthorised extends Error {
+  name = "Unauthorised"; // the interface tells this failure from others by name
+}
 const listeners = new Set();
 export const onSignedOut = (fn) => listeners.add(fn);
 

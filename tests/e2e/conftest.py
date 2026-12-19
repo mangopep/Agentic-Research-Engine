@@ -62,8 +62,10 @@ def page(context: BrowserContext) -> Iterator[Page]:
     errors: list[str] = []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None)
+    p.allowed = []  # type: ignore[attr-defined]  # messages a test provokes on purpose
     yield p
-    assert errors == [], f"the page logged errors: {errors}"
+    unexpected = [e for e in errors if not any(a in e for a in p.allowed)]  # type: ignore[attr-defined]
+    assert unexpected == [], f"the page logged errors: {unexpected}"
 
 
 @pytest.fixture

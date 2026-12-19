@@ -12,14 +12,15 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import asdict
 from functools import partial
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from rag_engine.adapters.postgres.catalog import DocumentInfo, cursor_for
+from rag_engine.apps.principals import LOCAL, Principal, Role
 from rag_engine.apps.research import Research
 from rag_engine.engine.core.answering import Answer, AnswerStatus, citations_in, split_sentences
 from rag_engine.engine.core.errors import DependencyUnavailableError, InvalidInputError, NotFoundError
@@ -120,11 +121,20 @@ def sse(event: str, data: dict[str, Any]) -> bytes:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
 
+def principal_of(request: Request) -> Principal:
+    """Who the request guard identified; `local` when this installation has no token at all."""
+    found = request.scope.get("state", {}).get("principal")
+    return found if isinstance(found, Principal) else LOCAL
+
+
+Who = Annotated[Principal, Depends(principal_of)]
+
+
 def router(research: Research) -> APIRouter:
     api = APIRouter(prefix="/v1")
 
     @api.get("/collections")
-    async def collections() -> dict[str, Any]:
+    async def collections(who: Who) -> dict[str, Any]:
         return {
             "collections": [
                 {
@@ -135,17 +145,19 @@ def router(research: Research) -> APIRouter:
                     "chunks": c.chunks,
                 }
                 for c in await research.catalog.collections()
+                if who.can_use(c.name)
             ]
         }
 
     @api.get("/collections/{collection_id}/documents")
     async def documents(
         collection_id: UUID,
+        who: Who,
         limit: int = Query(default=50, ge=1, le=200),
         after: str | None = Query(default=None, max_length=100),
     ) -> dict[str, Any]:
-        if collection_id not in {c.id for c in await research.catalog.collections()}:
-            raise NotFoundError("there is no such collection")
+        if collection_id not in await _usable(research, who):
+            raise NotFoundError("there is no such collection")  # one the caller may not use looks the same
         try:
             items = await research.catalog.documents(collection_id, limit, after)
         except ValueError:
@@ -159,15 +171,17 @@ def router(research: Research) -> APIRouter:
     async def upload(
         collection_id: UUID,
         request: Request,
+        who: Who,
         may_use: bool = Query(default=False),
         filename: str = Query(default="", max_length=300),
         note: str = Query(default="", max_length=300),
     ) -> dict[str, Any]:
         """The file is the request body (PDF or PubMed Central XML). `may_use=true` is the person's statement
         that they may use it for their own research; without it nothing is stored."""
+        who.require(Role.EDITOR)
         if research.uploads is None:
             raise DependencyUnavailableError("uploads need the object store, which is not configured")
-        if collection_id not in {c.id for c in await research.catalog.collections()}:
+        if collection_id not in await _usable(research, who):
             raise NotFoundError("there is no such collection")
         saved = await research.uploads.accept(
             collection_id, filename, await request.body(), may_use=may_use, note=note
@@ -182,9 +196,9 @@ def router(research: Research) -> APIRouter:
         }
 
     @api.post("/search")
-    async def search(body: SearchRequest) -> dict[str, Any]:
+    async def search(body: SearchRequest, who: Who) -> dict[str, Any]:
         retriever, _, _ = research.require()
-        scope = await research.scope(body.collection, body.documents)
+        scope = await research.scope(body.collection, body.documents, who.collections)
         result = await retriever.retrieve(
             scope, body.question, top_k=body.top_k, mode=body.mode, rerank=body.rerank
         )
@@ -202,13 +216,13 @@ def router(research: Research) -> APIRouter:
         }
 
     @api.get("/passages/{chunk_id}")
-    async def passage(chunk_id: str) -> dict[str, Any]:
-        return passage_json(await research.passage(chunk_id))
+    async def passage(chunk_id: str, who: Who) -> dict[str, Any]:
+        return passage_json(await research.passage(chunk_id, who.collections))
 
     @api.post("/answers", response_model=None)
-    async def answers(body: AnswerRequest, request: Request) -> Any:
+    async def answers(body: AnswerRequest, request: Request, who: Who) -> Any:
         _, service, _ = research.require()
-        scope = await research.scope(body.collection, body.documents)
+        scope = await research.scope(body.collection, body.documents, who.collections)
         trace = str(uuid4())
         if not body.stream:
             async with research.model_slot():
@@ -224,9 +238,9 @@ def router(research: Research) -> APIRouter:
         )
 
     @api.post("/compare", response_model=None)
-    async def compare(body: CompareRequest, request: Request) -> Any:
+    async def compare(body: CompareRequest, request: Request, who: Who) -> Any:
         _, service, _ = research.require()
-        scope = await research.scope(body.collection, body.documents)
+        scope = await research.scope(body.collection, body.documents, who.collections)
         trace = str(uuid4())
         if not body.stream:
             async with research.model_slot():
@@ -250,7 +264,8 @@ def router(research: Research) -> APIRouter:
         return {"id": str(feedback_id)}
 
     @api.get("/feedback")
-    async def recent_feedback(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+    async def recent_feedback(who: Who, limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
+        who.require(Role.ADMIN)
         rows = await research.catalog.recent_feedback(limit)
         return {"feedback": [{**r, "created_at": r["created_at"].isoformat()} for r in rows]}
 
@@ -333,3 +348,8 @@ async def stream(
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def _usable(research: Research, who: Principal) -> set[UUID]:
+    """The collections this caller may see, by id."""
+    return {c.id for c in await research.catalog.collections() if who.can_use(c.name)}
