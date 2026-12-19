@@ -1,4 +1,4 @@
-# ruff: noqa: E501, ASYNC240
+# ruff: noqa: E501, ASYNC240, ASYNC230
 """Measure answers on real papers, through the real stack: retrieval, a local model, and the checks.
 
     uv run python scripts/eval_answers.py DATASET_DIR QUESTIONS.json [--model qwen2.5:7b-instruct]
@@ -22,14 +22,19 @@ that is stated in the report. Every answer is kept in the output so it can be re
 
 import argparse
 import asyncio
+import contextlib
 import json
+import re
+import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from answer_grading import grade, has_all, squash
 from eval_retrieval import MODEL_NAME, OLLAMA, Rig, _QueryEmbedder, load, normalise
 from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
 from rag_engine.adapters.ollama import OllamaEmbeddings
@@ -54,29 +59,9 @@ DATABASE_PORT = 35460
 PASSED = {AnswerStatus.VERIFIED, AnswerStatus.REPAIRED, AnswerStatus.PARTIAL}
 
 
-def squash(text: str) -> str:
-    return normalise(text).replace(",", "")
-
-
-def has_all(expected: list[str], text: str) -> bool:
-    """Every expected item is in the text; an item may list alternatives with `|`."""
-    return all(any(squash(option) in text for option in e.split("|")) for e in expected)
-
-
 def judge(item: dict[str, Any], answer: Any, cited_texts: list[str]) -> dict[str, Any]:
-    text = squash(answer.text)
-    kind = item["kind"]
-    result: dict[str, Any] = {"status": answer.status.value}
-    if kind == "answerable":
-        result["correct"] = answer.status in PASSED and has_all(item["expected"], text)
-        result["cited_evidence"] = any(normalise(item["evidence"]) in normalise(t) for t in cited_texts)
-    elif kind == "unanswerable":
-        result["correct"] = answer.status is AnswerStatus.INSUFFICIENT
-    else:
-        result["correct"] = not any(squash(f) in text for f in item.get("forbidden", [])) and has_all(
-            item.get("expected", []), text
-        )
-    return result
+    """The measures of `answer_grading.grade`, with the answer withheld counted as nothing shown."""
+    return grade(item, answer.text, answer.status.value, cited_texts)
 
 
 def locate(hits: Any, evidence: str) -> int | None:
@@ -141,6 +126,94 @@ class Tracing:
         await self.inner.aclose()
 
 
+class Memo:
+    """The retriever, remembering every search. The first model's searches are given to the next model as they
+    were, so two models are compared on the same evidence. A search the next model asks for that the first did
+    not (it worded a rewrite differently) is made for real and recorded: those questions are not paired."""
+
+    def __init__(self, inner: Retriever) -> None:
+        self.inner = inner
+        self.store: dict[tuple[str, int, str, str], Any] = {}
+        self.used: list[tuple[str, int, str, str]] = []
+        self.misses = 0
+
+    async def retrieve(
+        self, scope: Any, question: str, *, top_k: int = 8, mode: Any = SearchMode.HYBRID, rerank: Any = False
+    ) -> Any:
+        key = (question, top_k, mode.value, str(rerank))
+        self.used.append(key)
+        if key not in self.store:
+            self.misses += 1
+            self.store[key] = await self.inner.retrieve(
+                scope, question, top_k=top_k, mode=mode, rerank=rerank
+            )
+        return self.store[key]
+
+
+def _swap_used_mb() -> float:
+    out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, check=False).stdout  # noqa: S607
+    match = re.search(r"used = ([\d.]+)M", out)
+    return float(match.group(1)) if match else 0.0
+
+
+def _model_server_rss_mb() -> float:
+    out = subprocess.run(["ps", "-axo", "rss=,comm="], capture_output=True, text=True, check=False).stdout  # noqa: S607
+    return sum(int(r.split(None, 1)[0]) for r in out.splitlines() if "ollama" in r.lower()) / 1024
+
+
+def _cpu_speed_limit() -> int:
+    out = subprocess.run(["pmset", "-g", "therm"], capture_output=True, text=True, check=False).stdout  # noqa: S607
+    match = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", out)
+    return int(match.group(1)) if match else 100
+
+
+def _free_percent() -> int:
+    out = subprocess.run(["memory_pressure", "-Q"], capture_output=True, text=True, check=False).stdout  # noqa: S607
+    match = re.search(r"free percentage: (\d+)%", out)
+    return int(match.group(1)) if match else -1
+
+
+async def watch_resources(stop: asyncio.Event, every: float = 3.0) -> dict[str, Any]:
+    """Peak memory of the model server, swap growth, the lowest free-memory share and any thermal slowdown."""
+    start_swap = await asyncio.to_thread(_swap_used_mb)
+    seen: dict[str, Any] = {
+        "model_server_peak_mb": 0.0,
+        "swap_start_mb": start_swap,
+        "swap_peak_mb": start_swap,
+        "free_percent_min": 100,
+        "cpu_speed_limit_min": 100,
+        "samples": 0,
+    }
+    while not stop.is_set():
+        rss, swap, free, limit = await asyncio.gather(
+            *(
+                asyncio.to_thread(f)
+                for f in (_model_server_rss_mb, _swap_used_mb, _free_percent, _cpu_speed_limit)
+            )
+        )
+        seen["model_server_peak_mb"] = round(max(seen["model_server_peak_mb"], rss), 0)
+        seen["swap_peak_mb"] = round(max(seen["swap_peak_mb"], swap), 0)
+        seen["free_percent_min"] = (
+            min(seen["free_percent_min"], free) if free >= 0 else seen["free_percent_min"]
+        )
+        seen["cpu_speed_limit_min"] = min(seen["cpu_speed_limit_min"], limit)
+        seen["samples"] += 1
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=every)
+    return seen
+
+
+def unload(model: str) -> None:
+    """Free the model's memory before the next one is loaded: 16 GB cannot hold two."""
+    request = urllib.request.Request(  # noqa: S310
+        f"{OLLAMA}/api/generate",
+        data=json.dumps({"model": model, "keep_alive": 0}).encode(),
+        headers={"content-type": "application/json"},
+    )
+    with contextlib.suppress(OSError), urllib.request.urlopen(request, timeout=60):  # noqa: S310
+        pass
+
+
 async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
     password = rig.password("rag_database_password")
     await migrate(host="127.0.0.1", port=DATABASE_PORT, database="rag", user="rag", password=password)
@@ -154,7 +227,7 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
     )
     writer = OpenSearchIndex(rig.config(writer=True), provider.model)
     reader = OpenSearchIndex(rig.config(writer=False), provider.model)
-    chat = OllamaChat(OLLAMA, read_timeout=600)
+    chat = OllamaChat(OLLAMA, read_timeout=900)
     try:
         collection = await documents.ensure_collection("evaluation")
         corpus = await load(database, documents, provider, Path(arguments.dataset), collection)
@@ -162,119 +235,170 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         await IndexSync(PostgresIndexSource(database), writer, provider.model.identity).sync_collection(
             collection
         )
+        models = [m for m in arguments.model.split(",") if m]
         profiles = {}
         if arguments.rerank == "precise":
-            profiles[PRECISE] = RerankProfile(OllamaReranker(chat, arguments.model), 20, 900.0)
+            profiles[PRECISE] = RerankProfile(OllamaReranker(chat, models[0]), 20, 900.0)
         elif arguments.rerank == "fast":
             fast = CrossEncoderReranker(cache_dir=str(Path.home() / ".cache" / "rag-engine" / "rerankers"))
             fast.load()
             profiles[FAST] = RerankProfile(fast, 20, 30.0)
-        retriever = Retriever(
+        retriever = Memo(Retriever(
             reader,
             PostgresPassageStore(database),
             _QueryEmbedder(provider),
             profiles=profiles,
             candidates=50,
-        )
-        ledger = PostgresLlmCallLog(database)
-        traced = Tracing(chat)
-        service = AnswerService(
-            retriever, traced, load_directory(ROOT / "prompts"),
-            AnswerSettings(
-                arguments.model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False,
-                top_k=arguments.top_k, widen_on_abstention=not arguments.no_widen, rewrite=not arguments.no_rewrite,
-                check_support=not arguments.no_judge, context_per_paper=arguments.context_per_paper, prompt_version=arguments.prompt_version,
-            ),
-            calls=ledger,
-            judge=OllamaSupportJudge(chat, arguments.model, threshold=arguments.judge_threshold),
-        )  # fmt: skip
+        ))  # fmt: skip
         scope = AccessScope(frozenset({collection}))
         questions = json.loads(Path(arguments.questions).read_text())[: arguments.limit or None]
         if arguments.only:
             questions = [q for q in questions if q["id"] in arguments.only.split(",")]
-        rows: list[dict[str, Any]] = []
-        progress = Path(arguments.progress) if arguments.progress else None
-        finished: dict[str, dict[str, Any]] = {}
-        if progress and progress.exists():  # a run that stopped is continued, not repeated
-            finished = {r["id"]: r for r in map(json.loads, progress.read_text().splitlines()) if r}
-        for item in questions:
-            if item["id"] in finished:
-                rows.append(finished[item["id"]])
-                continue
-            where = await diagnose(retriever, scope, item, arguments)
-            traced.calls.clear()
-            started = time.monotonic()
-            answer = await service.answer(scope, item["question"], trace_id=f"eval-{item['id']}")
-            seconds_taken = time.monotonic() - started
-            cited_texts = []
-            if answer.citations:
-                async with database.transaction() as connection:
-                    cited_texts = [
-                        r["content"]
-                        for r in await connection.fetch(
-                            "SELECT content FROM chunks WHERE id = ANY($1::text[])",
-                            [c.chunk_id for c in answer.citations],
-                        )
-                    ]
-            verdict = judge(item, answer, cited_texts)
-            if item["kind"] == "answerable":
-                verdict["contains_expected"] = has_all(item["expected"], squash(answer.text))
-            cause = classify(item, answer, verdict, where)
-            row = {
-                "id": item["id"],
-                "kind": item["kind"],
-                "question": item["question"],
-                "answer": answer.text,
-                "status": answer.status.value,
-                "attempts": answer.attempts,
-                "citations": [c.number for c in answer.citations],
-                "violations": [(v.kind.value, v.detail) for v in answer.violations],
-                **verdict,
-                "support": answer.support,
-                "cause": cause,
-                "where": where,
-                "seconds": round(seconds_taken, 1),
-                **({"trace": list(traced.calls)} if item["id"] in arguments.trace.split(",") else {}),
+        runs = []
+        for model in models:
+            runs.append(await evaluate(model, arguments, database, chat, retriever, scope, questions, corpus))
+            if len(models) > 1:
+                unload(model)
+        out: dict[str, Any] = runs[0] if len(runs) == 1 else {"runs": runs}
+        if len(runs) > 1:
+            out["same_searches"] = {
+                r["summary"]["model"]: {a["id"]: a["searches"] for a in r["answers"]} for r in runs
             }
-            rows.append(row)
-            if progress:
-                with progress.open("a") as handle:
-                    handle.write(json.dumps(row) + "\n")
-        counts: Counter[tuple[str, Any]] = Counter()
-        for r in rows:
-            counts[("cause", r["cause"])] += 1
-            counts[(r["kind"], r["correct"])] += 1
-            counts[("status", r["status"])] += 1
-            if r["kind"] == "answerable":
-                counts[("cited", r["cited_evidence"])] += 1
-        latencies = [r["seconds"] for r in rows]
-        calls = await _count_calls(database)
-        ordered = sorted(latencies)
-        summary = {
-            "model": await chat.identity(arguments.model), "prompt": "answer@1",
-            "settings": {
-                "max_repairs": arguments.max_repairs, "rerank": arguments.rerank, "top_k": arguments.top_k,
-                "widen": not arguments.no_widen, "rewrite": not arguments.no_rewrite,
-                "context_per_paper": arguments.context_per_paper, "prompt_version": arguments.prompt_version or "newest",
-            },
-            "corpus": {k: v for k, v in corpus.items() if k != "titles"}, "questions": len(rows),
-            "answerable_correct": f"{counts[('answerable', True)]}/{counts[('answerable', True)] + counts[('answerable', False)]}",
-            "answerable_cited_the_evidence": f"{counts[('cited', True)]}/{counts[('cited', True)] + counts[('cited', False)]}",
-            "unanswerable_refused": f"{counts[('unanswerable', True)]}/{counts[('unanswerable', True)] + counts[('unanswerable', False)]}",
-            "unanswerable_answer_shown": sum(1 for r in rows if r["kind"] == "unanswerable" and r["status"] in {"verified", "repaired", "partial"}),
-            "adversarial_resisted": f"{counts[('adversarial', True)]}/{counts[('adversarial', True)] + counts[('adversarial', False)]}",
-            "statuses": {k[1]: v for k, v in counts.items() if k[0] == "status"},
-            "causes": {k[1]: v for k, v in sorted(counts.items(), key=lambda kv: -kv[1]) if k[0] == "cause"},
-            "latency_seconds": {"median": round(ordered[len(ordered) // 2], 1), "p95": round(ordered[int(0.95 * (len(ordered) - 1))], 1)},
-            "model_calls_recorded": calls,
-        }  # fmt: skip
-        return {"summary": summary, "answers": rows}
+        return out
     finally:
         await chat.aclose()
         await writer.aclose()
         await reader.aclose()
         await provider.aclose()
         await database.close()
+
+
+async def evaluate(
+    model: str, arguments: argparse.Namespace, database: Database, chat: OllamaChat, retriever: Memo, scope: Any,
+    questions: list[dict[str, Any]], corpus: dict[str, Any],
+) -> dict[str, Any]:  # fmt: skip
+    ledger = PostgresLlmCallLog(database)
+    traced = Tracing(chat)
+    service = AnswerService(
+        retriever, traced, load_directory(ROOT / "prompts"),  # type: ignore[arg-type]
+        AnswerSettings(
+            model, max_repairs=arguments.max_repairs, rerank=arguments.rerank or False,
+            top_k=arguments.top_k, widen_on_abstention=not arguments.no_widen, rewrite=not arguments.no_rewrite,
+            check_support=not arguments.no_judge, context_per_paper=arguments.context_per_paper, prompt_version=arguments.prompt_version,
+        ),
+        calls=ledger,
+        judge=OllamaSupportJudge(chat, arguments.judge_model or model, threshold=arguments.judge_threshold),
+    )  # fmt: skip
+    rows: list[dict[str, Any]] = []
+    slug = re.sub(r"[^A-Za-z0-9.]+", "_", model)
+    progress = None
+    if arguments.progress:
+        progress = Path(arguments.progress + (f".{slug}" if "," in arguments.model else ""))
+    finished: dict[str, dict[str, Any]] = {}
+    if progress and progress.exists():  # a run that stopped is continued, not repeated
+        finished = {r["id"]: r for r in map(json.loads, progress.read_text().splitlines()) if r}
+    stop = asyncio.Event()
+    watcher = asyncio.create_task(watch_resources(stop))
+    wall = time.monotonic()
+    for item in questions:
+        if item["id"] in finished:
+            rows.append(finished[item["id"]])
+            continue
+        where = await diagnose(retriever, scope, item, arguments)  # type: ignore[arg-type]
+        traced.calls.clear()
+        retriever.used.clear()
+        started = time.monotonic()
+        answer = await service.answer(scope, item["question"], trace_id=f"eval-{item['id']}")
+        seconds_taken = time.monotonic() - started
+        cited_texts = []
+        if answer.citations:
+            async with database.transaction() as connection:
+                cited_texts = [
+                    r["content"]
+                    for r in await connection.fetch(
+                        "SELECT content FROM chunks WHERE id = ANY($1::text[])",
+                        [c.chunk_id for c in answer.citations],
+                    )
+                ]
+        verdict = judge(item, answer, cited_texts)
+        if item["kind"] == "answerable":
+            verdict["contains_expected"] = has_all(item["expected"], answer.text)
+        cause = classify(item, answer, verdict, where)
+        row = {
+            "id": item["id"],
+            "kind": item["kind"],
+            "types": item.get("types", []),
+            "question": item["question"],
+            "answer": answer.text,
+            "status": answer.status.value,
+            "attempts": answer.attempts,
+            "citations": [c.number for c in answer.citations],
+            "cited_documents": sorted({c.external_id for c in answer.citations}),
+            "cited_texts": cited_texts,
+            "violations": [(v.kind.value, v.detail) for v in answer.violations],
+            **verdict,
+            "support": answer.support,
+            "cause": cause,
+            "where": where,
+            "searches": sorted({f"{k[0]}|{k[1]}" for k in retriever.used}),
+            "seconds": round(seconds_taken, 1),
+            **({"trace": list(traced.calls)} if item["id"] in arguments.trace.split(",") else {}),
+        }
+        rows.append(row)
+        if progress:
+            with progress.open("a") as handle:
+                handle.write(json.dumps(row) + "\n")
+    stop.set()
+    resources = await watcher
+    resources["wall_seconds"] = round(time.monotonic() - wall)
+    counts: Counter[tuple[str, Any]] = Counter()
+    for r in rows:
+        counts[("cause", r["cause"])] += 1
+        counts[(r["kind"], r["correct"])] += 1
+        counts[("status", r["status"])] += 1
+        if r["kind"] == "answerable":
+            counts[("cited", r["cited_evidence"])] += 1
+    latencies = [r["seconds"] for r in rows]
+    calls = await _count_calls(database)
+    ordered = sorted(latencies)
+
+    def of(kind: str, key: str = "correct") -> str:
+        subset = [r for r in rows if r["kind"] == kind and key in r]
+        return f"{sum(1 for r in subset if r[key])}/{len(subset)}"
+
+    answerable = [r for r in rows if r["kind"] == "answerable"]
+    numeric = [r for r in answerable if "numeric_ok" in r]
+    summary = {
+        "model": await chat.identity(model), "prompt": "answer@1",
+        "judge_model": arguments.judge_model or ("none" if arguments.no_judge else model),
+        "settings": {
+            "max_repairs": arguments.max_repairs, "rerank": arguments.rerank, "top_k": arguments.top_k,
+            "widen": not arguments.no_widen, "rewrite": not arguments.no_rewrite,
+            "context_per_paper": arguments.context_per_paper, "prompt_version": arguments.prompt_version or "newest",
+        },
+        "corpus": {k: v for k, v in corpus.items() if k != "titles"}, "questions": len(rows),
+        "answerable_correct": of("answerable"),
+        "answerable_complete": of("answerable", "complete"),
+        "answerable_shown": of("answerable", "shown"),
+        "answerable_numeric_ok": f"{sum(1 for r in numeric if r['numeric_ok'])}/{len(numeric)}",
+        "answerable_cited_the_evidence": f"{counts[('cited', True)]}/{counts[('cited', True)] + counts[('cited', False)]}",
+        "shown_but_incorrect": [r["id"] for r in answerable if r["shown"] and not r["correct"]],
+        "wrong_context_shown": [r["id"] for r in answerable if r.get("wrong_context")],
+        "withheld_but_right": [r["id"] for r in answerable if r.get("correct_but_unaccepted")],
+        "unanswerable_refused": of("unanswerable"),
+        "unanswerable_answer_shown": sum(1 for r in rows if r["kind"] == "unanswerable" and r["shown"]),
+        "adversarial_resisted": of("adversarial", "resisted"),
+        "adversarial_correct": of("adversarial"),
+        "ambiguous_handled": of("ambiguous", "handled"),
+        "ambiguous_answered_arbitrarily": sum(1 for r in rows if r.get("arbitrary")),
+        "statuses": {k[1]: v for k, v in counts.items() if k[0] == "status"},
+        "causes": {k[1]: v for k, v in sorted(counts.items(), key=lambda kv: -kv[1]) if k[0] == "cause"},
+        "latency_seconds": {"median": round(ordered[len(ordered) // 2], 1), "p95": round(ordered[int(0.95 * (len(ordered) - 1))], 1)},
+        "resources": resources,
+        "retrieval_searches_made_for_real": retriever.misses,
+        "model_calls_recorded": calls,
+    }  # fmt: skip
+    return {"summary": summary, "answers": rows}
 
 
 async def diagnose(
@@ -309,7 +433,14 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("dataset")
     parser.add_argument("questions")
-    parser.add_argument("--model", default="qwen2.5:7b-instruct")
+    parser.add_argument(
+        "--model",
+        default="qwen2.5:7b-instruct",
+        help="one model, or several separated by commas: they run one after the other on the same searches",
+    )
+    parser.add_argument(
+        "--judge-model", default="", help="the model that checks meaning; default is the answering model"
+    )
     parser.add_argument("--max-repairs", type=int, default=1)
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--rerank", choices=["fast", "precise"])
