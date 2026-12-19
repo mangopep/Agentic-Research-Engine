@@ -119,6 +119,14 @@ def test_clean_start_is_healthy_and_protected(stack: None, token: str) -> None:
     assert state("worker")["Health"] == "healthy"
 
 
+@pytest.mark.model
+def test_the_pipeline_is_healthy_when_a_model_server_is_reachable(stack: None) -> None:
+    """The pipeline needs a real embedding model at start, so it is not in the stack CI starts: run with
+    `make test-models` on a machine with ollama and nomic-embed-text."""
+    compose("--profile=models", "up", "--detach", "--wait", "--wait-timeout=180", "pipeline")
+    assert state("pipeline")["Health"] == "healthy"
+
+
 def test_no_program_in_the_image_can_change_user(stack: None) -> None:
     search = "find / -xdev -type f -perm /6000 2>/dev/null; true"  # some folders are closed to us
     assert compose("exec", "-T", "api", "sh", "-c", search) == ""

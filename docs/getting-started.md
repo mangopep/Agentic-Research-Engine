@@ -58,10 +58,23 @@ curl -H "Authorization: Bearer $(cat .secrets/rag_api_token)" http://127.0.0.1:8
 
 `commit` is `unknown` unless you build with `BUILD_COMMIT=$(git rev-parse HEAD)` set.
 
+## Turn uploaded papers into searchable passages
+
+The `pipeline` service reads, splits and embeds stored documents and keeps the search index equal to the database.
+It needs a model server when it starts, so it is not part of the `app` profile. With Ollama running on the host and
+the embedding model pulled (`ollama pull nomic-embed-text`):
+
+```sh
+docker compose --profile app --profile models up -d --build --wait
+```
+
+Without a model server the service waits and reports itself unhealthy, which is the truth about it: nothing can be
+embedded.
+
 ## Stop it
 
 ```sh
-docker compose --profile app down   # keeps your data
+docker compose --profile app --profile models down   # keeps your data
 ```
 
 `docker compose down --volumes` deletes the database and stored documents. Use it only if you mean to.

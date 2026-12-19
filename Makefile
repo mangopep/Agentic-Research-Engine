@@ -116,7 +116,7 @@ test-e2e: ## Real-browser acceptance against the running application (make demo 
 	$(UV_RUN) pytest -m e2e tests/e2e
 
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
-	$(UV_RUN) pytest -m "stack and not benchmark"
+	$(UV_RUN) pytest -m "stack and not benchmark and not model"
 
 bench-reconcile: ## Measure save latency during reconciliation on a quiet host, about 40 minutes (needs Docker)
 	$(UV_RUN) pytest -m benchmark tests/integration/test_reconcile_diagnostic.py

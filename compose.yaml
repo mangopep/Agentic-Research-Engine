@@ -223,7 +223,11 @@ services:
       start_period: 10s
 
   pipeline: # turns stored documents into searchable passages, every few seconds, for uploads and bulk ingestion alike
+    # Needs a model server at start (it reads the embedding model's identity and tokenizer), so it has its own
+    # profile: `docker compose --profile app --profile models up`. Without a model server it would wait,
+    # unhealthy, which is the truth, but not what a stack without models should be asked to prove.
     <<: *app
+    profiles: [models]
     command: [python, -m, rag_engine.apps.pipeline, --secrets-dir, /run/secrets]
     environment:
       <<: *app-environment
