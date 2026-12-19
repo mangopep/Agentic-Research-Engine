@@ -72,6 +72,17 @@ The interface is a research workspace of Apple-level finish, built on the existi
 | Honesty | Every value comes from the API. A view whose backend does not exist yet says so and is listed as a gap, not drawn with sample data |
 | Acceptance | Playwright against the real stack and real models: all eight themes, three viewports with real screenshots inspected, keyboard use, WCAG 2.2 AA contrast checks (axe), streaming, citations, upload, comparison, errors and recovery; layout shift, load time and memory recorded |
 
+### M14 additions: mobile, scrolling, performance, security (added 2026-12-19)
+
+| Area | Requirement | Status and plan |
+|---|---|---|
+| Mobile | 320 to 2560 px, portrait and landscape; drawer navigation; bottom-sheet inspector; composer above the keyboard; safe areas and dynamic viewport height; 44 px targets; 16 px inputs (no zoom); no horizontal scroll; wide tables, equations and code scroll inside their own box | Built into the new styles and checked in Playwright at 320, 375, 390, 430, 768, 1024, 1440, 1920 and 2560 px. **Limit:** no physical phone or tablet is attached to this machine, so touch and keyboard behaviour is verified in Chromium, Firefox and WebKit device emulation only; that is stated in the acceptance record and real-device testing is left to the owner's pass |
+| Scrolling | Native scrolling; follow the stream only while the reader is at the bottom; a "jump to latest" control; stable position as content renders; restore position per conversation; bounded DOM | Built in the research view; measured with a long-conversation fixture that is labelled as a fixture, never shown as research |
+| Performance | LCP 2.5 s, INP 200 ms, CLS 0.1, acknowledgement 100 ms, no sustained long tasks, no unbounded memory growth; cold and warm separately; mobile CPU and slow-network throttling | Measured with Playwright and Chrome traces; P50 and P95 reported only where the sample justifies them; no frameworks, no web fonts, no build step, so the payload is small by construction |
+| Frontend security | No raw HTML from models or documents; links limited to http(s) and same-origin; strict CSP; frame protection; Permissions-Policy; private responses not cached; no secrets in the bundle | Text-only rendering is built and tested (no `innerHTML`, enforced by a test over every UI file). To add: Permissions-Policy, a streamed-XSS test, URL-scheme checks. **Decision needed later:** the access token is held in `sessionStorage` (this tab only, never `localStorage`); an HttpOnly cookie session with CSRF protection needs a login route and per-user identity that do not exist yet (REQ-36, REQ-76), so it is tracked there, not claimed |
+| Lifecycle latency | Request acceptance, retrieval, reranking, context, time to first token, first verified content, streaming rate, verification, total, cancellation | Server-side timings exist for retrieve, rerank and total; first token, first verified content and cancellation are not yet recorded. To be added and measured before any optimisation |
+| Browsers | Chromium, Firefox, WebKit | Playwright runs all three |
+
 ## M15 — Final acceptance and release preparation (REQ-80 to REQ-82, F-08, F-12 to F-14)
 
 All open: traceability for groups C–G, the remaining OCR and backup risk treatment (REQ-07, REQ-08, REQ-66), resource measurements, clean-clone installation, API documentation, runbooks, release and rollback notes, and the owner's acceptance pack. REQ-82 is the owner's, and Phase 3 does not start before it.
