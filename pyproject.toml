@@ -141,7 +141,7 @@ module = ["asyncpg", "boto3.*", "botocore.*", "pdfminer.*", "pypdf.*", "pdfplumb
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["axe_playwright_python.*"]  # the browser acceptance tests only
+module = ["axe_playwright_python.*", "playwright.*", "fastembed.*"]  # optional: the e2e group and the rerank extra
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

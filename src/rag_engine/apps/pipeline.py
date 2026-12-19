@@ -18,6 +18,7 @@ import logging
 import signal
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -27,7 +28,7 @@ from rag_engine.apps import process, runtime
 from rag_engine.apps.config import Settings
 from rag_engine.apps.search_settings import index_config
 from rag_engine.engine.core.context import request_context
-from rag_engine.engine.core.errors import ConflictError, EngineError
+from rag_engine.engine.core.errors import ConflictError, DependencyUnavailableError, EngineError
 from rag_engine.engine.services.index_sync import IndexSync
 
 log = logging.getLogger("rag_engine.pipeline")
@@ -76,17 +77,37 @@ async def one_pass(services: process.Services, sync: IndexSync, seconds: float) 
     return done
 
 
+async def until_available[T](
+    open_: Callable[[], Awaitable[T]], stop: asyncio.Event, heartbeat: Path, wait: float = PASS_SECONDS
+) -> T | None:
+    """Keep trying while a dependency (the model server, the search index) is down, instead of dying.
+
+    The process stays up and reports itself unhealthy meanwhile: a restart loop would say the same and hide
+    the reason. Returns None only when asked to stop.
+    """
+    while not stop.is_set():
+        try:
+            return await open_()
+        except DependencyUnavailableError as error:
+            beat(heartbeat, healthy=False)
+            log.warning("waiting for a dependency", extra={"reason": error.detail[:200]})
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=wait)
+    return None
+
+
 async def serve(settings: Settings, stop: asyncio.Event, heartbeat: Path = HEARTBEAT) -> int:
     config = index_config(settings, writer=True)
     if config is None:
         log.error("the search index is not configured (RAG_OPENSEARCH_*)")
         return 2
-    services = await process.build(settings)
+    services = await until_available(lambda: process.build(settings), stop, heartbeat)
     if services is None:
-        return 2
+        return 2 if not stop.is_set() else 0
     index = OpenSearchIndex(config, services.provider.model)
     try:
-        await index.ensure()
+        if await until_available(index.ensure, stop, heartbeat) is None and stop.is_set():
+            return 0
         sync = IndexSync(PostgresIndexSource(services.database), index, services.provider.model.identity)
         log.info("started", extra={"version": runtime.VERSION})
         while not stop.is_set():

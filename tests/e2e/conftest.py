@@ -9,66 +9,65 @@ Set E2E_URL and E2E_TOKEN to point at another installation; E2E_BROWSERS picks e
 (default chromium; chromium,firefox,webkit for all three).
 """
 
+import importlib.util
 import os
 from collections.abc import Iterator
 
 import pytest
 
-pytest.importorskip("playwright", reason="install the e2e group: uv sync --group e2e")
-from playwright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
+if importlib.util.find_spec("playwright") is None:
+    # The e2e group is not installed (CI's default install): these tests are not collected at all.
+    collect_ignore_glob = ["test_*.py"]
+else:
+    from playwright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
 
-from e2e.support import URL, sign_in
+    from e2e.support import URL, sign_in
 
+    def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+        for item in items:
+            if "tests/e2e" in str(item.fspath).replace("\\", "/"):
+                item.add_marker(pytest.mark.e2e)
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    for item in items:
-        if "tests/e2e" in str(item.fspath).replace("\\", "/"):
-            item.add_marker(pytest.mark.e2e)
+    @pytest.fixture(scope="session")
+    def pw() -> Iterator[Playwright]:
+        with sync_playwright() as p:
+            yield p
 
+    @pytest.fixture(scope="session", params=os.environ.get("E2E_BROWSERS", "chromium").split(","))
+    def browser(pw: Playwright, request: pytest.FixtureRequest) -> Iterator[Browser]:
+        b = getattr(pw, request.param).launch()
+        yield b
+        b.close()
 
-@pytest.fixture(scope="session")
-def pw() -> Iterator[Playwright]:
-    with sync_playwright() as p:
+    @pytest.fixture(scope="session")
+    def reachable() -> None:
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(f"{URL}/health/live", timeout=5)  # noqa: S310
+        except OSError:
+            pytest.skip(f"the application is not running at {URL} (make demo)")
+
+    @pytest.fixture
+    def context(browser: Browser, reachable: None) -> Iterator[BrowserContext]:
+        c = browser.new_context(viewport={"width": 1280, "height": 800})
+        yield c
+        c.close()
+
+    @pytest.fixture
+    def page(context: BrowserContext) -> Iterator[Page]:
+        p = context.new_page()
+        errors: list[str] = []
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.on(
+            "console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None
+        )
+        p.allowed = []  # type: ignore[attr-defined]  # messages a test provokes on purpose
         yield p
+        unexpected = [e for e in errors if not any(a in e for a in p.allowed)]  # type: ignore[attr-defined]
+        assert unexpected == [], f"the page logged errors: {unexpected}"
 
-
-@pytest.fixture(scope="session", params=os.environ.get("E2E_BROWSERS", "chromium").split(","))
-def browser(pw: Playwright, request: pytest.FixtureRequest) -> Iterator[Browser]:
-    b = getattr(pw, request.param).launch()
-    yield b
-    b.close()
-
-
-@pytest.fixture(scope="session")
-def reachable() -> None:
-    import urllib.request
-
-    try:
-        urllib.request.urlopen(f"{URL}/health/live", timeout=5)  # noqa: S310
-    except OSError:
-        pytest.skip(f"the application is not running at {URL} (make demo)")
-
-
-@pytest.fixture
-def context(browser: Browser, reachable: None) -> Iterator[BrowserContext]:
-    c = browser.new_context(viewport={"width": 1280, "height": 800})
-    yield c
-    c.close()
-
-
-@pytest.fixture
-def page(context: BrowserContext) -> Iterator[Page]:
-    p = context.new_page()
-    errors: list[str] = []
-    p.on("pageerror", lambda e: errors.append(str(e)))
-    p.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None)
-    p.allowed = []  # type: ignore[attr-defined]  # messages a test provokes on purpose
-    yield p
-    unexpected = [e for e in errors if not any(a in e for a in p.allowed)]  # type: ignore[attr-defined]
-    assert unexpected == [], f"the page logged errors: {unexpected}"
-
-
-@pytest.fixture
-def signed_in(page: Page) -> Page:
-    sign_in(page)
-    return page
+    @pytest.fixture
+    def signed_in(page: Page) -> Page:
+        sign_in(page)
+        return page
