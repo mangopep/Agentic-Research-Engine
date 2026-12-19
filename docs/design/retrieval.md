@@ -1,6 +1,6 @@
 # Retrieval and Generation
 
-!!! info "Status"
+!!! info "Status: partly implemented"
     **Implemented and tested on real services:** keyword, vector and hybrid search, the PostgreSQL re-check, the unverified-numbers flag on every result, and an optional model reranker (measured, see below).
     **Not yet built:** the API, context building, generation and the citation check (milestones M12 and M13).
 

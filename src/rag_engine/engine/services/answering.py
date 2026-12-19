@@ -15,7 +15,7 @@ Every model call is recorded (model digest, prompt id, version and hash, tokens,
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -44,6 +44,8 @@ from rag_engine.engine.services.retrieval import Retriever
 
 log = logging.getLogger("rag_engine.answering")
 
+Progress = Callable[[str], Awaitable[None]]  # told the stage the answer is in: retrieving, generating, ...
+
 WORDS = re.compile(r"\w+")
 DUPLICATE_OVERLAP = 0.85  # two passages sharing this much of their words are one passage
 
@@ -65,6 +67,10 @@ class AnswerSettings:
             raise InvalidInputError("max_repairs is between 0 and 3: correction is bounded")
         if not 1 <= self.per_document <= self.top_k:
             raise InvalidInputError("per_document is between 1 and top_k")
+
+
+async def _ignore(stage: str) -> None:
+    return None
 
 
 def build_evidence(hits: Sequence[Retrieved], per_document: int, budget_chars: int) -> list[EvidencePassage]:
@@ -141,8 +147,17 @@ class AnswerService:
         self._retriever, self._chat, self._prompts = retriever, chat, prompts
         self._settings, self._calls, self._judge = settings, calls, judge
 
-    async def answer(self, scope: AccessScope, question: str, *, trace_id: str | None = None) -> Answer:
+    async def answer(
+        self,
+        scope: AccessScope,
+        question: str,
+        *,
+        trace_id: str | None = None,
+        progress: Progress | None = None,
+    ) -> Answer:
         trace = trace_id or str(uuid4())
+        tell = progress or _ignore
+        await tell("retrieving")
         seconds: dict[str, float] = {}
         started = time.monotonic()
         s = self._settings
@@ -162,6 +177,7 @@ class AnswerService:
                 note="nothing was retrieved, so the model was not called",
             )
 
+        await tell("generating")
         template = self._prompts.get("answer")
         passages = render_evidence(evidence)
         rendered = template.render({"passages": passages, "question": question})
@@ -169,9 +185,11 @@ class AnswerService:
             rendered, template.temperature, template.max_tokens, trace, "answer", evidence
         )
         attempts = 1
+        await tell("verifying")
         violations = await self._check(text, evidence)
         status = AnswerStatus.VERIFIED
         while violations and attempts <= s.max_repairs and text.strip() != REFUSAL:
+            await tell("correcting")
             repair = self._prompts.get("answer-repair")
             problems = "\n".join(f"- {v.sentence}: {v.detail}" for v in violations)[
                 : repair.variables[3].max_chars
@@ -183,6 +201,7 @@ class AnswerService:
                 rendered, repair.temperature, repair.max_tokens, trace, "repair", evidence
             )
             attempts += 1
+            await tell("verifying")
             violations = await self._check(text, evidence)
             status = AnswerStatus.REPAIRED
         seconds["total"] = round(time.monotonic() - started, 3)

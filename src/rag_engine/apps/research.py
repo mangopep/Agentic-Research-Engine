@@ -1,0 +1,142 @@
+"""The question-answering stack as one dependency of the API: models, search, prompts and the services.
+
+It is built when the API starts and needs the Ollama server, the search index (read account only) and
+PostgreSQL. Without them the API still serves health and listings, and every question answers 503 saying
+what is missing, instead of the process refusing to start.
+"""
+
+import logging
+from uuid import UUID
+
+from rag_engine.adapters.ollama import OllamaEmbeddings
+from rag_engine.adapters.ollama.chat import OllamaChat
+from rag_engine.adapters.ollama.rerank import OllamaReranker
+from rag_engine.adapters.opensearch.index import OpenSearchIndex
+from rag_engine.adapters.postgres import Database
+from rag_engine.adapters.postgres.catalog import Catalog
+from rag_engine.adapters.postgres.index_source import PostgresPassageStore
+from rag_engine.adapters.postgres.llm_calls import PostgresLlmCallLog
+from rag_engine.adapters.prompt_files import load_directory
+from rag_engine.apps.config import Settings
+from rag_engine.apps.search_settings import index_config
+from rag_engine.engine.core.embedding import Embedded
+from rag_engine.engine.core.errors import DependencyUnavailableError, InvalidInputError, NotFoundError
+from rag_engine.engine.core.indexing import AccessScope
+from rag_engine.engine.core.llm_calls import LlmCallLog
+from rag_engine.engine.core.retrieval import Passage
+from rag_engine.engine.services.answering import AnswerService, AnswerSettings
+from rag_engine.engine.services.embedder import Embedder
+from rag_engine.engine.services.retrieval import Retriever
+
+log = logging.getLogger("rag_engine.research")
+
+
+class _QueryEmbedder:
+    def __init__(self, provider: OllamaEmbeddings) -> None:
+        from rag_engine.engine.core.embedding import EmbeddingLimits
+
+        self._embedder = Embedder(provider, EmbeddingLimits(max_items=16, max_tokens=8192))
+        self.model_identity = provider.model.identity
+
+    async def embed_query(self, text: str) -> Embedded:
+        return await self._embedder.embed_query(text)
+
+
+class Research:
+    """A dependency in the API's sense (`name`, `open`, `check`, `close`), plus what the routes call."""
+
+    name = "research"
+
+    def __init__(self, settings: Settings, database: Database) -> None:
+        self._settings, self._database = settings, database
+        self.catalog = Catalog(database)
+        self.passages: PostgresPassageStore | None = None
+        self.retriever: Retriever | None = None
+        self.answers: AnswerService | None = None
+        self.model_identity = ""
+        self.chat_identity = ""
+        self.missing: list[str] = []
+        self._provider: OllamaEmbeddings | None = None
+        self._chat: OllamaChat | None = None
+        self._index: OpenSearchIndex | None = None
+        self._ledger: LlmCallLog = PostgresLlmCallLog(database)
+
+    async def open(self) -> None:
+        s = self._settings
+        config = index_config(s, writer=False)
+        ollama_url = s.ollama_url
+        if config is None:
+            self.missing.append("the search index (RAG_OPENSEARCH_URL and the searcher account)")
+        if not ollama_url:
+            self.missing.append("the model server (RAG_OLLAMA_URL)")
+        if config is None or not ollama_url:
+            log.warning("questions cannot be answered", extra={"missing": self.missing})
+            return
+        try:
+            self._provider = await OllamaEmbeddings.connect(
+                ollama_url, s.embedding_model, document_prefix=s.embedding_document_prefix,
+                query_prefix=s.embedding_query_prefix,
+            )  # fmt: skip
+            self._chat = OllamaChat(ollama_url, read_timeout=300)
+            self.chat_identity = await self._chat.identity(s.chat_model)
+        except DependencyUnavailableError as error:
+            self.missing.append(f"the model server ({error.detail})")
+            await self.close()
+            return
+        except Exception as error:  # a model that is not pulled: say which, and keep the API up
+            self.missing.append(str(getattr(error, "detail", error))[:200])
+            await self.close()
+            return
+        self.model_identity = self._provider.model.identity
+        self._index = OpenSearchIndex(config, self._provider.model)
+        self.passages = PostgresPassageStore(self._database)
+        reranker = OllamaReranker(self._chat, s.chat_model)
+        self.retriever = Retriever(
+            self._index, self.passages, _QueryEmbedder(self._provider), reranker=reranker, candidates=50
+        )
+        self.answers = AnswerService(
+            self.retriever, self._chat, load_directory(s.prompts_dir), AnswerSettings(s.chat_model),
+            calls=self._ledger,
+        )  # fmt: skip
+
+    async def check(self) -> None:
+        if self.missing or self._chat is None or self._index is None:
+            raise DependencyUnavailableError("; ".join(self.missing) or "not started")
+        await self._chat.identity(self._settings.chat_model)
+        await self._index.current()
+
+    async def close(self) -> None:
+        for closer in (self._chat, self._provider, self._index):
+            if closer is not None:
+                try:
+                    await closer.aclose()
+                except Exception:
+                    log.debug("a client did not close cleanly", exc_info=True)
+        self._chat = self._provider = self._index = None
+
+    def require(self) -> tuple[Retriever, AnswerService, PostgresPassageStore]:
+        if self.retriever is None or self.answers is None or self.passages is None:
+            raise DependencyUnavailableError("questions cannot be answered now: " + "; ".join(self.missing))
+        return self.retriever, self.answers, self.passages
+
+    async def scope(self, collection: str | UUID | None, documents: list[UUID] | None = None) -> AccessScope:
+        """The collections a question may use. A name or id is checked against the catalog; none given means
+        every collection, which is what a single-user local installation wants."""
+        known = await self.catalog.collections()
+        if collection is None:
+            chosen = {c.id for c in known}
+        else:
+            chosen = {c.id for c in known if c.id == collection or c.name == str(collection)}
+            if not chosen:
+                raise NotFoundError(f"there is no collection {collection}")
+        if not chosen:
+            raise InvalidInputError("there are no collections to search yet")
+        return AccessScope(frozenset(chosen), frozenset(documents or ()))
+
+    async def passage(self, chunk_id: str) -> Passage:
+        _, _, passages = self.require()
+        scope = await self.scope(None)
+        found = await passages.passages(scope, self.model_identity, [chunk_id])
+        if not found:
+            raise NotFoundError("there is no such passage, or it can no longer be read")
+        return found[0]

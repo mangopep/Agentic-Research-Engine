@@ -16,6 +16,8 @@ from rag_engine.apps.config import Settings
 from rag_engine.apps.logs import Redactor
 from rag_engine.apps.middleware import RequestGuard
 from rag_engine.apps.problems import MEDIA_TYPE, problem_details
+from rag_engine.apps.research import Research
+from rag_engine.apps.research_api import router as research_router
 from rag_engine.engine.core import errors
 
 log = logging.getLogger("rag_engine.api")
@@ -25,6 +27,7 @@ def create_app(
     settings: Settings,
     dependencies: Sequence[runtime.Dependency],
     instruments: telemetry.Telemetry | None = None,
+    research: Research | None = None,
 ) -> FastAPI:
     instruments = instruments or telemetry.Telemetry()
     redactor = Redactor(settings.secret_values())
@@ -33,10 +36,14 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         for dependency in dependencies:
             await dependency.open()
+        if research is not None:
+            await research.open()  # not a readiness dependency: the API is useful without it
         log.info("started", extra={"version": runtime.VERSION, "commit": settings.build_commit})
         try:
             yield
         finally:
+            if research is not None:
+                await research.close()
             for dependency in reversed(dependencies):
                 await dependency.close()
             await instruments.close()
@@ -101,6 +108,9 @@ def create_app(
             status_code=200 if healthy else 503,
         )
 
+    if research is not None:
+        app.include_router(research_router(research))
+
     @app.get("/version")
     async def version() -> dict[str, str]:
         return {"version": runtime.VERSION, "commit": settings.build_commit}
@@ -110,6 +120,7 @@ def create_app(
 
 def main(argv: Sequence[str] | None = None) -> None:
     settings = runtime.start(runtime.argument_parser("Run the HTTP API.").parse_args(argv))
+    database = runtime.database_from(settings)
     # After a graceful shutdown uvicorn raises the signal again. Absorb it, so that a requested
     # stop exits with status 0 instead of looking like a crash.
     for number in (signal.SIGTERM, signal.SIGINT):
@@ -117,8 +128,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     uvicorn.run(
         create_app(
             settings,
-            [runtime.database_from(settings)],
+            [database],
             telemetry.configure(settings.otlp_endpoint, "rag-api"),
+            Research(settings, database),
         ),
         host=settings.bind_host,
         port=settings.port,

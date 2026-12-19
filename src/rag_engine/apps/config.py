@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     opensearch_indexer_password: SecretStr | None = Field(default=None, min_length=1)
     opensearch_searcher_user: str = "rag-searcher"
     opensearch_searcher_password: SecretStr | None = Field(default=None, min_length=1)
+    # The model that writes answers (and judges passages when reranking is on), and where the versioned
+    # prompts are. Answers need the Ollama server and the search index above.
+    chat_model: str = Field(default="qwen2.5:7b-instruct", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
+    prompts_dir: Path = Path("prompts")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 
