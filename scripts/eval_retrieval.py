@@ -37,6 +37,7 @@ from typing import Any
 from uuid import UUID
 
 from local_secrets import create
+from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
 from rag_engine.adapters.jats import JatsExtractor
 from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
@@ -51,13 +52,24 @@ from rag_engine.engine.core.embedding import EmbeddingLimits
 from rag_engine.engine.core.extraction import BlockKind
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.processing import ProcessedChunk
-from rag_engine.engine.core.retrieval import SearchMode
+from rag_engine.engine.core.retrieval import PRECISE, RerankProfile, SearchMode
 from rag_engine.engine.services.chunker import Chunker
 from rag_engine.engine.services.embedder import Embedder
 from rag_engine.engine.services.index_sync import IndexSync
 from rag_engine.engine.services.retrieval import Retriever
 
 PROJECT = "rag-engine-retrieval-eval"
+CACHE = Path.home() / ".cache" / "rag-engine" / "rerankers"
+
+
+def rss_mib() -> float:
+    """This process's resident memory now, in MiB."""
+    out = subprocess.run(  # noqa: S603
+        ["/bin/ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True, text=True, check=True
+    )
+    return int(out.stdout.strip()) / 1024
+
+
 DATABASE_PORT, SEARCH_PORT = 35460, 39210
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = (
@@ -205,7 +217,7 @@ async def evaluate(
     questions: list[dict[str, Any]],
     mode: SearchMode,
     top_k: int,
-    rerank: bool,
+    rerank: bool | str,
 ) -> dict[str, Any]:
     by_kind: dict[str, list[tuple[list[bool], list[bool]]]] = defaultdict(list)
     latencies: list[float] = []
@@ -283,15 +295,26 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                 json.dumps([dict(r) for r in rows], indent=1, default=list)
             )
         questions = json.loads(Path(arguments.questions).read_text()) if arguments.questions else []
-        chat = chat_client = OllamaChat(OLLAMA) if arguments.rerank else None
-        reranker = OllamaReranker(chat, arguments.rerank_model) if chat else None
+        reranker: Any = None
+        reranker_facts: dict[str, Any] = {}
+        if arguments.cross_encoder:
+            before = rss_mib()
+            reranker = CrossEncoderReranker(arguments.cross_encoder, cache_dir=str(CACHE))
+            reranker_facts = {
+                "reranker": reranker.name,
+                "cold_start_seconds": reranker.load(),
+                "memory_mib_added_by_model": round(rss_mib() - before, 1),
+            }
+        elif arguments.rerank:
+            chat_client = OllamaChat(OLLAMA)
+            reranker = OllamaReranker(chat_client, arguments.rerank_model)
+            reranker_facts = {"reranker": reranker.name + ":" + arguments.rerank_model}
         retriever = Retriever(
             reader,
             PostgresPassageStore(database),
             _QueryEmbedder(provider),
-            reranker=reranker,
+            profiles={PRECISE: RerankProfile(reranker, arguments.rerank_pool, 900.0)} if reranker else {},
             candidates=50,
-            rerank_pool=arguments.rerank_pool,
         )
         scope = AccessScope(frozenset({collection}))
         runs = []
@@ -303,11 +326,13 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
                     )
                 if reranker:
                     runs.append(
-                        await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=True)
+                        await evaluate(retriever, scope, questions, mode, arguments.top_k, rerank=PRECISE)
                     )
         return {
             "model": provider.model.identity,
             "corpus": {k: v for k, v in corpus.items() if k != "titles"},
+            "rerank_pool": arguments.rerank_pool,
+            **reranker_facts,
             "runs": runs,
         }
     finally:
@@ -337,6 +362,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--rerank", action="store_true", help="also run each mode with the Ollama reranker")
     parser.add_argument("--rerank-model", default="qwen2.5:7b-instruct")
     parser.add_argument("--rerank-pool", type=int, default=20, help="how many fused hits the reranker reads")
+    parser.add_argument(
+        "--cross-encoder",
+        help="rerank with this cross-encoder model (fastembed name) instead of the chat model",
+    )
     parser.add_argument("--only-rerank", action="store_true", help="skip the runs without the reranker")
     parser.add_argument("--dump-chunks")
     arguments = parser.parse_args(argv)

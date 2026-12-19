@@ -37,6 +37,7 @@ Repository = "https://github.com/mangopep/Agentic-Research-Engine"
 Issues = "https://github.com/mangopep/Agentic-Research-Engine/issues"
 
 [project.optional-dependencies]
+rerank = ["fastembed>=0.7,<1"]
 ocr = [
     "pillow>=13.0.0,<14",
     "pypdfium2>=5.15.2,<6",

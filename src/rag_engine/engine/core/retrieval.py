@@ -119,6 +119,21 @@ class Reranker(Protocol):
         ...
 
 
+FAST = "fast"
+PRECISE = "precise"
+RERANK_PROFILES = (FAST, PRECISE)
+
+
+@dataclass(frozen=True)
+class RerankProfile:
+    """One way of reranking: which reranker, how many fused candidates it reads, and how long it may take
+    before the fused order is kept instead. `fast` is a small cross-encoder, `precise` a chat model."""
+
+    reranker: Reranker
+    pool: int
+    timeout_seconds: float
+
+
 def reciprocal_rank_fusion(
     lists: Sequence[Sequence[Candidate]], *, weights: Sequence[float] | None = None, k: int = RRF_K
 ) -> list[tuple[str, float, tuple[tuple[str, int], ...]]]:

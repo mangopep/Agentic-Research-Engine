@@ -38,7 +38,13 @@
         <textarea id="question" rows="3" maxlength="2000" required placeholder="For example: How many patients were included in the thymoma study?"></textarea>
         <div class="row">
           <label class="inline">Collection <select id="collection"></select></label>
-          <label class="inline"><input type="checkbox" id="rerank" checked> Check passages more carefully (slower, more accurate)</label>
+          <label class="inline">Passage check
+            <select id="rerank">
+              <option value="precise" selected>Careful (about a minute, most accurate)</option>
+              <option value="fast">Quick (about a second)</option>
+              <option value="off">Off (fastest, least accurate)</option>
+            </select>
+          </label>
         </div>
         <details id="docs-box">
           <summary>Choose papers (optional; two or more to compare)</summary>

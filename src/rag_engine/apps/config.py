@@ -80,6 +80,18 @@ class Settings(BaseSettings):
     # The model that writes answers (and judges passages when reranking is on), and where the versioned
     # prompts are. Answers need the Ollama server and the search index above.
     chat_model: str = Field(default="qwen2.5:7b-instruct", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
+    # Reranking, asked for per request as "fast" or "precise" (ADR 0018). Fast is a small cross-encoder on the
+    # CPU; it needs the `rerank` extra and is simply unavailable without it. Precise asks the chat model about
+    # each passage. Each reads at most `pool` fused candidates and is cut off after `timeout` seconds, when
+    # the fused order is kept and the response says so.
+    rerank_fast_model: str = Field(
+        default="Xenova/ms-marco-MiniLM-L-6-v2", pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$"
+    )
+    rerank_fast_pool: int = Field(default=20, ge=1, le=50)
+    rerank_fast_timeout_seconds: float = Field(default=3.0, gt=0, le=60)
+    rerank_precise_pool: int = Field(default=20, ge=1, le=50)
+    rerank_precise_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    rerank_cache_dir: Path | None = None
     prompts_dir: Path = Path("prompts")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()

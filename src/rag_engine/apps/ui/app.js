@@ -148,7 +148,7 @@ function renderFinal(a) {
 
 async function ask(compare) {
   const question = $("question").value.trim(); if (!question) return;
-  const body = { question, collection: collectionName(), stream: true, rerank: $("rerank").checked };
+  const body = { question, collection: collectionName(), stream: true, rerank: $("rerank").value === "off" ? false : $("rerank").value };
   const docs = chosen();
   if (compare) body.documents = docs; else if (docs.length) body.documents = docs;
   resetAnswer();

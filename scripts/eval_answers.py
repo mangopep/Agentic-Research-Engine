@@ -42,6 +42,7 @@ from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.engine.core.answering import AnswerStatus
 from rag_engine.engine.core.indexing import AccessScope
+from rag_engine.engine.core.retrieval import PRECISE, RerankProfile
 from rag_engine.engine.services.answering import AnswerService, AnswerSettings
 from rag_engine.engine.services.index_sync import IndexSync
 from rag_engine.engine.services.retrieval import Retriever
@@ -94,7 +95,11 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         )
         reranker = OllamaReranker(chat, arguments.model) if arguments.rerank else None
         retriever = Retriever(
-            reader, PostgresPassageStore(database), _QueryEmbedder(provider), reranker=reranker, candidates=50
+            reader,
+            PostgresPassageStore(database),
+            _QueryEmbedder(provider),
+            profiles={PRECISE: RerankProfile(reranker, 20, 900.0)} if reranker else {},
+            candidates=50,
         )
         ledger = PostgresLlmCallLog(database)
         service = AnswerService(

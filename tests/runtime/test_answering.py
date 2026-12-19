@@ -15,7 +15,7 @@ from rag_engine.engine.core.embedding import Embedded
 from rag_engine.engine.core.errors import DependencyUnavailableError
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCall
-from rag_engine.engine.core.retrieval import Candidate, Passage
+from rag_engine.engine.core.retrieval import Candidate, Passage, RerankProfile, Retrieved
 from rag_engine.engine.services.answering import (
     AnswerService,
     AnswerSettings,
@@ -206,7 +206,6 @@ def test_text_inside_a_passage_cannot_close_its_quote_or_ask_for_anything_of_the
 
 
 def test_evidence_is_deduplicated_capped_per_paper_and_kept_within_its_budget() -> None:
-    from rag_engine.engine.core.retrieval import Retrieved
 
     hits = [
         Retrieved(passage(1, OXYGEN, paper="A"), 1.0),
@@ -299,3 +298,25 @@ def test_a_refusal_by_the_model_server_is_not_retried() -> None:
     with pytest.raises(DependencyFailedError):
         ask(service(World(passage(1, OXYGEN)), Refuses(), retry_wait_seconds=0))
     assert Refuses.calls == 1
+
+
+def test_the_request_chooses_the_reranking_profile_that_orders_the_evidence() -> None:
+    class Flip:
+        name = "flip"
+
+        async def rerank(self, question: str, hits: Sequence[Retrieved], top_k: int) -> list[Retrieved]:
+            return list(reversed(hits))[:top_k]
+
+    world = World(passage(1, DOSE), passage(2, OXYGEN))
+    retriever = Retriever(
+        world, world, world, candidates=10, profiles={"fast": RerankProfile(Flip(), 10, 5.0)}
+    )
+    reply = "29 (35.8%) infants went home with supplemental oxygen [1]."
+
+    def status(rerank: bool | str | None) -> AnswerStatus:
+        s = AnswerService(retriever, Script(reply, reply), PROMPTS, AnswerSettings("qwen"))
+        return asyncio.run(s.answer(SCOPE, "How many infants went home on oxygen?", rerank=rerank)).status
+
+    # Citation [1] is the first passage given to the model: the oxygen passage only after reranking.
+    assert status("fast") is AnswerStatus.VERIFIED
+    assert status(None) is not AnswerStatus.VERIFIED  # the service's own setting is off: fused order

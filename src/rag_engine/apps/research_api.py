@@ -10,6 +10,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import asdict
+from functools import partial
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -40,12 +41,12 @@ class Question(BaseModel):
 class SearchRequest(Question):
     mode: SearchMode = SearchMode.HYBRID
     top_k: int = Field(default=8, ge=1, le=30)
-    rerank: bool = False
+    rerank: bool | Literal["fast", "precise"] = False  # True means precise
 
 
 class AnswerRequest(Question):
     stream: bool = False
-    rerank: bool = False
+    rerank: bool | Literal["fast", "precise"] = False  # True means precise
 
 
 class CompareRequest(AnswerRequest):
@@ -209,11 +210,13 @@ def router(research: Research) -> APIRouter:
         trace = str(uuid4())
         if not body.stream:
             async with research.model_slot():
-                answer = await service.answer(scope, body.question, trace_id=trace)
+                answer = await service.answer(scope, body.question, trace_id=trace, rerank=body.rerank)
             return JSONResponse(answer_json(answer), headers={"X-Trace-ID": trace})
         research.check_capacity()  # refused here, with a status, not after the stream has begun
         return StreamingResponse(
-            stream(request, research, service.answer, scope, body.question, trace),
+            stream(
+                request, research, partial(service.answer, rerank=body.rerank), scope, body.question, trace
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Trace-ID": trace},
         )
@@ -225,11 +228,13 @@ def router(research: Research) -> APIRouter:
         trace = str(uuid4())
         if not body.stream:
             async with research.model_slot():
-                answer = await service.compare(scope, body.question, trace_id=trace)
+                answer = await service.compare(scope, body.question, trace_id=trace, rerank=body.rerank)
             return JSONResponse(answer_json(answer), headers={"X-Trace-ID": trace})
         research.check_capacity()
         return StreamingResponse(
-            stream(request, research, service.compare, scope, body.question, trace),
+            stream(
+                request, research, partial(service.compare, rerank=body.rerank), scope, body.question, trace
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Trace-ID": trace},
         )

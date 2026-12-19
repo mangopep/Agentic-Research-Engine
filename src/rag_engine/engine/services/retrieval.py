@@ -3,17 +3,20 @@
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError, InvalidInputError
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.retrieval import (
+    FAST,
     MAX_CANDIDATES,
+    PRECISE,
+    RERANK_PROFILES,
     Candidate,
     CandidateSearch,
     PassageStore,
     QueryEmbedder,
-    Reranker,
+    RerankProfile,
     RetrievalResult,
     Retrieved,
     SearchMode,
@@ -33,10 +36,9 @@ class Retriever:
         passages: PassageStore,
         embedder: QueryEmbedder,
         *,
-        reranker: Reranker | None = None,
+        profiles: Mapping[str, RerankProfile] | None = None,
         candidates: int = 50,
         weights: tuple[float, float] = (1.0, 1.0),
-        rerank_pool: int = 20,
     ) -> None:
         """`candidates` is how many each engine returns before fusion: more than the caller wants, because the
         PostgreSQL check drops some and the fusion needs depth to work with. `weights` are for (keyword,
@@ -44,8 +46,8 @@ class Retriever:
         if not 1 <= candidates <= MAX_CANDIDATES:
             raise InvalidInputError(f"candidates must be between 1 and {MAX_CANDIDATES}")
         self._search, self._passages, self._embedder = search, passages, embedder
-        self._reranker, self._candidates, self._weights = reranker, candidates, weights
-        self._pool = rerank_pool
+        self._profiles = dict(profiles or {})
+        self._candidates, self._weights = candidates, weights
 
     async def retrieve(
         self,
@@ -54,14 +56,16 @@ class Retriever:
         *,
         top_k: int = 8,
         mode: SearchMode = SearchMode.HYBRID,
-        rerank: bool = False,
+        rerank: bool | str = False,
     ) -> RetrievalResult:
+        """`rerank`: False (the fused order), "fast" or "precise" (a profile); True means "precise"."""
         if not question.strip():
             raise InvalidInputError("the question is empty")
         if len(question) > MAX_QUESTION_CHARS:
             raise InvalidInputError("the question is too long")
         if not 1 <= top_k <= MAX_TOP_K:
             raise InvalidInputError(f"top_k must be between 1 and {MAX_TOP_K}")
+        wanted_profile = _profile_name(rerank)
         seconds: dict[str, float] = {}
         started = time.monotonic()
         lists, degraded = await self._candidate_lists(scope, question, mode, seconds)
@@ -84,14 +88,25 @@ class Retriever:
             )
 
         reranked = False
-        if rerank and self._reranker is not None and hits:
-            pooled = hits[: max(self._pool, top_k)]
+        profile = self._profiles.get(wanted_profile) if wanted_profile else None
+        if wanted_profile and profile is None:
+            degraded = (degraded + "; " if degraded else "") + f"{wanted_profile} reranking is not available"
+        if profile is not None and hits:
+            pooled = hits[: max(profile.pool, top_k)]
             ranking = time.monotonic()
             try:
-                hits = await self._reranker.rerank(question, pooled, top_k)
+                hits = await asyncio.wait_for(
+                    profile.reranker.rerank(question, pooled, top_k), profile.timeout_seconds
+                )
                 reranked = True
+            except TimeoutError:
+                log.warning("reranking timed out; the fused order is kept", extra={"profile": wanted_profile})
+                degraded = (degraded + "; " if degraded else "") + (
+                    f"{wanted_profile} reranking took longer than {profile.timeout_seconds:g} s"
+                )
             except (DependencyUnavailableError, DependencyFailedError) as error:
                 log.warning("reranking failed; the fused order is kept", extra={"reason": error.detail})
+                degraded = (degraded + "; " if degraded else "") + f"{wanted_profile} reranking failed"
             seconds["rerank"] = round(time.monotonic() - ranking, 4)
         return RetrievalResult(
             question, mode, tuple(hits[:top_k]), len(fused), dropped, reranked, seconds, degraded
@@ -123,3 +138,14 @@ class Retriever:
             self._search.keyword(scope, question, size), self._search.vector(scope, query.vector, size)
         )
         return [keyword, vector], ""
+
+
+def _profile_name(rerank: bool | str) -> str:
+    """The profile asked for, "" for none; anything else is refused rather than silently ignored."""
+    if rerank is False or rerank == "off":
+        return ""
+    if rerank is True:
+        return PRECISE
+    if rerank in RERANK_PROFILES:
+        return rerank
+    raise InvalidInputError(f"rerank must be false, true, {FAST!r} or {PRECISE!r}")

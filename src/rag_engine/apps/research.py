@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
 
+from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
 from rag_engine.adapters.ollama import OllamaEmbeddings
 from rag_engine.adapters.ollama.chat import OllamaChat
 from rag_engine.adapters.ollama.rerank import OllamaReranker
@@ -27,6 +28,7 @@ from rag_engine.apps.search_settings import index_config
 from rag_engine.apps.storage import GroupStores
 from rag_engine.engine.core.embedding import Embedded
 from rag_engine.engine.core.errors import (
+    DependencyFailedError,
     DependencyUnavailableError,
     InvalidInputError,
     NotFoundError,
@@ -34,7 +36,7 @@ from rag_engine.engine.core.errors import (
 )
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.llm_calls import LlmCallLog
-from rag_engine.engine.core.retrieval import Passage
+from rag_engine.engine.core.retrieval import FAST, PRECISE, Passage, RerankProfile
 from rag_engine.engine.core.rights import RightsPolicy
 from rag_engine.engine.services.answering import AnswerService, AnswerSettings
 from rag_engine.engine.services.embedder import Embedder
@@ -113,14 +115,41 @@ class Research:
         self.model_identity = self._provider.model.identity
         self._index = OpenSearchIndex(config, self._provider.model)
         self.passages = PostgresPassageStore(self._database)
-        reranker = OllamaReranker(self._chat, s.chat_model)
+        profiles = {
+            PRECISE: RerankProfile(
+                OllamaReranker(self._chat, s.chat_model),
+                s.rerank_precise_pool,
+                s.rerank_precise_timeout_seconds,
+            )
+        }
+        fast = await asyncio.to_thread(self._fast_reranker, s)
+        if fast is not None:
+            profiles[FAST] = RerankProfile(fast, s.rerank_fast_pool, s.rerank_fast_timeout_seconds)
         self.retriever = Retriever(
-            self._index, self.passages, _QueryEmbedder(self._provider), reranker=reranker, candidates=50
+            self._index, self.passages, _QueryEmbedder(self._provider), profiles=profiles, candidates=50
         )
         self.answers = AnswerService(
             self.retriever, self._chat, load_directory(s.prompts_dir), AnswerSettings(s.chat_model),
             calls=self._ledger,
         )  # fmt: skip
+
+    @staticmethod
+    def _fast_reranker(s: Settings) -> CrossEncoderReranker | None:
+        """The cross-encoder, loaded now so the first search does not pay the cold start.
+
+        None (and a log line) when the `rerank` extra is missing or the model cannot be loaded: "fast" is
+        then unavailable and says so.
+        """
+        reranker = CrossEncoderReranker(
+            s.rerank_fast_model, cache_dir=str(s.rerank_cache_dir) if s.rerank_cache_dir else None
+        )
+        try:
+            seconds = reranker.load()
+        except DependencyFailedError as error:
+            log.warning("fast reranking is not available", extra={"reason": error.detail})
+            return None
+        log.info("fast reranker loaded", extra={"model": s.rerank_fast_model, "seconds": seconds})
+        return reranker
 
     def _open_uploads(self) -> None:
         """Uploads need the object store; without it the route says so instead of failing late."""

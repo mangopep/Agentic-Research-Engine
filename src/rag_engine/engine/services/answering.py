@@ -59,7 +59,7 @@ class AnswerSettings:
     context_chars: int = 12000
     max_repairs: int = 1
     mode: SearchMode = SearchMode.HYBRID
-    rerank: bool = False
+    rerank: bool | str = False  # False, "fast" or "precise" (True means precise)
     check_support: bool = False
     seed: int = 0
     retries: int = 1  # a model call that failed with a retryable error is tried again this many times
@@ -159,6 +159,7 @@ class AnswerService:
         *,
         trace_id: str | None = None,
         progress: Progress | None = None,
+        rerank: bool | str | None = None,  # this request's choice; None keeps the service's setting
     ) -> Answer:
         trace = trace_id or str(uuid4())
         tell = progress or _ignore
@@ -166,7 +167,8 @@ class AnswerService:
         seconds: dict[str, float] = {}
         started = time.monotonic()
         s = self._settings
-        result = await self._retriever.retrieve(scope, question, top_k=s.top_k, mode=s.mode, rerank=s.rerank)
+        quality = s.rerank if rerank is None else rerank
+        result = await self._retriever.retrieve(scope, question, top_k=s.top_k, mode=s.mode, rerank=quality)
         seconds["retrieve"] = round(time.monotonic() - started, 3)
         evidence = build_evidence(result.hits, s.per_document, s.context_chars)
         if not evidence:
@@ -192,6 +194,7 @@ class AnswerService:
         *,
         trace_id: str | None = None,
         progress: Progress | None = None,
+        rerank: bool | str | None = None,  # this request's choice; None keeps the service's setting
     ) -> Answer:
         """What several chosen papers say about the question, side by side. Each paper is searched on its own,
         so a paper that says a lot cannot crowd out one that says little; a paper with nothing relevant is
@@ -204,11 +207,16 @@ class AnswerService:
         seconds: dict[str, float] = {}
         started = time.monotonic()
         s = self._settings
+        quality = s.rerank if rerank is None else rerank
         hits: list[Retrieved] = []
         for document in sorted(scope.document_ids, key=str):
             one = AccessScope(scope.collection_ids, frozenset({document}))
             result = await self._retriever.retrieve(
-                one, question, top_k=s.per_document, mode=s.mode, rerank=s.rerank
+                one,
+                question,
+                top_k=s.per_document,
+                mode=s.mode,
+                rerank=quality,
             )
             hits.extend(result.hits)
         seconds["retrieve"] = round(time.monotonic() - started, 3)

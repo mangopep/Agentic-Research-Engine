@@ -62,10 +62,12 @@ class FakeAnswers:
     def __init__(self) -> None:
         self.fail = False
         self.cancelled = False
+        self.reranks: list[Any] = []
 
     async def answer(
-        self, scope: AccessScope, question: str, *, trace_id: str, progress: Any = None
+        self, scope: AccessScope, question: str, *, trace_id: str, progress: Any = None, rerank: Any = None
     ) -> Answer:
+        self.reranks.append(rerank)
         if progress:
             await progress("retrieving")
             await progress("generating")
@@ -78,10 +80,10 @@ class FakeAnswers:
         )  # fmt: skip
 
     async def compare(
-        self, scope: AccessScope, question: str, *, trace_id: str, progress: Any = None
+        self, scope: AccessScope, question: str, *, trace_id: str, progress: Any = None, rerank: Any = None
     ) -> Answer:
         self.compared = scope
-        return await self.answer(scope, question, trace_id=trace_id, progress=progress)
+        return await self.answer(scope, question, trace_id=trace_id, progress=progress, rerank=rerank)
 
 
 @dataclass
@@ -349,3 +351,17 @@ def test_when_too_many_questions_wait_the_next_is_refused_at_once_with_a_time_to
     for response in call(app, scenario):
         assert response.status_code == 429
         assert response.headers["retry-after"] == "30"
+
+
+def test_the_requested_passage_check_reaches_the_answer_service_and_an_unknown_one_is_refused() -> None:
+    app, research = build()
+
+    async def scenario(client: httpx.AsyncClient) -> int:
+        for choice in ("fast", "precise", True, False):
+            await client.post("/v1/answers", json={"question": "what?", "rerank": choice})
+        await client.post("/v1/answers", json={"question": "what?"})
+        bad = await client.post("/v1/answers", json={"question": "what?", "rerank": "turbo"})
+        return bad.status_code
+
+    assert call(app, scenario) == 422
+    assert research.answers.reranks == ["fast", "precise", True, False, False]

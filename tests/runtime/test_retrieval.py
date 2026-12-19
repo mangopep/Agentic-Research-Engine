@@ -15,6 +15,7 @@ from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.retrieval import (
     Candidate,
     Passage,
+    RerankProfile,
     Retrieved,
     SearchMode,
     reciprocal_rank_fusion,
@@ -24,6 +25,10 @@ from rag_engine.engine.services.retrieval import Retriever
 COLLECTION = UUID(int=1)
 SCOPE = AccessScope(frozenset({COLLECTION}))
 MODEL = "nomic@sha256:abc/3"
+
+
+def precise(reranker: Any, pool: int = 20, timeout: float = 5.0) -> dict[str, RerankProfile]:
+    return {"precise": RerankProfile(reranker, pool, timeout)}
 
 
 def ranked(method: str, ids: Sequence[str]) -> list[Candidate]:
@@ -169,15 +174,19 @@ def test_a_reranker_orders_the_hits_and_its_failure_keeps_the_fused_order() -> N
     search = Search(["a", "b", "c"], ["a", "b", "c"])
     passages = Passages({"a", "b", "c"})
     plain = run(Retriever(search, passages, Embedder()), top_k=3)
-    reversed_ = run(Retriever(search, passages, Embedder(), reranker=Reverse()), top_k=3, rerank=True)
+    reversed_ = run(
+        Retriever(search, passages, Embedder(), profiles=precise(Reverse())), top_k=3, rerank=True
+    )
     assert reversed_.reranked
     assert [h.passage.chunk_id for h in reversed_.hits] == list(
         reversed([h.passage.chunk_id for h in plain.hits])
     )
-    kept = run(Retriever(search, passages, Embedder(), reranker=Broken()), top_k=3, rerank=True)
+    kept = run(Retriever(search, passages, Embedder(), profiles=precise(Broken())), top_k=3, rerank=True)
     assert not kept.reranked
     assert [h.passage.chunk_id for h in kept.hits] == [h.passage.chunk_id for h in plain.hits]
-    unasked = run(Retriever(search, passages, Embedder(), reranker=Reverse()), top_k=3)  # not asked to rerank
+    unasked = run(
+        Retriever(search, passages, Embedder(), profiles=precise(Reverse())), top_k=3
+    )  # not asked to rerank
     assert not unasked.reranked
 
 
@@ -198,3 +207,44 @@ def test_an_empty_question_a_huge_one_and_bad_sizes_are_refused() -> None:
 def test_a_search_with_no_collection_it_may_read_cannot_even_be_built() -> None:
     with pytest.raises(InvalidInputError):
         AccessScope(frozenset())
+
+
+def test_fast_and_precise_profiles_have_their_own_pool_and_a_slow_one_is_cut_off() -> None:
+    class Spy:
+        name = "spy"
+
+        def __init__(self) -> None:
+            self.read: list[int] = []
+
+        async def rerank(self, question: str, hits: Sequence[Retrieved], top_k: int) -> list[Retrieved]:
+            self.read.append(len(hits))
+            return list(hits)[:top_k]
+
+    class Slow:
+        name = "slow"
+
+        async def rerank(self, question: str, hits: Sequence[Retrieved], top_k: int) -> list[Retrieved]:
+            await asyncio.sleep(5)
+            return list(hits)
+
+    ids = [f"c{n}" for n in range(30)]
+    search, passages = Search(ids, []), Passages(set(ids))
+    fast, deep = Spy(), Spy()
+    profiles = {"fast": RerankProfile(fast, 6, 1.0), "precise": RerankProfile(deep, 12, 1.0)}
+    retriever = Retriever(search, passages, Embedder(), profiles=profiles)
+    assert run(retriever, top_k=3, rerank="fast").reranked
+    assert run(retriever, top_k=3, rerank=True).reranked  # True means precise
+    assert (fast.read, deep.read) == ([6], [12])
+    cut = run(
+        Retriever(search, passages, Embedder(), profiles={"fast": RerankProfile(Slow(), 6, 0.05)}),
+        top_k=3,
+        rerank="fast",
+    )
+    assert not cut.reranked
+    assert [h.passage.chunk_id for h in cut.hits] == ids[:3]
+    assert "longer than 0.05 s" in cut.degraded
+    missing = run(Retriever(search, passages, Embedder()), top_k=3, rerank="fast")
+    assert not missing.reranked
+    assert "not available" in missing.degraded
+    with pytest.raises(InvalidInputError):
+        run(retriever, rerank="turbo")
