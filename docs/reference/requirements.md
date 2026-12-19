@@ -82,11 +82,11 @@ Requirements are logical groups, not packages or services. Identifiers are stabl
 | REQ-46 | AI observability | Langfuse, model calls, prompts, tokens, retrieval | Trace per answer | Open |
 | REQ-47 | Dashboards | Health, AI quality, ingestion | Panels show data | Partial |
 | REQ-48 | Alerting | Failures, backlog, latency, errors, exhaustion | Alerts fire in test | Partial: Prometheus rules now cover unresolved task failures, dead jobs, pending rights actions, stale checkpoints and failed reconciliation; runtime firing/clearing and notification delivery remain unverified/not configured |
-| REQ-49 | Evaluation datasets | Golden, adversarial, provenance | Versioned dataset | Open |
-| REQ-50 | Retrieval evaluation | Precision, recall, MRR, nDCG | Reproducible report | Open |
-| REQ-51 | Answer evaluation | Correctness, groundedness, abstention | Reproducible report | Open |
-| REQ-52 | Citation evaluation | Precision, coverage, validity, support | Reproducible report | Open |
-| REQ-53 | Evaluation automation | Regression gates, model and prompt comparison | CI gate | Open |
+| REQ-49 | Evaluation datasets | Golden, adversarial, provenance | Versioned dataset | Partial |
+| REQ-50 | Retrieval evaluation | Precision, recall, MRR, nDCG | Reproducible report | Partial |
+| REQ-51 | Answer evaluation | Correctness, groundedness, abstention | Reproducible report | Partial |
+| REQ-52 | Citation evaluation | Precision, coverage, validity, support | Reproducible report | Partial |
+| REQ-53 | Evaluation automation | Regression gates, model and prompt comparison | CI gate | Partial |
 
 ## G. User interface and integrated acceptance
 
