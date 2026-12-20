@@ -192,8 +192,12 @@ class Client:
 
 
 @pytest.fixture(scope="module")
-def client(stack: dict[str, Any]) -> Client:
-    return Client(stack)
+def client(stack: dict[str, Any]) -> Iterator[Client]:
+    opened = Client(stack)
+    try:
+        yield opened
+    finally:
+        opened.http.close()  # an unclosed socket is a warning at exit, and warnings are errors here
 
 
 @pytest.fixture(scope="module")
