@@ -9,6 +9,7 @@ const STAGES = { waiting: "Waiting for the model", retrieving: "Finding passages
 const STATUS = {
   verified: ["ok", "Checked against the sources"], repaired: ["ok", "Checked after one correction"], partial: ["warn", "Partly shown"],
   insufficient_evidence: ["warn", "Not enough evidence in these papers"], unverified: ["err", "Withheld: it did not pass the checks"],
+  needs_clarification: ["warn", "Which study do you mean?"],
 };
 const place = (c) => [c.section, c.page_start && (c.page_end && c.page_end !== c.page_start ? `pp. ${c.page_start}–${c.page_end}` : `p. ${c.page_start}`)].filter(Boolean).join(", ");
 const CITE = /\s*\[(\d+(?:\s*[,;]\s*\d+)*)\]/g;
@@ -22,7 +23,7 @@ function statusWords(a, words) {
     : "Numbers and citations match the sources; meaning was not checked";
 }
 
-export function turnView(question, { onRetry } = {}) {
+export function turnView(question, { onRetry, onStudy } = {}) {
   const dot = h("span", { class: "dot live" });
   const label = h("span", {}, "Starting");
   const status = h("div", { class: "status-line", role: "status" }, dot, label);
@@ -81,6 +82,14 @@ export function turnView(question, { onRetry } = {}) {
       if (a.degraded) notes.append(h("div", { class: "notice warn" }, `The passages were not checked as asked (${a.degraded}). The answer is still checked against its sources.`));
       if (a.numbers_caution) notes.append(h("div", { class: "notice warn" }, "Some sources were read from a scan. Numbers from those passages are not stated, because they could not be verified."));
       if (a.status === "insufficient_evidence") text.replaceChildren(h("p", {}, a.text || "The papers searched do not answer this."));
+      if (a.status === "needs_clarification") {
+        // The server's own words and the papers' own titles, as text; one button per study asks again about that study alone.
+        const lines = String(a.text || "").split("\n").filter(Boolean);
+        text.replaceChildren(...lines.map((line) => h("p", {}, line)));
+        if (onStudy) {
+          notes.append(h("div", { class: "grid-gap" }, (a.citations || []).map((c) => h("button", { class: "btn small", type: "button", onclick: () => onStudy(c.document_id) }, `Ask about: ${c.title || c.external_id}`))));
+        }
+      }
       if (a.status === "unverified" || a.status === "partial") {
         notes.append(h("div", { class: `notice ${a.status === "unverified" ? "err" : "warn"}` },
           h("div", {}, a.status === "unverified" ? "The answer was withheld because it failed these checks:" : "Some sentences were removed because they failed these checks:"),
@@ -98,7 +107,7 @@ export function turnView(question, { onRetry } = {}) {
     },
     restore(record) {
       citations = record.citations || [];
-      if (record.status !== "insufficient_evidence") for (const c of record.claims || []) addClaim(c);
+      if (record.status !== "insufficient_evidence" && record.status !== "needs_clarification") for (const c of record.claims || []) addClaim(c);
       api.finish(record);
     },
   };

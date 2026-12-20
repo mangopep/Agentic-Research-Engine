@@ -33,6 +33,7 @@ from rag_engine.engine.core.answering import (
     Violation,
     ViolationKind,
     citations_in,
+    clarification_for,
     clean_answer,
     grade_retrieval,
     has_content,
@@ -40,6 +41,7 @@ from rag_engine.engine.core.answering import (
     is_soft_refusal,
     looks_like_instructions,
     split_sentences,
+    spread_of,
     verify,
     without_violations,
 )
@@ -65,6 +67,7 @@ class AnswerSettings:
     model: str
     top_k: int = 6
     per_document: int = 3  # for a comparison: how many passages of one paper
+    clarify_papers: int = 4  # best passages from this many papers or more: ask which study (0: never ask)
     context_per_paper: int = 6  # for an answer: a paper with the best passages may fill the whole prompt
     context_chars: int = 12000
     # Bounded self-correction of the search, each at most once for a question:
@@ -247,6 +250,9 @@ class AnswerService:
                 degraded=result.degraded,
             )
 
+        ask = self._which_study(scope, question, result, trace, seconds)
+        if ask is not None:
+            return ask
         answer = await self._respond(
             question, evidence, len(result.hits), trace, tell, seconds, started, "answer"
         )
@@ -257,6 +263,44 @@ class AnswerService:
         elif searched_for:
             answer = replace(answer, note=f"{answer.note}; also searched for: {searched_for}".strip("; "))
         return self._note_blocked(replace(answer, degraded=result.degraded), result.hits)
+
+    def _which_study(
+        self,
+        scope: AccessScope,
+        question: str,
+        result: RetrievalResult,
+        trace: str,
+        seconds: dict[str, float],
+    ) -> Answer | None:
+        """Ask which study is meant, when the question does not say and several match about equally.
+
+        The best passages come from one paper when the question names its study and from many when it does
+        not. Answering from the first of many would put one paper's number under the heading of "the study",
+        so the person is asked instead, with the candidates listed from the papers' own titles (no model is
+        used, so nothing can be invented). Not asked when the caller already chose documents, or switched
+        this off.
+        """
+        s = self._settings
+        if not s.clarify_papers or scope.document_ids:
+            return None
+        usable = [h for h in result.hits if not looks_like_instructions(h.passage.text)]
+        spread = spread_of(usable, 6)
+        if spread.papers < s.clarify_papers:
+            return None
+        chosen = [EvidencePassage(n, h.passage) for n, h in enumerate(spread.candidates, 1)]
+        text = clarification_for(chosen)
+        return Answer(
+            question,
+            AnswerStatus.CLARIFY,
+            text,
+            citations_for(text, chosen),
+            trace_id=trace,
+            retrieved=len(result.hits),
+            seconds=seconds,
+            note=f"the best passages come from {spread.papers} different papers; no model was used",
+            degraded=result.degraded,
+            support="clarification",
+        )
 
     async def compare(
         self,

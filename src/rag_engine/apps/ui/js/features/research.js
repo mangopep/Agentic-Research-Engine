@@ -34,7 +34,7 @@ export function researchView({ kind = "research", endpoint = "/v1/answers", gree
     conv ||= { id: newId(), kind, title: question.slice(0, 80), turns: [], updated: Date.now() };
     layout();
     const turn = { q: question, mode: prefs.mode, record: null };
-    const tv = turnView(question, { onRetry: () => ask(question) });
+    const tv = turnView(question, { onRetry: () => ask(question), onStudy: (id) => { state.chosen = new Set([id]); ask(question); } });
     conv.turns.push(turn); layout();
     thread.append(tv.el); tv.el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     composer.clear(); composer.busy(true);
@@ -68,7 +68,7 @@ export function researchView({ kind = "research", endpoint = "/v1/answers", gree
       conv = id ? history.find(id) : null;
       if (id && !conv) conv = null;
       const turns = (conv?.turns || []).filter((x) => x.record);
-      const draw = (list) => { for (const t of list) { const tv = turnView(t.q, { onRetry: () => ask(t.q) }); tv.restore(t.record); thread.append(tv.el); } };
+      const draw = (list) => { for (const t of list) { const tv = turnView(t.q, { onRetry: () => ask(t.q), onStudy: (id) => { state.chosen = new Set([id]); ask(t.q); } }); tv.restore(t.record); thread.append(tv.el); } };
       let from = Math.max(0, turns.length - RENDER_LIMIT);
       if (from > 0) {
         const earlier = h("button", { class: "btn small", type: "button", onclick: () => { const next = Math.max(0, from - RENDER_LIMIT); const block = turns.slice(next, from); from = next; const mark = earlier.nextSibling; const tmp = document.createDocumentFragment(); for (const t of block) { const tv = turnView(t.q, { onRetry: () => ask(t.q) }); tv.restore(t.record); tmp.append(tv.el); } thread.insertBefore(tmp, mark); if (from === 0) earlier.remove(); } }, "Show earlier questions");

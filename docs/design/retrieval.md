@@ -70,3 +70,20 @@ Streaming happens before the check, so streamed text is marked unverified until 
 ## Caching
 
 No answer cache at first. A key built only from the question and settings would serve answers that are stale after re-indexing, or that another user is not allowed to see. See [ADR 0007](../adr/0007-no-answer-cache.md).
+
+
+## Which study is meant
+
+A question that names its study ("... in the escitalopram flanker study") is answered by one paper, and the best
+passages come from that paper. A question that does not ("What was the sample size?") is answered about equally
+well by many, and the best passages come from many. The answer step counts the different papers among the best six
+passages (after reranking); at four or more it does not call the model: it lists those papers by their own titles,
+each cited, and asks which is meant (`needs_clarification`). It is not asked when the request already chose
+documents, and `clarify_papers` sets the limit (0 switches it off).
+
+Measured on questions from earlier evaluation sets, 26 whose best passages spread over four or more papers had a
+top passage from the wrong paper 11 times (42%); 67 that came from one or two papers, 3 times (4.5%). On the
+independent benchmark all 8 deliberately under-specified questions spread over five or more papers, and one of 55
+specific questions over three. The threshold was chosen from the earlier sets and checked on the independent one;
+it is checked once more on the sealed acceptance set. The clarification is built from titles and section names, so
+a model cannot invent anything in it.
