@@ -115,6 +115,10 @@ tokens (the same construction is used for API keys by most services).
 Argon2id or scrypt and a per-user salt. The same applies if token digests are ever stored where a leak of them is
 less harmful than the tokens themselves are assumed to be, or are sent anywhere.
 
+### Model files fetched at first start
+
+The fast reranker's model (an ONNX file) is downloaded by `fastembed` on first start into the `rerank-models` volume and then reused. The download is over HTTPS from the model's public host, and its checksum is not pinned here, so a tampered upstream could change which passages rank first. It cannot make the application run code (an ONNX file is data for the runtime) and it cannot widen what a caller may read: every passage that comes back is re-checked in PostgreSQL against the caller's collections, and a changed ranking still has to pass the answer checks. Pinning a revision and a checksum is the next step if the model is ever shipped in the image.
+
 ## Baseline for local use
 
 - Services listen on `127.0.0.1`. Only the API may be exposed, deliberately.
