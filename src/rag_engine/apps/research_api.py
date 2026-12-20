@@ -8,6 +8,7 @@ asked for says so (`degraded`).
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from dataclasses import asdict
@@ -60,6 +61,18 @@ class FeedbackRequest(BaseModel):
 
     rating: Literal["helpful", "not-helpful", "wrong", "unsupported"]
     note: str = Field(default="", max_length=2000)
+
+
+UNSAFE_ID = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def safe_id(value: str) -> str:
+    """An identifier from the address of a request, before it goes near the database. PostgreSQL cannot hold
+    a NUL byte, and an identifier with a control character is nobody's. Found on the real stack, where a
+    passage id of NUL bytes ended in a 500. It is "not found", like any other id that is not there."""
+    if not value or len(value) > 200 or UNSAFE_ID.search(value):
+        raise NotFoundError("there is no such item")
+    return value
 
 
 def passage_json(p: Passage, *, with_text: bool = True) -> dict[str, Any]:
@@ -219,7 +232,7 @@ def router(research: Research) -> APIRouter:
 
     @api.get("/passages/{chunk_id}")
     async def passage(chunk_id: str, who: Who) -> dict[str, Any]:
-        return passage_json(await research.passage(chunk_id, who.collections))
+        return passage_json(await research.passage(safe_id(chunk_id), who.collections))
 
     @api.post("/answers", response_model=None)
     async def answers(body: AnswerRequest, request: Request, who: Who) -> Any:
@@ -265,7 +278,7 @@ def router(research: Research) -> APIRouter:
         it drew on. Anything else, an answer that does not exist, one made for someone else, one that used a
         collection she has lost, is the same "no such answer": nothing says which. An unguessable id is not
         the check; the recorded owner is."""
-        if not trace_id or len(trace_id) > 100:
+        if not trace_id or len(trace_id) > 100 or UNSAFE_ID.search(trace_id):
             raise NotFoundError("there is no such answer")
         trace = await research.catalog.trace_of(trace_id)
         if (

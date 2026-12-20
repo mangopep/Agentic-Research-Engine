@@ -106,16 +106,11 @@ def up(papers: int) -> int:
         print(f"Created {len(created)} local secrets in {DIRECTORY}")
     print("Starting the stack (the first run builds the images and takes several minutes)…", flush=True)
     compose(
-        "up",
-        "--detach",
-        "--build",
-        "--wait",
-        "--wait-timeout=900",
-        "postgres",
-        "objectstore",
-        "opensearch",
-        "migrate",
+        "up", "--detach", "--build", "--wait", "--wait-timeout=900", "postgres", "objectstore", "opensearch"
     )
+    # `migrate` runs once and exits. Waiting on it with `up --wait` can report a failure for a clean exit, so it is
+    # run as its own command, whose exit status is the migration's.
+    compose("run", "--rm", "migrate")
     asyncio.run(prepare_collection())
     compose("up", "--detach", "--wait", "--wait-timeout=300", "api", "pipeline")
     n, ok, failed = asyncio.run(counts())

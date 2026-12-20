@@ -280,7 +280,13 @@ class Research:
                 raise NotFoundError(f"there is no collection {collection}")
         if not chosen:
             raise InvalidInputError("there are no collections to search yet")
-        return AccessScope(frozenset(chosen), frozenset(documents or ()))
+        wanted = set(documents or ())
+        if wanted and await self.catalog.existing_documents(sorted(wanted), sorted(chosen)) != wanted:
+            # One answer for a document that does not exist, one that was deleted and one in a collection the
+            # caller may not use: a comparison of "two papers" that silently saw one would be wrong, and the
+            # difference between the three cases would say what exists.
+            raise NotFoundError("there is no such document")
+        return AccessScope(frozenset(chosen), frozenset(wanted))
 
     async def passage(self, chunk_id: str, allowed: frozenset[str] | None = None) -> Passage:
         _, _, passages = self.require()

@@ -71,6 +71,19 @@ class Catalog:
             found: UUID | None = await connection.fetchval("SELECT id FROM collections WHERE name = $1", name)
         return found
 
+    async def existing_documents(
+        self, document_ids: Sequence[UUID], collection_ids: Sequence[UUID]
+    ) -> set[UUID]:
+        """Which of these documents exist, are not deleted, and are in one of these collections."""
+        async with self._database.transaction() as connection:
+            rows = await connection.fetch(
+                "SELECT id FROM documents WHERE id = ANY($1::uuid[]) AND collection_id = ANY($2::uuid[]) "
+                "AND deleted_at IS NULL",
+                list(document_ids),
+                list(collection_ids),
+            )
+        return {r["id"] for r in rows}
+
     async def documents(
         self, collection_id: UUID, limit: int = 50, after: str | None = None
     ) -> list[DocumentInfo]:

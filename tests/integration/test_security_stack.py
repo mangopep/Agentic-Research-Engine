@@ -30,6 +30,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -115,8 +116,17 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
             await database.close()
 
     try:
-        compose("up", "--detach", "--build", "--wait", "--wait-timeout=900", "postgres", "objectstore",
-                "opensearch", "migrate")  # fmt: skip
+        compose(
+            "up",
+            "--detach",
+            "--build",
+            "--wait",
+            "--wait-timeout=900",
+            "postgres",
+            "objectstore",
+            "opensearch",
+        )
+        compose("run", "--rm", "migrate")  # a one-shot service: waiting on it with `up --wait` races its exit
         ids = asyncio.run(make_collections())
         compose("up", "--detach", "--wait", "--wait-timeout=300", "api", "pipeline")
         yield {"tokens": tokens, "ids": ids, "compose": compose}
@@ -127,6 +137,10 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
         )  # fmt: skip
         subprocess.run([*COMPOSE, "down", "--volumes", "--timeout=40"], cwd=ROOT, env=environment,
                        capture_output=True, timeout=300)  # fmt: skip
+
+
+def without_ids(response: httpx.Response) -> dict[str, Any]:
+    return {k: v for k, v in response.json().items() if k not in {"instance", "request_id"}}
 
 
 class Client:
@@ -189,28 +203,6 @@ ROUTES = (
 )  # fmt: skip
 
 
-def test_every_route_refuses_a_missing_wrong_or_empty_token_with_the_same_body(
-    client: Client, stack: Any
-) -> None:
-    bodies = set()
-    for method, path in ROUTES:
-        for token in (None, "", "Bearer", "not-a-token", "x" * 500, stack["tokens"]["alice"][:-1]):
-            headers = (
-                {}
-                if token is None
-                else {"authorization": token if token in {"Bearer"} else f"Bearer {token}"}
-            )
-            got = client.http.request(
-                method, path, headers=headers, json={"question": "q"} if method == "POST" else None
-            )
-            assert got.status_code == 401, (method, path, token, got.status_code)
-            bodies.add(
-                json.dumps({k: v for k, v in got.json().items() if k not in {"instance", "request_id"}})
-            )
-            assert not SECRET_SHAPES.search(got.text), got.text
-    assert len(bodies) == 1, "a refusal must not say which route or which part of the token was wrong"
-
-
 def test_a_client_of_one_collection_never_meets_another_in_any_route(
     client: Client, loaded: dict[str, Any]
 ) -> None:
@@ -260,9 +252,19 @@ def test_a_client_of_one_collection_never_meets_another_in_any_route(
     body = answered.json()
     assert body["status"] != "verified" or "29" not in body["text"], "alice must not be answered from beta"
     assert all(c["chunk_id"] != chunk for c in body["citations"])
-    assert client.call(
+    compared = client.call(
         "alice", "POST", "/v1/compare", json={"question": "q", "documents": [beta_id, alpha_id]}
-    ).status_code in {403, 404, 422}
+    )
+    assert compared.status_code == 404, (
+        "a document she may not use must not be silently left out of a comparison"
+    )
+    unknown = client.call(
+        "alice", "POST", "/v1/compare", json={"question": "q", "documents": [alpha_id, str(uuid4())]}
+    )
+    assert unknown.status_code == 404
+    assert without_ids(compared) == without_ids(unknown), (
+        "a forbidden document and an absent one must look the same"
+    )
     # a lookalike document id in her own collection's route
     assert client.call(
         "alice", "GET", f"/v1/collections/{beta_collection}/documents?after=zzz"
@@ -447,3 +449,54 @@ def test_errors_say_nothing_about_the_inside(client: Client) -> None:
         )
         assert not SECRET_SHAPES.search(got.text), (got.request.url, got.text[:300])
         assert "root:x" not in got.text
+
+
+# The two tests below come last, in this order. Every failed sign-in counts against the address (20 in a minute,
+# then the address is paused whatever token it presents), and every test here comes from one address.
+
+
+def test_every_route_refuses_a_missing_or_wrong_token_with_the_same_body(client: Client, stack: Any) -> None:
+    """At most 18 failed sign-ins: one without a token on each of the 9 routes, then 9 kinds of wrong token on one."""
+    valid = stack["tokens"]["alice"]
+    wrong: list[dict[str, str]] = [
+        {"authorization": ""},
+        {"authorization": "Bearer"},
+        {"authorization": "Bearer not-a-token"},
+        {"authorization": "Bearer " + "x" * 500},
+        {"authorization": f"Bearer {valid[:-1]}"},  # one character short
+        {"authorization": f"Bearer {valid}x"},  # one character long
+        {"authorization": f"Basic {valid}"},  # the right secret under the wrong scheme
+        {"authorization": f"Token {valid}"},
+        {"x-api-key": valid},  # the right secret in a header the server does not read
+    ]
+    attempts: list[tuple[str, str, dict[str, str]]] = [(m, p, {}) for m, p in ROUTES]
+    attempts += [("GET", "/v1/collections", h) for h in wrong]
+    assert len(attempts) <= 18
+    bodies = set()
+    for method, path, header in attempts:
+        got = client.http.request(
+            method, path, headers=header, json={"question": "q"} if method == "POST" else None
+        )
+        assert got.status_code == 401, (method, path, header, got.status_code)
+        bodies.add(json.dumps({k: v for k, v in got.json().items() if k not in {"instance", "request_id"}}))
+        assert not SECRET_SHAPES.search(got.text), got.text
+    assert len(bodies) == 1, "a refusal must not say which route or which part of the token was wrong"
+
+
+def test_too_many_failed_sign_ins_pause_the_address_even_for_the_right_token(
+    client: Client, stack: Any
+) -> None:
+    """The refusals above used 18 of the 20 allowed in a minute; two more reach the limit."""
+    last = None
+    for _ in range(4):
+        last = client.http.get("/v1/collections", headers={"authorization": "Bearer still-not-a-token"})
+        if last.status_code == 429:
+            break
+    assert last is not None
+    assert last.status_code == 429, "the limit was never reached"
+    assert int(last.headers["retry-after"]) >= 1
+    paused = client.call("alice", "GET", "/v1/collections")  # the right token, from the paused address
+    assert paused.status_code == 429
+    assert "too many failed sign-ins" in paused.json()["detail"]
+    assert not SECRET_SHAPES.search(paused.text)
+    assert client.http.get("/health/live").status_code == 200, "probes are not behind the sign-in"

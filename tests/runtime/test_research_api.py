@@ -56,6 +56,9 @@ class FakeCatalog:
 
     traces: dict[str, AnswerTrace]
 
+    async def existing_documents(self, document_ids: Any, collection_ids: Any) -> set[UUID]:
+        return set(document_ids)
+
     async def record_trace(self, trace_id: str, principal: str, collection_ids: Any, kind: str) -> None:
         if not hasattr(self, "traces"):
             self.traces = {}
@@ -687,3 +690,57 @@ def test_a_failure_to_record_the_owner_never_opens_feedback(tmp_path: Any) -> No
             return await scenario(client)
 
     assert asyncio.run(run()) == (200, 404)  # the answer is given; a rating of it is not accepted
+
+
+def test_an_identifier_with_a_control_character_is_not_found_and_never_reaches_the_database() -> None:
+    """Found on the real stack: a passage id of NUL bytes ended in a 500, because PostgreSQL cannot hold one."""
+    app, _ = build()
+
+    async def scenario(client: httpx.AsyncClient) -> list[int]:
+        out = []
+        for path in (
+            "/v1/passages/%00%00",
+            "/v1/passages/a%0Ab",
+            "/v1/passages/%7F",
+            "/v1/passages/" + "x" * 201,
+        ):
+            out.append((await client.get(path)).status_code)
+        for trace in ("%00t", "t%1F"):
+            out.append(
+                (await client.post(f"/v1/answers/{trace}/feedback", json={"rating": "helpful"})).status_code
+            )
+        return out
+
+    assert call(app, scenario) == [404, 404, 404, 404, 404, 404]
+
+
+class OnlyThese(FakeCatalog):
+    def __init__(self, known: set[UUID]) -> None:
+        self.known = known
+
+    async def existing_documents(self, document_ids: Any, collection_ids: Any) -> set[UUID]:
+        return {d for d in document_ids if d in self.known}
+
+
+def test_a_document_that_is_unknown_deleted_or_in_a_forbidden_collection_is_one_and_the_same_not_found() -> (
+    None
+):
+    """A comparison of two papers that silently saw one would be wrong, and three different answers would say which
+    documents exist. The real Research.scope is used, with a catalog that knows one document."""
+    from rag_engine.apps.research import Research
+
+    research = object.__new__(Research)
+    research.catalog = OnlyThese({UUID(int=5)})  # type: ignore[assignment]
+
+    async def scope(documents: list[UUID]) -> Any:
+        return await research.scope("papers", documents)
+
+    ok = asyncio.run(scope([UUID(int=5)]))
+    assert ok.document_ids == frozenset({UUID(int=5)})
+    for documents in (
+        [UUID(int=6)],
+        [UUID(int=5), UUID(int=6)],
+    ):  # unknown; a known one beside an unknown one
+        with pytest.raises(NotFoundError, match="there is no such document"):
+            asyncio.run(scope(documents))
+    assert asyncio.run(scope([])).document_ids == frozenset()  # no documents chosen: nothing to check
