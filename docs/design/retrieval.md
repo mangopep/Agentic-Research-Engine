@@ -87,3 +87,13 @@ independent benchmark all 8 deliberately under-specified questions spread over f
 specific questions over three. The threshold was chosen from the earlier sets and checked on the independent one;
 it is checked once more on the sealed acceptance set. The clarification is built from titles and section names, so
 a model cannot invent anything in it.
+
+
+## What the defaults are, and why
+
+Fast reranking is `bge-reranker-base` (pinned, `adapters/crossencoder/rerankers.json`) over the best 20 fused
+candidates with a 10 second limit; an answer reads the best 8 passages; `/v1/answers` and `/v1/compare` use fast
+reranking unless the request says otherwise. Measured on 55 questions about papers no earlier set had used, the right
+passage is in the best 6 for 73% of questions with no reranking, 66% with the smaller MiniLM model, 93% with bge, and in
+the best 8 for 96% with bge ([ADR 0018](../adr/0018-fast-and-precise-reranking.md)). The first start downloads about
+1.1 GB into the `rerank-models` volume, checks each file against its pinned hash, and then needs no network.

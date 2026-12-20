@@ -65,7 +65,9 @@ DUPLICATE_OVERLAP = 0.85  # two passages sharing this much of their words are on
 @dataclass(frozen=True)
 class AnswerSettings:
     model: str
-    top_k: int = 6
+    top_k: int = (
+        8  # measured: the right passage is in the first 8 for 96% of unseen questions, in the first 6 for 93%
+    )
     per_document: int = 3  # for a comparison: how many passages of one paper
     clarify_papers: int = 4  # best passages from this many papers or more: ask which study (0: never ask)
     context_per_paper: int = 6  # for an answer: a paper with the best passages may fill the whole prompt

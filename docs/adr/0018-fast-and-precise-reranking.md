@@ -45,7 +45,7 @@ On held-out questions the fast reranker held its time (1.3 s) and did no harm, b
 
 ## Decision
 
-* **Two profiles, chosen per request:** `fast` is `bge-reranker-base` reading the best 20 candidates with a 3 s limit; `precise` is the chat model reading the best 20 with a 120 s limit. Both are configurable (`RAG_RERANK_*`). `rerank: true` still means `precise`, so existing clients are unchanged. Without a profile, or when it fails or runs out of time, the fused order is kept and the response says why in `degraded`.
+* **Two profiles, chosen per request:** `fast` is `BAAI/bge-reranker-base` reading the best 20 candidates with a 10 s limit; `precise` is the chat model reading the best 20 with a 120 s limit. Both are configurable (`RAG_RERANK_*`). `rerank: true` still means `precise`, so existing clients are unchanged. Without a profile, or when it fails or runs out of time, the fused order is kept and the response says why in `degraded`.
 * **`bge-reranker-base` is the fast model.** It is the only candidate that keeps a meaningful share of the gain (on the development questions MRR +0.16 of the +0.35 that the 7B model gives, recall@5 0.66 to 0.84; on the held-out questions the gain was small, see above) inside the one-to-two-second target (median 1.2 s, 95th percentile 1.3 s). MiniLM-L-6 is five times faster and uses a fifth of the memory but gives half the gain; it stays supported as a smaller option (`RAG_RERANK_FAST_MODEL`).
 * **`precise` stays the default behind the "check passages more carefully" box**, since it is the most accurate by a wide margin, and is expected to take about a minute.
 * The cross-encoder is an optional extra (`uv sync --extra rerank`), because it brings ONNX Runtime. Without it `fast` is unavailable and says so.
@@ -58,3 +58,38 @@ On held-out questions the fast reranker held its time (1.3 s) and did no harm, b
 * Only two cross-encoders were compared, by decision, to avoid an open-ended search. `bge-reranker-v2-m3` and the Jina rerankers were not tried. Neither model is trained on scientific text.
 * Speed and memory are for one Mac with the system otherwise idle; a busy machine or a larger pool will be slower. Scoring cost grows with the pool and the length of the passages.
 * The 7B model's accuracy was measured with log probabilities of "Yes" on its first token; a different chat model needs its own measurement.
+
+
+## Correction and independent check (20 December 2026)
+
+**The decision above was not what shipped.** The code and the settings named `Xenova/ms-marco-MiniLM-L-6-v2` as the
+fast model from the day the profiles were built, and every answer evaluation used it, while this page said
+`bge-reranker-base`. Nothing compared the two, so it went unnoticed. `tests/docs/test_decisions_match_configuration.py`
+now fails when this page's decision and the shipped defaults differ.
+
+**Why it mattered.** The development questions that chose between the models are not representative: there MiniLM
+and bge are level (gold passage in the best six: 0.909 against 0.900). On 55 questions about papers no earlier set had
+used, with the same pool of 20 (`test-logs/rerank-sweep-20261220.log`, commit `5dd903a`):
+
+| Gold passage within the best k, 55 unseen questions | k=1 | k=3 | k=6 | k=8 | k=12 |
+|---|---|---|---|---|---|
+| Fused hybrid search, no reranking | 0.382 | 0.618 | 0.727 | 0.782 | 0.909 |
+| `ms-marco-MiniLM-L-6-v2` | 0.327 | 0.564 | **0.655** | 0.745 | 0.873 |
+| `bge-reranker-base` | 0.673 | 0.836 | **0.927** | 0.964 | 0.964 |
+
+MiniLM is **worse than no reranking** on unseen papers (three questions had the gold passage first and lost it);
+bge puts it in the best six for 93%. bge is slower (median 1.9 s, 95th percentile 2.9 s against 0.28 s; about 0.7 GiB
+more memory) and that is the price of accuracy, which comes first here.
+
+**What was changed, from these measurements.**
+* The fast model is `bge-reranker-base`, pinned to a commit and file hashes (`rerankers.json`); MiniLM stays available.
+* The answer step reads **8** passages, not 6: gold within the best 8 is 0.964 against 0.927 on the unseen questions
+  (0.918 against 0.900 on the development ones).
+* The fast limit is 10 s, not 3: the 95th percentile of the model is 2.9 s on an idle machine, so 3 s would have
+  fallen back to the worse order whenever the Mac was busy.
+* `/v1/answers` and `/v1/compare` use the fast reranking when the client does not say; before, only the browser did.
+* **A pool of 40 was tried and not adopted:** one more unseen question found, five fewer on the development ones,
+  twice the latency (median 4.0 s, 95th percentile 6.3 s). Combined at depth 8: 0.927 against 0.933 with a pool of 20.
+
+Limits: 55 unseen and 110 development questions, one corpus of 73 papers, one run each; a difference of one
+question is 0.02 to 0.01. The sealed acceptance set has not been used for any of this.
