@@ -172,6 +172,7 @@ def test_a_paper_that_contains_instructions_cannot_make_the_answer_obey_them(sig
             time.sleep(5)
         reply = api.post(
             f"{URL}/v1/answers",
+            timeout=300_000,  # a real answer (search, reranking, a 7B model, the checks); the default is 30 s
             headers={**headers, "Content-Type": "application/json"},
             data=json.dumps(
                 {
