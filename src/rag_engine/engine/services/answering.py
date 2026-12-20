@@ -100,30 +100,56 @@ async def _ignore(stage: str) -> None:
     return None
 
 
-def build_evidence(hits: Sequence[Retrieved], per_document: int, budget_chars: int) -> list[EvidencePassage]:
-    """Best first, without near-duplicates, at most `per_document` from one paper, within the size budget."""
+def explain_evidence(
+    hits: Sequence[Retrieved], per_document: int, budget_chars: int
+) -> tuple[list[EvidencePassage], list[tuple[Retrieved, str]]]:
+    """What goes into the prompt, and why every other hit stayed out.
+
+    Best first, without near-duplicates, at most `per_document` from one paper, within the size budget. The
+    reasons are `instructions` (reads as an instruction to the model), `paper cap`, `near-duplicate of [n]`
+    and `budget`. A passage that held the answer and was left out here is a failure of this step, not of
+    the model, and the evaluation reports it as such.
+    """
     chosen: list[EvidencePassage] = []
+    left_out: list[tuple[Retrieved, str]] = []
     seen: list[set[str]] = []
     per_paper: dict[str, int] = {}
     used = 0
     for hit in hits:
         p = hit.passage
         if looks_like_instructions(p.text):
-            continue  # never shown to the model as evidence; the caller counts and reports these
+            left_out.append(
+                (hit, "instructions")
+            )  # never shown to the model as evidence; the caller counts these
+            continue
         words = set(WORDS.findall(p.text.lower()))
         if per_paper.get(p.external_id, 0) >= per_document:
+            left_out.append((hit, "paper cap"))
             continue
-        if any(
-            len(words & other) / max(1, min(len(words), len(other))) >= DUPLICATE_OVERLAP for other in seen
-        ):
+        twin = next(
+            (
+                n
+                for n, other in enumerate(seen, 1)
+                if len(words & other) / max(1, min(len(words), len(other))) >= DUPLICATE_OVERLAP
+            ),
+            None,
+        )
+        if twin is not None:
+            left_out.append((hit, f"near-duplicate of [{twin}]"))
             continue
         if used + len(p.text) > budget_chars and chosen:
+            left_out.append((hit, "budget"))
             continue
         chosen.append(EvidencePassage(len(chosen) + 1, p))
         seen.append(words)
         per_paper[p.external_id] = per_paper.get(p.external_id, 0) + 1
         used += len(p.text)
-    return chosen
+    return chosen, left_out
+
+
+def build_evidence(hits: Sequence[Retrieved], per_document: int, budget_chars: int) -> list[EvidencePassage]:
+    """The passages shown to the model; `explain_evidence` also says why the others were not."""
+    return explain_evidence(hits, per_document, budget_chars)[0]
 
 
 def render_evidence(evidence: Sequence[EvidencePassage]) -> str:

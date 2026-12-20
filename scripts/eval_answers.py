@@ -50,7 +50,7 @@ from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.engine.core.answering import AnswerStatus
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.retrieval import FAST, PRECISE, RerankProfile, SearchMode
-from rag_engine.engine.services.answering import AnswerService, AnswerSettings, build_evidence
+from rag_engine.engine.services.answering import AnswerService, AnswerSettings, explain_evidence
 from rag_engine.engine.services.index_sync import IndexSync
 from rag_engine.engine.services.retrieval import Retriever
 
@@ -416,11 +416,16 @@ async def diagnose(
     shown = await retriever.retrieve(
         scope, question, top_k=arguments.top_k, mode=SearchMode.HYBRID, rerank=quality
     )
-    context = build_evidence(shown.hits, 3, 12000)
+    # The same assembly, with the same settings, as the service uses; a different cap here once reported four
+    # passages as lost that the model had in fact been shown and had answered from.
+    context, left_out = explain_evidence(
+        shown.hits, arguments.context_per_paper, AnswerSettings(arguments.model).context_chars
+    )
     return {
         "k": arguments.top_k, "candidates": locate(wide.hits, item["evidence"]), "fused": locate(wide.hits, item["evidence"]),
         "shown": locate(shown.hits, item["evidence"]),
         "context": locate([e.passage for e in context], item["evidence"]),
+        "left_out": [why for hit, why in left_out if locate([hit], item["evidence"]) is not None],
         "retrieved": [(h.passage.external_id, h.passage.section_path[-1:] and h.passage.section_path[-1]) for h in shown.hits],
     }  # fmt: skip
 
