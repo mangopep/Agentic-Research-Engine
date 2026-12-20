@@ -1,14 +1,18 @@
 """The cross-encoder reranker: order, stable ties, bounded input, clear failures (no download)."""
 
 import asyncio
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from rag_engine.adapters.crossencoder import pinned
 from rag_engine.adapters.crossencoder.rerank import CrossEncoderReranker
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError
 from rag_engine.engine.core.retrieval import Passage, Retrieved
+
+PINNED = "Xenova/ms-marco-MiniLM-L-6-v2"
 
 
 def hit(chunk_id: str, text: str) -> Retrieved:
@@ -64,7 +68,7 @@ def test_a_failing_model_is_a_dependency_failure_so_the_fused_order_is_kept() ->
         rerank(reranker(FakeEncoder(RuntimeError("boom"))), [hit("a", "x")], top_k=1)
 
 
-def test_a_model_that_cannot_be_loaded_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_model_that_cannot_be_loaded_says_why(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     pytest.importorskip("fastembed")  # the optional `rerank` extra
     import fastembed.rerank.cross_encoder as module
 
@@ -72,7 +76,34 @@ def test_a_model_that_cannot_be_loaded_says_why(monkeypatch: pytest.MonkeyPatch)
         raise OSError("no such file")
 
     monkeypatch.setattr(module, "TextCrossEncoder", broken)
+    monkeypatch.setattr(
+        pinned, "ensure", lambda name, cache: tmp_path
+    )  # the pinned files are not the point here
     with pytest.raises(DependencyFailedError, match="could not be loaded: no such file"):
+        CrossEncoderReranker(PINNED).load()
+
+
+def test_the_loader_gets_a_local_folder_and_no_permission_to_use_the_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pytest.importorskip("fastembed")
+    import fastembed.rerank.cross_encoder as module
+
+    given: dict[str, Any] = {}
+
+    def capture(**options: Any) -> object:
+        given.update(options)
+        return object()
+
+    monkeypatch.setattr(module, "TextCrossEncoder", capture)
+    monkeypatch.setattr(pinned, "ensure", lambda name, cache: tmp_path)
+    CrossEncoderReranker(PINNED).load()
+    assert given["specific_model_path"] == str(tmp_path)
+    assert given["local_files_only"] is True
+
+
+def test_a_model_that_is_not_pinned_is_refused_before_anything_is_loaded() -> None:
+    with pytest.raises(DependencyFailedError, match="not a pinned reranking model"):
         CrossEncoderReranker("fake/model").load()
 
 

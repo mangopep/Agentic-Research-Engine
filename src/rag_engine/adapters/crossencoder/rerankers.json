@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "note": "Reranking models the application may load. Add one only with scripts/pin_reranker.py and review the diff: the commit, every file hash and the licence evidence.",
+  "models": {
+    "BAAI/bge-reranker-base": {
+      "repo": "BAAI/bge-reranker-base",
+      "revision": "2cfc18c9415c912f9d8155881c133215df768a70",
+      "license": "mit",
+      "license_evidence": "the hub tag license:mit and the model card, at commit 2cfc18c9415c",
+      "files": {
+        "onnx/model.onnx": {
+          "sha256": "15b9a8c3da82eddf263df571281166e00e9308fe19d077084b642ebfcaf06d2b",
+          "bytes": 1112459588
+        },
+        "config.json": {
+          "sha256": "289adf7ada1eb6b4afa7589a48a032d45a076cf2e46dcdb3b4cabc33be14f708",
+          "bytes": 799
+        },
+        "tokenizer.json": {
+          "sha256": "9eb652ac4e40cc093272bbbe0f55d521cf67570060227109b5cdc20945a4489e",
+          "bytes": 17098107
+        },
+        "tokenizer_config.json": {
+          "sha256": "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+          "bytes": 443
+        },
+        "special_tokens_map.json": {
+          "sha256": "d5469a60db23249c7f8945013d78df30b44b6bf686c6bb4740f4223f77b1b535",
+          "bytes": 279
+        }
+      }
+    },
+    "Xenova/ms-marco-MiniLM-L-6-v2": {
+      "repo": "Xenova/ms-marco-MiniLM-L-6-v2",
+      "revision": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+      "license": "apache-2.0",
+      "license_evidence": "The Xenova ONNX conversion declares no licence of its own (no licence tag, none in the card). Its card names base_model cross-encoder/ms-marco-MiniLM-L-6-v2, tagged license:apache-2.0 on the hub (head 233902d25c44, read 2026-12-20); fastembed 0.10.0 also lists apache-2.0. Indirect evidence: the conversion's own licence is inherited, not stated.",
+      "files": {
+        "onnx/model.onnx": {
+          "sha256": "c623d0bcb99f4622beb413eaef00cfbe5db20df9f1dd982da4b4f26022881870",
+          "bytes": 90992115
+        },
+        "config.json": {
+          "sha256": "d827779a72d27ae68cf878a6fc2e954542663fe21ca515d9f4783fc96be2d37e",
+          "bytes": 824
+        },
+        "tokenizer.json": {
+          "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+          "bytes": 711396
+        },
+        "tokenizer_config.json": {
+          "sha256": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+          "bytes": 1242
+        },
+        "special_tokens_map.json": {
+          "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+          "bytes": 125
+        }
+      }
+    }
+  }
+}

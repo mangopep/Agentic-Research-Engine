@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
+from rag_engine.adapters.crossencoder import pinned
 from rag_engine.engine.core.errors import EngineError
 from rag_engine.engine.core.limits import Limits
 
@@ -147,6 +148,17 @@ class Settings(BaseSettings):
         if value is not None and (weak := token_weakness(value.get_secret_value())):
             raise ValueError(
                 f"RAG_API_TOKEN is too guessable: {weak}; make one with scripts/local_secrets.py"
+            )
+        return value
+
+    @field_validator("rerank_fast_model")
+    @classmethod
+    def rerank_model_is_a_pinned_one(cls, value: str) -> str:
+        known = pinned.known_models()
+        if value not in known:
+            raise ValueError(
+                f"RAG_RERANK_FAST_MODEL {value!r} is not a pinned model ({', '.join(known)}); "
+                "add one to rerankers.json with scripts/pin_reranker.py after review"
             )
         return value
 

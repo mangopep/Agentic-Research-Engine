@@ -5,9 +5,11 @@ batched pass on the CPU (ONNX), with no chat model and no generated text. That i
 for an interactive search; whether it keeps enough of the accuracy of the large chat-model reranker is
 decided by the retrieval evaluation (ADR 0018).
 
-The model files are downloaded once to a cache directory and loaded on first use (the "cold start"), in a
-worker thread so the event loop is never blocked. A passage is untrusted text but is only ever scored, never
-followed, so an instruction inside it can change nothing except its own score.
+The model is one of the **pinned** ones (`pinned.py`, `rerankers.json`): one commit of one repository, each
+file checked against its SHA-256 before use, only data files, nothing run from the repository, and no network
+once the files are in place. A name that is not in the manifest is refused. It is loaded on first use (the
+"cold start"), in a worker thread so the event loop is never blocked. A passage is untrusted text but is only
+ever scored, never followed, so an instruction inside it can change nothing except its own score.
 
 Needs the optional `rerank` extra (`fastembed`); without it, building the reranker raises a clear error.
 """
@@ -18,6 +20,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
+from rag_engine.adapters.crossencoder import pinned
 from rag_engine.engine.core.errors import DependencyFailedError, DependencyUnavailableError
 from rag_engine.engine.core.retrieval import Retrieved
 
@@ -61,9 +64,14 @@ class CrossEncoderReranker:
                     "the cross-encoder reranker needs the 'rerank' extra: uv sync --extra rerank"
                 ) from error
             started = time.monotonic()
+            folder = pinned.ensure(self._model_name, self._cache)  # fetched and verified, or refused
             try:
                 self._encoder = TextCrossEncoder(
-                    model_name=self._model_name, cache_dir=self._cache, threads=self._threads
+                    model_name=self._model_name,
+                    cache_dir=self._cache,
+                    threads=self._threads,
+                    specific_model_path=str(folder),  # a local folder: fastembed downloads nothing
+                    local_files_only=True,
                 )
             except Exception as error:  # a missing file, a failed download, a model that is not supported
                 raise DependencyFailedError(f"the reranking model could not be loaded: {error}") from error
