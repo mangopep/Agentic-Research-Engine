@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -48,6 +49,7 @@ from rag_engine.adapters.postgres.llm_calls import PostgresLlmCallLog
 from rag_engine.adapters.postgres.migrate import migrate
 from rag_engine.adapters.prompt_files import load_directory
 from rag_engine.engine.core.answering import AnswerStatus
+from rag_engine.engine.core.chat import Completion
 from rag_engine.engine.core.indexing import AccessScope
 from rag_engine.engine.core.retrieval import FAST, PRECISE, RerankProfile, SearchMode
 from rag_engine.engine.services.answering import AnswerService, AnswerSettings, explain_evidence
@@ -110,16 +112,28 @@ def classify(item: dict[str, Any], answer: Any, verdict: dict[str, Any], where: 
 
 
 class Tracing:
-    """Wraps the chat model and keeps what was sent and returned, for the questions asked to be traced."""
+    """Wraps the chat model: keeps what was sent and returned for the questions asked to be traced, and replays
+    search rewrites. A rewrite is a query, not an answer; when two models are compared the second is given the
+    first one's rewrites, so that both search with the same words and read the same passages."""
 
-    def __init__(self, inner: OllamaChat) -> None:
+    def __init__(self, inner: OllamaChat, rewrites: dict[str, str] | None = None) -> None:
         self.inner, self.calls = inner, []  # type: OllamaChat, list[dict[str, Any]]
+        self.rewrites = rewrites if rewrites is not None else {}
+        self.rewrite_system = tomllib.loads((ROOT / "prompts" / "rewrite-1.toml").read_text())["system"]
+        self.replayed = 0
 
     async def identity(self, model: str) -> str:
         return await self.inner.identity(model)
 
     async def complete(self, model: str, messages: Any, **options: Any) -> Any:
+        is_rewrite = len(messages) == 2 and messages[0].content.startswith(self.rewrite_system[:80])
+        key = messages[1].content if is_rewrite else ""
+        if is_rewrite and key in self.rewrites:
+            self.replayed += 1
+            return Completion(self.rewrites[key], await self.inner.identity(model), 0, 0, 0.0, "stop")
         done = await self.inner.complete(model, messages, **options)
+        if is_rewrite:
+            self.rewrites[key] = done.text
         self.calls.append({"messages": [[m.role, m.content] for m in messages], "completion": done.text})
         return done
 
@@ -259,8 +273,13 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
         if arguments.only:
             questions = [q for q in questions if q["id"] in arguments.only.split(",")]
         runs = []
+        rewrites: dict[str, str] = {}  # the first model's search rewrites, given to the next
         for model in models:
-            runs.append(await evaluate(model, arguments, database, chat, retriever, scope, questions, corpus))
+            runs.append(
+                await evaluate(
+                    model, arguments, database, chat, retriever, scope, questions, corpus, rewrites
+                )
+            )
             if len(models) > 1:
                 unload(model)
         out: dict[str, Any] = runs[0] if len(runs) == 1 else {"runs": runs}
@@ -279,10 +298,10 @@ async def run(rig: Rig, arguments: argparse.Namespace) -> dict[str, Any]:
 
 async def evaluate(
     model: str, arguments: argparse.Namespace, database: Database, chat: OllamaChat, retriever: Memo, scope: Any,
-    questions: list[dict[str, Any]], corpus: dict[str, Any],
+    questions: list[dict[str, Any]], corpus: dict[str, Any], rewrites: dict[str, str],
 ) -> dict[str, Any]:  # fmt: skip
     ledger = PostgresLlmCallLog(database)
-    traced = Tracing(chat)
+    traced = Tracing(chat, rewrites)
     service = AnswerService(
         retriever, traced, load_directory(ROOT / "prompts"),  # type: ignore[arg-type]
         AnswerSettings(
@@ -315,15 +334,18 @@ async def evaluate(
         answer = await service.answer(scope, item["question"], trace_id=f"eval-{item['id']}")
         seconds_taken = time.monotonic() - started
         cited_texts = []
+        cited_by_number: dict[str, str] = {}
         if answer.citations:
             async with database.transaction() as connection:
-                cited_texts = [
-                    r["content"]
+                content = {
+                    r["id"]: r["content"]
                     for r in await connection.fetch(
-                        "SELECT content FROM chunks WHERE id = ANY($1::text[])",
+                        "SELECT id, content FROM chunks WHERE id = ANY($1::text[])",
                         [c.chunk_id for c in answer.citations],
                     )
-                ]
+                }
+            cited_texts = list(content.values())
+            cited_by_number = {str(c.number): content.get(c.chunk_id, "") for c in answer.citations}
         verdict = judge(item, answer, cited_texts)
         if item["kind"] == "answerable":
             verdict["contains_expected"] = has_all(item["expected"], answer.text)
@@ -339,6 +361,7 @@ async def evaluate(
             "citations": [c.number for c in answer.citations],
             "cited_documents": sorted({c.external_id for c in answer.citations}),
             "cited_texts": cited_texts,
+            "cited_by_number": cited_by_number,  # citation number -> the passage text, for a later meaning check
             "violations": [(v.kind.value, v.detail) for v in answer.violations],
             **verdict,
             "support": answer.support,
