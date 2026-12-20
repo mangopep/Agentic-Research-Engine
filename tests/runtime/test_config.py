@@ -1,12 +1,13 @@
 import os
+import string
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from rag_engine.apps.config import ConfigurationError, Settings, load_settings
 
-TOKEN = "t" * 40
+TOKEN = "".join(string.ascii_letters[(i * 11) % 52] for i in range(40))  # varied, but not a secret
 
 
 def test_defaults_are_safe() -> None:
@@ -134,3 +135,18 @@ def test_production_refuses_unencrypted_storage() -> None:
         Settings(s3_endpoint="http://objectstore:8333")
     assert Settings(s3_endpoint="https://objectstore:8333").s3_endpoint
     assert Settings(environment="development", s3_endpoint="http://localhost:8333").s3_endpoint
+
+
+def test_a_hand_typed_api_token_that_is_obviously_guessable_is_refused() -> None:
+    """The token is an unsalted SHA-256 in memory (apps/principals.py): fine for 256 random bits, which the
+    tools generate, and meaningless for `aaaa...`. Only obvious mistakes are caught."""
+    import secrets
+
+    from rag_engine.apps.config import token_weakness
+
+    for bad in ("a" * 40, "abcd" * 10, "0123456789" * 4, "password" * 5):
+        assert token_weakness(bad), bad
+    for good in (secrets.token_urlsafe(32), secrets.token_hex(16), secrets.token_hex(32)):
+        assert token_weakness(good) == "", good
+    with pytest.raises(Exception, match="too guessable"):
+        Settings(api_token=SecretStr("a" * 40))

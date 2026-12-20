@@ -5,9 +5,9 @@ skip all but the first, so that an overloaded or locked-down service can still b
 """
 
 import asyncio
-import hmac
 import json
 import logging
+import re
 import time
 
 from opentelemetry.trace import StatusCode
@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from rag_engine.apps.config import Settings
 from rag_engine.apps.logs import Redactor
+from rag_engine.apps.principals import LOCAL, Directory, FailureThrottle, Principal, RateLimiter
 from rag_engine.apps.problems import MEDIA_TYPE, problem_details
 from rag_engine.apps.telemetry import Telemetry
 from rag_engine.engine.core import errors
@@ -24,6 +25,10 @@ from rag_engine.engine.core.context import current_context, request_context
 log = logging.getLogger("rag_engine.http")
 
 PUBLIC_PATHS = frozenset({"/health/live", "/health/ready"})
+PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+PUBLIC_PREFIXES = ("/ui/",)  # the interface's own files; every call it makes needs the token
+UPLOAD_ROUTE = re.compile(r"^/v1/collections/[0-9a-fA-F-]{36}/documents$")
+ANSWER_ROUTES = frozenset({"/v1/answers", "/v1/compare"})
 RETRY_AFTER_SECONDS = 1
 
 
@@ -49,7 +54,11 @@ class RequestGuard:
         self._app = app
         self._telemetry = telemetry
         self._limits = settings.limits
-        self._token = settings.api_token.get_secret_value().encode() if settings.api_token else None
+        self._directory = Directory.build(
+            settings.api_token.get_secret_value() if settings.api_token else None, settings.principals_file
+        )
+        self._rates = RateLimiter(self._limits.requests_per_minute, self._limits.answers_per_minute)
+        self._failures = FailureThrottle()
         self._redactor = Redactor(settings.secret_values())
         self._active = 0
 
@@ -90,6 +99,7 @@ class RequestGuard:
                 outgoing["x-correlation-id"] = context.correlation_id
                 outgoing["x-content-type-options"] = "nosniff"
                 outgoing["cache-control"] = "no-store"
+                outgoing["permissions-policy"] = PERMISSIONS
             await send(message)
 
         try:
@@ -117,32 +127,53 @@ class RequestGuard:
         return status
 
     async def _guard(self, scope: Scope, headers: Headers, receive: Receive, send: Send) -> None:
-        if scope["path"] in PUBLIC_PATHS:
+        path = scope["path"]
+        if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES) or path == "/":
             await self._app(scope, receive, send)
             return
-        self._authenticate(headers)
+        principal = self._authenticate(headers, scope)
+        scope.setdefault("state", {})["principal"] = principal
+        self._rates.check(principal.name, answer=scope["method"] == "POST" and path in ANSWER_ROUTES)
         if self._active >= self._limits.max_concurrent_requests:
             raise errors.OverloadedError("too many concurrent requests", RETRY_AFTER_SECONDS)
         self._active += 1
         try:
-            async with asyncio.timeout(self._limits.request_timeout_seconds):
-                await self._app(scope, await self._limited(headers, receive), send)
+            waiting_for_a_model = scope["method"] == "POST" and path in ANSWER_ROUTES
+            deadline = (
+                self._limits.answer_timeout_seconds
+                if waiting_for_a_model
+                else self._limits.request_timeout_seconds
+            )
+            maximum = (
+                self._limits.max_upload_bytes
+                if scope["method"] == "POST" and UPLOAD_ROUTE.match(path)
+                else self._limits.max_request_bytes
+            )
+            async with asyncio.timeout(deadline):
+                await self._app(scope, await self._limited(headers, receive, maximum), send)
         except TimeoutError:
             raise errors.DeadlineExceededError("the request took too long") from None
         finally:
             self._active -= 1
 
-    def _authenticate(self, headers: Headers) -> None:
-        if self._token is None:  # settings allow this only on a loopback address
-            return
+    def _authenticate(self, headers: Headers, scope: Scope) -> Principal:
+        if not self._directory.required:  # settings allow this only on a loopback address
+            return LOCAL
+        client = scope.get("client")
+        address = client[0] if client else "unknown"
+        self._failures.check(address)
         scheme, _, supplied = headers.get("authorization", "").partition(" ")
-        # Compare as bytes in constant time: header text may hold any Latin-1 character.
-        if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.encode("latin-1"), self._token):
+        # Hashed and compared in constant time: header text may hold any Latin-1 character.
+        principal = (
+            self._directory.identify(supplied.encode("latin-1")) if scheme.lower() == "bearer" else None
+        )
+        if principal is None:
+            self._failures.failed(address)
             raise errors.AuthenticationError("a valid bearer token is required")
+        return principal
 
-    async def _limited(self, headers: Headers, receive: Receive) -> Receive:
+    async def _limited(self, headers: Headers, receive: Receive, maximum: int) -> Receive:
         """Read the whole body within the size limit, then replay it to the application."""
-        maximum = self._limits.max_request_bytes
         too_large = errors.PayloadTooLargeError(f"the request body exceeds {maximum} bytes")
         declared = headers.get("content-length", "")
         if declared.isdigit() and int(declared) > maximum:

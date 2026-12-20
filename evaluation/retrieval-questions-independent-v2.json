@@ -1,0 +1,422 @@
+[
+ {
+  "id": "ba1",
+  "question": "In the survey of antiviral drug residues in Wuhan waters during the COVID-19 outbreak, in how many of the wastewater samples from the Leishenshan Hospital treatment system and the Huangjiahu wastewater treatment plant was cortisone detected, out of how many samples?",
+  "document": "PMC9500520",
+  "evidence": "Cortisone was detected in only three of the seven wastewater samples collected from the wastewater treatment system of Leishenshan Hospital and the Huangjiahu wastewater treatment plant.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba2",
+  "question": "In the late stage of the COVID-19 outbreak in Wuhan, what was the concentration range of chloroquine phosphate in surface water from East Lake?",
+  "document": "PMC9500520",
+  "evidence": "It had a high concentration of 22.28–166.74 ng/L (average: 67.72 ng/L) in East Lake and a concentration of 22.24–39.35 ng/L (average: 32.36 ng/L) in Huangjia Lake.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba3",
+  "question": "In how many of the groundwater samples collected in Wuhan in the late stage of the COVID-19 outbreak was chloroquine phosphate detected?",
+  "document": "PMC9500520",
+  "evidence": "The test results showed that chloroquine phosphate was detected in six samples, with a detection rate of 28.57% and a maximum concentration of 105 ng/L",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba4",
+  "question": "Which two antiviral drugs and which two glucocorticoids were detected in water samples from Wuhan during the COVID-19 outbreak?",
+  "document": "PMC9500520",
+  "evidence": "As a result, two antiviral drugs (chloroquine phosphate and lopinavir) and two glucocorticoid drugs (cortisone and prednisone) were detected in the water samples.",
+  "kind": "text"
+ },
+ {
+  "id": "ba5",
+  "question": "What was the limit of quantification (LOQ) of the LC high-resolution mass spectrometry method used to measure COVID-19 antiviral drugs in Wuhan surface water and groundwater?",
+  "document": "PMC9500520",
+  "evidence": "The liquid chromatography tandem high-resolution mass spectrometer used in this study had a limit of detection (LOD) of 0.50–1.00 μg/L and a limit of quantification (LOQ) of 1.67–3.33 μg/L.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba6",
+  "question": "Which liquid chromatography tandem high-resolution mass spectrometer model was used to test Wuhan water samples for COVID-19 antiviral drugs?",
+  "document": "PMC9500520",
+  "evidence": "tested using a liquid chromatography tandem high-resolution mass spectrometer (Q Exactive, Thermofisher)",
+  "kind": "text"
+ },
+ {
+  "id": "ba7",
+  "question": "How many apparently healthy participants were recruited to determine the in vivo glycemic index of pounded yam and amala made from White Yam (Dioscorea rotundata) varieties?",
+  "document": "PMC9500522",
+  "evidence": "n = 33) were recruited and screened before being admitted to the procedure.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba8",
+  "question": "In the White Yam (Dioscorea rotundata) glycemic index study, which variety had the highest in vivo GI when made into pounded yam, and what was that GI?",
+  "document": "PMC9500522",
+  "evidence": "All the products made from the yam varieties were in the high category of GI with Amula having highest GI of 89 in Amala and Alumaco (104) in pounded Yam.",
+  "kind": "text"
+ },
+ {
+  "id": "ba9",
+  "question": "What equation was used to calculate the estimated glycemic index (eGI) from the hydrolysis index (HI) for products made from White Yam varieties?",
+  "document": "PMC9500522",
+  "evidence": "eGI = 39.71 + 0.54HI.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba10",
+  "question": "At what temperature and for how long were White Yam slices deep fried to prepare fried yam in the yam glycemic index study?",
+  "document": "PMC9500522",
+  "evidence": "Washed yam slices were deep fried in vegetable oil at constant heat of 180°C for 5 min.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba11",
+  "question": "What was the range of carbohydrate content in pounded yam made from five White Yam varieties, and which varieties had the lowest and highest values?",
+  "document": "PMC9500522",
+  "evidence": "The average moisture content of pounded yam was 72.15/100 g while the carbohydrate content ranged from 19.41/100 g in Oju-iyawo to 24.12/100 g in TDr/02665.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba12",
+  "question": "When White Yam was processed into fried yam, which variety showed the highest increase in resistant starch compared with its raw tuber, and by what percentage?",
+  "document": "PMC9500522",
+  "evidence": "After processing into fried yam, the highest depletion in resistant starch was in TDr 02665 (30.03%) while the highest increase was in Alumaco which showed a 29.13% increase compared to the resistant starch content in its raw tubers.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba13",
+  "question": "In the 1-week escitalopram versus placebo trial in healthy women taking oral contraceptives, how many participants in the escitalopram group discontinued participation during the assessment week because of self-reported side effects?",
+  "document": "PMC9500523",
+  "evidence": "Due to self-reported side effects, 6 participants voluntarily discontinued participation during the assessment week (placebo = 2, escitalopram = 4).",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba14",
+  "question": "In the escitalopram emotional flanker task study in women on oral contraceptives, how many participants were enrolled and how many completed the assessment week?",
+  "document": "PMC9500523",
+  "evidence": "Seventy-one participants were enrolled, of whom 65 completed the assessment week.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba15",
+  "question": "In the escitalopram versus placebo study in healthy women on oral contraceptives, what was the p-value for the group difference in self-reported side effects (ASEC scores) after a single dose?",
+  "document": "PMC9500523",
+  "evidence": "t = −3.389, p = 0.001) but not at steady state",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba16",
+  "question": "Which software was used to run the Bayesian repeated measures ANOVAs in the study of escitalopram and the attention-emotion interaction in women taking oral contraceptives?",
+  "document": "PMC9500523",
+  "evidence": "To this end, we used JASP (v0.12.2—JASP Team, 2020) to implement a Bayesian repeated measures ANOVA for each condition in all cognitive and valence specific analyses",
+  "kind": "text"
+ },
+ {
+  "id": "ba17",
+  "question": "What Bonferroni-corrected significance threshold was used for the correlations between plasma escitalopram levels and emotional flanker task performance in women on oral contraceptives?",
+  "document": "PMC9500523",
+  "evidence": "Results were considered statistically significant at a Bonferroni corrected threshold of p < 0.008 (0.05/6) to account for multiple testing.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba18",
+  "question": "What was the age range of the healthy female oral contraceptive users in the 1-week escitalopram emotional flanker task study?",
+  "document": "PMC9500523",
+  "evidence": "Participants were between 18 and 35 years of age.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba19",
+  "question": "In the ancient mitochondrial genome study of Sicily, how many Baucina individuals were classified as Sicanian and how many as Greek based on burial rites?",
+  "document": "PMC9500526",
+  "evidence": "For Baucina, we analyzed samples from two cultural contexts classified on the basis of the burial rites: 31 Sicanian and three Greeks",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba20",
+  "question": "From how many ancient individuals were complete or nearly complete mitochondrial genomes obtained in the study of Bronze Age to Iron Age Sicily?",
+  "document": "PMC9500526",
+  "evidence": "We obtained complete or nearly complete mitochondrial sequences from 43 individuals, with an average coverage between 6x and 511x and modern human contamination level lower than 6% for all the samples with the exception of the sample MOK2 that showed a contamination level of 32%",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba21",
+  "question": "What was the overall frequency of mitochondrial haplogroup L among the 175 modern Sicilians analysed in the ancient Sicily mitogenome study?",
+  "document": "PMC9500526",
+  "evidence": "The most frequent haplogroup in modern Sicilians is H (34.4%), followed by T (12.6%), L (12.0%), HV (7.4%) and J (6.3%).",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba22",
+  "question": "What AMOVA FST value was reported for the genetic structure among ancient Sicilian groups in the mitochondrial genome study?",
+  "document": "PMC9500526",
+  "evidence": "Indeed, we observed a statistically significant genetic structure within Sicilian groups (AMOVA FST: 0.08947;",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba23",
+  "question": "In the Approximate Bayesian Computation analysis of the origin of the Sicanians of Baucina, which demographic model was selected and with what posterior probability?",
+  "document": "PMC9500526",
+  "evidence": "We then performed the model selection analysis, which selected the Continuity model as the most supported by the observed data, with a posterior probability of 63%.",
+  "kind": "numeric"
+ },
+ {
+  "id": "ba24",
+  "question": "How many simulations were generated under each demographic model in the Approximate Bayesian Computation analysis of the origin of the Sicanians of Baucina, Sicily?",
+  "document": "PMC9500526",
+  "evidence": "We generated 50,000 simulations under each model, with parameters values drawn from prior distributions",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb1",
+  "question": "In the mini review on membrane interaction and intercellular spread of Alzheimer's disease pathology, in which year was cell-to-cell spreading of prion via tunneling nanotubes (TNTs) first demonstrated?",
+  "document": "PMC9500529",
+  "evidence": "Cell-to-cell spreading of prion via TNTs was first demonstrated in 2009 (Gousset and Zurzolo, 2009).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb2",
+  "question": "In the review of amyloid-β membrane interactions and intercellular spread in Alzheimer's disease, between which hydrophobic residues does the C-terminal cleavage occur that gives Aβ peptides their strong hydrophobicity?",
+  "document": "PMC9500529",
+  "evidence": "C-terminal cleavage between 40 and 42 hydrophobic residues is responsible for strong hydrophobicity in Aβ peptides (Nixon, 2017).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb3",
+  "question": "In the review on intercellular spread of Alzheimer's disease pathology via exosomes and tunneling nanotubes, which small GTPase promotes TNT biogenesis by interacting with M-sec, and M-sec is a protein of which complex?",
+  "document": "PMC9500529",
+  "evidence": "Ras-related protein-A (RalA, small GTPase) promotes the biogenesis of TNTs by interacting with M-sec, a protein of exocyst complex (Hase et al., 2009).",
+  "kind": "text"
+ },
+ {
+  "id": "bb4",
+  "question": "In the review of Aβ-induced actin and cofilin regulation in Alzheimer's disease and tunneling nanotube formation, which conserved cofilin phosphatase isoform escapes 14-3-3ζ mediated inhibition after Aβ-induced activation?",
+  "document": "PMC9500529",
+  "evidence": "Slingshot1 (SSH-1) is one of the conserved isoform of cofilin phosphatase, and Aβ induced activation escapes 14-3-3ζ mediated inhibition of SSH-1, which dephosphorylates cofilin.",
+  "kind": "text"
+ },
+ {
+  "id": "bb5",
+  "question": "In the Alzheimer's disease review on actin cytoskeleton pathways in the biogenesis of exosomes and tunneling nanotubes, which two small GTPases coordinate exosome biogenesis and its sequential regulation?",
+  "document": "PMC9500529",
+  "evidence": "This coordination is achieved with the help of two small GTPases RhoA and Cdc42 (Chi et al., 2013).",
+  "kind": "text"
+ },
+ {
+  "id": "bb6",
+  "question": "According to the review of Aβ membrane interaction and cell-to-cell spread in Alzheimer's disease, is Aβ internalization in primary neurons dependent on dynamin and on clathrin?",
+  "document": "PMC9500529",
+  "evidence": "In primary neurons Aβ internalization takes place by a sphingolipid and cholesterol sensitive lipid rafts mediated dynamin dependent but clathrin independent pathway (Saavedra et al., 2007; Marshall et al., 2020).",
+  "kind": "text"
+ },
+ {
+  "id": "bb7",
+  "question": "According to the review of exosome- and tunneling-nanotube-mediated spread of Alzheimer's disease pathology, in which decade were exosomes identified in the extracellular space as a subtype of extracellular vesicles?",
+  "document": "PMC9500529",
+  "evidence": "In 1980s, exosomes were identified in the extracellular space as one of the subtypes of extracellular vesicles (EVs) (Johnstone et al., 1987).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb8",
+  "question": "In the systematic review and meta-analysis of brucellosis prevalence in livestock of African and Asian continents, how many of the 80 included articles came from the African continent?",
+  "document": "PMC9500530",
+  "evidence": "A full article review was independently conducted by two authors on the remaining 180 articles for assessment of the quality of studies using Aiken's Index for an agreement finally, we have considered a total of 80 articles, wherein 28 articles were from seven countries of the African continent and 52 articles from nine countries of the Asian continent, of which 29 articles were from India and included for conducting meta-analysis.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb9",
+  "question": "In the meta-analysis of brucellosis prevalence in African and Asian livestock, how many samples were tested in the African continent subgroup?",
+  "document": "PMC9500530",
+  "evidence": "Sub-group analysis revealed that the African continent showed a prevalence of 8% (95% CI: 7–10%, I2 = 96%, τ2 = 0.0104, p < 0.001) from the 58,509 tested samples (Table 3a).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb10",
+  "question": "In the brucellosis livestock prevalence meta-analysis covering Asia and Africa, how many animals in total were tested in the Indian studies, and what was the pooled prevalence of brucellosis in Indian livestock?",
+  "document": "PMC9500530",
+  "evidence": "Using the Random Effects model, the pooled prevalence of brucellosis in livestock of India was estimated to be 12% (95% CI: 10%−12%, I2=97%, τ2 = 0.0265, p < 0.001) from the overall 68,978 animals tested (Supplementary Figure S5).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb11",
+  "question": "In the region-wise analysis of brucellosis prevalence in Indian livestock (from the Africa/Asia brucellosis meta-analysis), what was the pooled prevalence in the Central region of India?",
+  "document": "PMC9500530",
+  "evidence": "Prevalence of the disease was found to be highest in the Central and Western regions with 19% (95% CI: 11%−28%, I2= 96%, τ2 = 0.0409, p < 0.001) and 15% (95% CI: 12%−19%, I2= 97%, τ2 = 0.0178, p < 0.001), respectively.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb12",
+  "question": "In the meta-analysis of brucellosis prevalence in African and Asian livestock, what prevalence and 95% confidence interval were found for samples confirmed by PCR?",
+  "document": "PMC9500530",
+  "evidence": "Stratification based on confirmatory test revealed that samples tested by PCR and CFT showed the highest prevalence of 11% (95% CI: 2%−26%) and 10% (95% CI: 8%−11%), respectively (Table 3b).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb13",
+  "question": "In the systematic review of brucellosis prevalence in cattle, buffalo, sheep and goats in Africa and Asia, which two software tools were used for the systematic review?",
+  "document": "PMC9500530",
+  "evidence": "Both, Zotero 5.0 and Rayyan QCRI (the Systematic Reviews web app) were used for systematic review.",
+  "kind": "text"
+ },
+ {
+  "id": "bb14",
+  "question": "In the brucellosis livestock prevalence meta-analysis for Africa and Asia, what were Kendall's tau and the Egger's test z value when testing funnel plot asymmetry for publication bias?",
+  "document": "PMC9500530",
+  "evidence": "Further, funnel plot for asymmetry was assessed with significance testing by rank correlation test by Kendall's Tau (Kendall's tau = 0.2090, p < 0.0001) and Egger's test (z = 12.32, p < 0.010) indicating the presence of asymmetry due to publication bias which may be attributed to the specific type of heterogeneity leading to smaller studies showing effects that differ significantly from larger studies.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb15",
+  "question": "In the literature search for the meta-analysis of brucellosis prevalence in African and Asian livestock, how many articles were retrieved from Google Scholar?",
+  "document": "PMC9500530",
+  "evidence": "The databases like PubMed (268 articles), Google Scholar (392 articles), Science Direct (52 articles), Scopus (95 articles), and Consortium for e-Resources in Agriculture (CeRA, India; 48 articles) were used to comprehensively capture articles published both nationally and internationally.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb16",
+  "question": "In the meta-regression of brucellosis prevalence in African and Asian livestock, what R2 value (proportion of heterogeneity explained) was found for the diagnostic test variable?",
+  "document": "PMC9500530",
+  "evidence": "R2 was found to be highest among variables such as region (17.76%), the test used in diagnosis (8.78%), and species (2.26%).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb17",
+  "question": "In the 16S rRNA study of gut microbiota dysbiosis in diarrheic adult yaks, what was the Shannon index of the diarrheic (case) group?",
+  "document": "PMC9500532",
+  "evidence": "From the point of view of microflora abundance, the Shannon and Simpson indices were 6.81 and 0.94, and 7.67 and 0.98 for the case and control groups, respectively, and revealed that the case group had significantly lower gut microbial abundance (p < 0.05; Figures 1A,B).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb18",
+  "question": "In the 16S rRNA gut microbiota study comparing diarrheic and healthy adult yaks, what was the Chao1 index of the healthy control group?",
+  "document": "PMC9500532",
+  "evidence": "In terms of flora diversity, the Chao1 index and observed features were 780.92 and 689.47, and 864.65 and 810.13 for the case and control groups, respectively, revealing significantly lower indices of the case group when compared to the control group (p < 0.01; Figures 1C,D).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb19",
+  "question": "In the gut microbiota study of diarrheic adult yaks, which genus was the most abundant in the diarrheic case group and what was its relative abundance?",
+  "document": "PMC9500532",
+  "evidence": "Especially, an obvious difference in predominant bacterial genera was observed in the case group, in which, Escherichia-Shigella (15.08%), Rikenellaceae_RC9_gut_group (13.34%), and Alistipes (7.56%) were the most abundant taxonomy (Figure 3C).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb20",
+  "question": "Which primer pair was used to amplify the V3–V4 region of the 16S rRNA gene in the study of gut microbiota in diarrheic adult yaks?",
+  "document": "PMC9500532",
+  "evidence": "The V3–V4 regions of 16S rRNA genes were amplified using a specific primer (338F: 5′-ACTCCTACGGGAGGCAGCA-3′ and 806R:5′-GGACTACHVGGGTWTCTAAT-3′) with a barcode.",
+  "kind": "text"
+ },
+ {
+  "id": "bb21",
+  "question": "In the 16S rRNA sequencing study of diarrheic and healthy adult yaks, what was the average number of high-quality reads per sample after quality control, and what was the range across samples?",
+  "document": "PMC9500532",
+  "evidence": "After quality control processing and eliminating the unqualified data, a total of 2,363,058 high-quality reads were obtained from all the samples, with an average of 78,769 reads per sample (ranging: 78,301–79,218).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb22",
+  "question": "In the 16S rRNA gut microbiota study of diarrheic adult yaks, to how many genera were more than 80% of the constructed OTUs taxonomically assigned?",
+  "document": "PMC9500532",
+  "evidence": "According to DEBLUR program, a total of 3,904 OTUs were identified based on clustering at the single-nucleotide level, and these OTUs were assigned to 12 bacterial phyla, and more than 80% of the constructed OTUs were taxonomically assigned to 198 genera.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb23",
+  "question": "In which prefecture, and at approximately what altitude above sea level, were the adult domestic yaks sampled for the 16S rRNA study of diarrheic yak gut microbiota?",
+  "document": "PMC9500532",
+  "evidence": "The experimental animals for this study were taken from adult domestic yaks (2–3 years old) in the Ganzi Tibetan Autonomous Prefecture, located in western Sichuan Province, China (approximately 3,700 m above sea level).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb24",
+  "question": "In the LEfSe analysis of gut microbiota in diarrheic versus healthy adult yaks, how many bacterial taxa were found abundant in the diarrheic case group?",
+  "document": "PMC9500532",
+  "evidence": "As shown in Figure 4, a total of 16 and 9 bacterial taxa are abundant in the control and case groups, respectively.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb25",
+  "question": "In the chronic polymethylpentene (PMP) cranial window protocol for longitudinal multimodal imaging of the whole mouse cortex, how thick was the PMP sheet that replaced the glass coverslip?",
+  "document": "PMC9500537",
+  "evidence": "Because glass is not US-compatible, we replaced the conventional glass coverslip with a transparent PMP (or TPX®) sheet (90 to 100 μm thick).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb26",
+  "question": "In the whole-mouse-cortex PMP cranial window imaging study, at what doses were ketamine and medetomidine given to anesthetize mice during imaging sessions?",
+  "document": "PMC9500537",
+  "evidence": "During imaging sessions, mice were either anesthetized with a mixture of ketamine and medetomidine (100 and 0.5 mg/kg, respectively, intraperitoneal (i.p.)) or sedated with a continuous perfusion of dexmedetomidine (induction with 3% isoflurane and decreased by 0.5% every 5 min down to 0% within 30 min, bolus of dexmedetomidine 0.025 mg/kg subcutaneous (s.c.) at the beginning, and s.c. perfusion of 0.1 mg/kg/h dexmedetomidine during the entire session).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb27",
+  "question": "In the multimodal cranial window study of the whole mouse cortex, how many elements and what central frequency did the linear probe used for functional ultrasound (fUS) imaging have?",
+  "document": "PMC9500537",
+  "evidence": "fUS imaging was performed using an ultrasound scanner (Iconeus One, Iconeus, Paris, France) with a linear ultrasound probe (128 elements, 15 MHz central frequency, Vermon, Tours, France) placed 2 mm above the cranial window.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb28",
+  "question": "What magnetic field strength, and which manufacturer's scanner, was used for the BOLD fMRI acquisitions in the whole-mouse-cortex polymethylpentene cranial window study?",
+  "document": "PMC9500537",
+  "evidence": "The MR acquisitions were performed on a horizontal 17.2 T small animal MRI scanner (Biospec, Bruker Biospin, Etlingen, Germany) using a volume coil for mouse brain imaging (Rapid Biomedical, Rimpar, Germany).",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb29",
+  "question": "In the whole-mouse-cortex PMP cranial window study, what was the optical transmittance of the 80 μm PMP window and over what wavelength range?",
+  "document": "PMC9500537",
+  "evidence": "Note that the optical transmittance of the PMP window (80 μm) was >90% from 800 to 1200 nm.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb30",
+  "question": "In the mouse whole-cortex PMP cranial window study, after how long did the PMP-induced microglial activation in the covered cortex disappear?",
+  "document": "PMC9500537",
+  "evidence": "The craniotomy with PMP-induced microglial activation only in the cortex side covered with the PMP window, an effect that disappeared after 4 weeks, demonstrating that as with glass, brain inflammation fades away with time.",
+  "kind": "numeric"
+ },
+ {
+  "id": "bb31",
+  "question": "In the head bar surgery protocol for the mouse whole-cortex PMP cranial window, what dose of buprenorphine was injected 2 h before surgery?",
+  "document": "PMC9500537",
+  "evidence": "The mouse was injected with dexamethasone (6 mg/kg, s.c.) and buprenorphine (0.3 mg/kg s.c.) 2 h before surgery and then anesthetized with isoflurane (3% induction and 1.5% maintenance).",
+  "kind": "numeric"
+ },
+ {
+  "id": "typo-ba9",
+  "question": "What eqaution was used to caclulate the esitmated glcyemic index (eGI) from the hyrdolysis index (HI) for prdoucts made from White Yam varieties?",
+  "document": "PMC9500522",
+  "evidence": "eGI = 39.71 + 0.54HI.",
+  "kind": "numeric"
+ },
+ {
+  "id": "typo-ba19",
+  "question": "In the anicent miotchondrial genome study of Sicily, how many Baucina inidviduals were clsasified as Sicanian and how many as Greek based on burial rites?",
+  "document": "PMC9500526",
+  "evidence": "For Baucina, we analyzed samples from two cultural contexts classified on the basis of the burial rites: 31 Sicanian and three Greeks",
+  "kind": "numeric"
+ },
+ {
+  "id": "typo-bb5",
+  "question": "In the Alzheimer's diesase review on actin cyotskeleton pahtways in the bigoenesis of exsoomes and tunneling nanotubes, which two small GTPases corodinate exsoome bigoenesis and its seuqential regulation?",
+  "document": "PMC9500529",
+  "evidence": "This coordination is achieved with the help of two small GTPases RhoA and Cdc42 (Chi et al., 2013).",
+  "kind": "text"
+ },
+ {
+  "id": "typo-bb15",
+  "question": "In the lietrature search for the meta-analysis of brcuellosis prvealence in African and Asian livestock, how many aritcles were rertieved from Google Scholar?",
+  "document": "PMC9500530",
+  "evidence": "The databases like PubMed (268 articles), Google Scholar (392 articles), Science Direct (52 articles), Scopus (95 articles), and Consortium for e-Resources in Agriculture (CeRA, India; 48 articles) were used to comprehensively capture articles published both nationally and internationally.",
+  "kind": "numeric"
+ },
+ {
+  "id": "typo-bb25",
+  "question": "In the chornic poylmethylpentene (PMP) crnaial window prtoocol for lognitudinal mutlimodal imgaing of the whole mouse cortex, how thick was the PMP sheet that relpaced the glass coverslip?",
+  "document": "PMC9500537",
+  "evidence": "Because glass is not US-compatible, we replaced the conventional glass coverslip with a transparent PMP (or TPX®) sheet (90 to 100 μm thick).",
+  "kind": "numeric"
+ }
+]

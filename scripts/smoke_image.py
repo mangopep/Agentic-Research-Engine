@@ -68,7 +68,8 @@ def smoke(version: str, commit: str) -> None:
 
         try:
             compose("build", "postgres", "objectstore")
-            compose("up", "--detach", "--no-build", "--wait", "--wait-timeout=180")
+            # Not the pipeline: it needs a model server, which CI lacks (it waits for one; tested separately).
+            compose("up", "--detach", "--no-build", "--wait", "--wait-timeout=180", "api", "worker")
             expect(get("/health/live"), {"status": "ok"}, "liveness")
             expect(get("/health/ready")["status"], "ok", "readiness")
             token = (secrets / "rag_api_token").read_text()

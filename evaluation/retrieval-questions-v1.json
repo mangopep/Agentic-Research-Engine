@@ -1,0 +1,226 @@
+[
+ {
+  "id": "q01",
+  "question": "How many patients treated with immune checkpoint inhibitors could be assessed for clinical outcome in the molecular tumor board study?",
+  "document": "PMC9500013.1",
+  "evidence": "80 individuals were treated with immune checkpoint inhibitors and assessable for therapeutic clinical outcome",
+  "kind": "numeric"
+ },
+ {
+  "id": "q02",
+  "question": "What was the most common cancer type among the immunotherapy patients?",
+  "document": "PMC9500013.1",
+  "evidence": "The most common diagnosis was gastroesophageal cancer (15% [12/80])",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q03",
+  "question": "How many carbon fiber pedicle screws were placed in the spinal oncology study, and in how many patients?",
+  "document": "PMC9500029.1",
+  "evidence": "243 navigated CFRP pedicle screws were implanted and assessed with iCT (93), rCBCT (99), or CBCT (51) imaging in 33 patients",
+  "kind": "numeric"
+ },
+ {
+  "id": "q04",
+  "question": "Why did the authors choose to study the calcium channel Cav2.2 in breast cancer?",
+  "document": "PMC9500045.1",
+  "evidence": "we focused on the calcium channel Cav2.2 because (1) very little is known about its functions in cancer development",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q05",
+  "question": "How many participants were measured with ultrasound for subcutaneous fat?",
+  "document": "PMC9500055.1",
+  "evidence": "We evaluated 53 participants for caliper and 54 for US measurements",
+  "kind": "numeric"
+ },
+ {
+  "id": "q06",
+  "question": "What fraction of CD19 transcripts retained intron 2 before CAR T-cell therapy and after relapse?",
+  "document": "PMC9500061.1",
+  "evidence": "the average frequency of intron 2 retention across patients is unexpectedly high (63%) before therapy and significantly increases to 82% after relapse",
+  "kind": "numeric"
+ },
+ {
+  "id": "q07",
+  "question": "How many papers on Nepalese ethnobotany contain ethnoveterinary knowledge?",
+  "document": "PMC9500146.1",
+  "evidence": "104 papers have contributed to the wealth of ethnoveterinary knowledge",
+  "kind": "numeric"
+ },
+ {
+  "id": "q08",
+  "question": "How many adults were in the Brazilian cohort used to define normal insulin ranges?",
+  "document": "PMC9500149.1",
+  "evidence": "The cohort of 1,015 adult study participants (751 men, 264 women)",
+  "kind": "numeric"
+ },
+ {
+  "id": "q09",
+  "question": "What was the mean age at menopause among the Chinese postmenopausal women studied?",
+  "document": "PMC9500155.1",
+  "evidence": "the mean age at menarche and menopause, and reproductive lifespan were 15.9 (2.0), 48.7 (3.5), and 32.9 (3.9) years",
+  "kind": "numeric"
+ },
+ {
+  "id": "q10",
+  "question": "How many thymoma patients were in the final analysis of advanced infiltrative tumours?",
+  "document": "PMC9500164.1",
+  "evidence": "a total of 13 patients had clinical stage III or IVa thymoma and underwent open surgery and were included in the final analysis",
+  "kind": "numeric"
+ },
+ {
+  "id": "q11",
+  "question": "What was the mean ankle-brachial index of the right limbs in the peripheral artery disease study?",
+  "document": "PMC9500167.1",
+  "evidence": "The mean AHA-ABI was 0.88+/−0.30 for the right limbs",
+  "kind": "numeric"
+ },
+ {
+  "id": "q12",
+  "question": "How many older primary care adults in Wuhan completed the suicidal ideation survey?",
+  "document": "PMC9500179.1",
+  "evidence": "791 older primary care adults were invited to join the study and 769 completed the survey questionnaire",
+  "kind": "numeric"
+ },
+ {
+  "id": "q13",
+  "question": "What share of preterm infants with bronchopulmonary dysplasia went home on supplemental oxygen?",
+  "document": "PMC9500185.1",
+  "evidence": "29 (35.8%) infants went home with supplemental oxygen",
+  "kind": "numeric"
+ },
+ {
+  "id": "q14",
+  "question": "How many adolescents received electroconvulsive therapy at the Nanjing hospital?",
+  "document": "PMC9500191.1",
+  "evidence": "A total of 410 adolescents received ECT for mental disorders",
+  "kind": "numeric"
+ },
+ {
+  "id": "q15",
+  "question": "How many patients with skull base chordoma were included in the analysis after exclusions?",
+  "document": "PMC9500194.1",
+  "evidence": "a total of 310 patients were included in the statistical analysis",
+  "kind": "numeric"
+ },
+ {
+  "id": "q16",
+  "question": "How many records of Chinese children were used for the trend analysis of pulse pressure?",
+  "document": "PMC9500211.1",
+  "evidence": "a total of 15,022 records of children and adolescents",
+  "kind": "numeric"
+ },
+ {
+  "id": "q17",
+  "question": "How was nitrogen introduced into copper oxide to make the electrocatalyst?",
+  "document": "PMC9500010.1",
+  "evidence": "N-doped CuO was prepared by an acetamidine hydrochloride-assisted (C2H6N2·HCl) oxidation etching strategy",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q18",
+  "question": "What range of aspect ratios did the silica dumbbell colloids have?",
+  "document": "PMC9500018.1",
+  "evidence": "The silica DBCs with controlled RD (1.06–1.77), RL (0.08–1.81), and L/De (1.55–9.93",
+  "kind": "numeric"
+ },
+ {
+  "id": "q19",
+  "question": "Which plant species were previously reported to be harmed by statins?",
+  "document": "PMC9500038.1",
+  "evidence": "Previous studies have shown several statins to exhibit herbicidal activity against several plant species including Lemna gibba, Raphanus sativus, Scoparia dulcis and A. thaliana",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q20",
+  "question": "How was iron incorporated into the zinc chromite spinel catalyst?",
+  "document": "PMC9500042.1",
+  "evidence": "ZnCr2O4 spinel with increasing amounts of Fe (denoted as X% Fe-Zn/Cr where X refers to the weight percentage of Fe) were prepared",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q21",
+  "question": "Which polymer was the p-type component of the ambipolar transistor blend?",
+  "document": "PMC9500051.1",
+  "evidence": "Our selected p-type component is the poly(",
+  "kind": "keyword"
+ },
+ {
+  "id": "q22",
+  "question": "At which dilutions were titanium particle extracts cytotoxic to the cells?",
+  "document": "PMC9500064.1",
+  "evidence": "cells cultured with the undiluted extracts of Ti6Al4V and Ti particles and their 1:2 dilution were cytotoxic at 24 and 48 h",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q23",
+  "question": "Which donors were compared to test the effect of the prion protein mutation on heart cells?",
+  "document": "PMC9500067.1",
+  "evidence": "iPSCs from an asymptomatic E200K carrier donor (labelled E200K) and three control donors",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q24",
+  "question": "What happened to the inflow of trips between ZIP codes after the pandemic restrictions started?",
+  "document": "PMC9500070.1",
+  "evidence": "In-degree values dropped after March 16th",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q25",
+  "question": "What kind of inhibitor is BAPN and which enzymes does it block?",
+  "document": "PMC9500072.1",
+  "evidence": "BAPN has long been recognized as an irreversible, mechanism-based small molecule inhibitor of all lysyl oxidases",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q26",
+  "question": "What happens to SIRT1 in mesenchymal stem cells as they become senescent?",
+  "document": "PMC9500079.1",
+  "evidence": "SIRT1 is downregulated in hMSCs upon senescence caused by increasing passage number",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q27",
+  "question": "What percentage of trials were omitted in the action-contingent circle flash block?",
+  "document": "PMC9500020.1",
+  "evidence": "We omitted 1.2% of the trials in the action-contingent circle flash block",
+  "kind": "numeric"
+ },
+ {
+  "id": "q28",
+  "question": "How many epicardial adipose tissue samples from diabetic patients were analysed?",
+  "document": "PMC9500152.1",
+  "evidence": "9 EAT samples of diabetic patients and 10 samples of non-diabetic patients",
+  "kind": "numeric"
+ },
+ {
+  "id": "q29",
+  "question": "How well did the intact model recognise handwritten digit images in the catastrophic interference test?",
+  "document": "PMC9500484.1",
+  "evidence": "the model has a high recognition rate with the MNIST images, in particular between 80 and 90%",
+  "kind": "paraphrase"
+ },
+ {
+  "id": "q30",
+  "question": "What proportion of respondents in the COVID-19 preventive behaviour survey were female?",
+  "document": "PMC9500200.1",
+  "evidence": "The majority of the respondents were females, at 69.5% of the total respondents",
+  "kind": "numeric"
+ },
+ {
+  "id": "q31",
+  "question": "Which frequency were the relative permittivity and permeability of the ferrite composites measured at?",
+  "document": "PMC9500025.1",
+  "evidence": "at 20 MHz as a function of the average NiZn ferrite particle size",
+  "kind": "keyword"
+ },
+ {
+  "id": "q32",
+  "question": "How did students rate the effect of service-learning on their professional development?",
+  "document": "PMC9500161.1",
+  "evidence": "each indicate a favorable impact of service-learning on students' professional development",
+  "kind": "paraphrase"
+ }
+]

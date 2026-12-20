@@ -1,0 +1,134 @@
+/* Semantic design tokens. Components use these names only, never a raw colour, so a theme is a set of values.
+   Eight themes, each marked light or dark through data-mode; status colours are shared per mode. */
+
+:root {
+  /* type */
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Charter, "Book Antiqua", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --font-read: var(--font-sans);
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.5rem;
+  --leading-tight: 1.3;
+  --leading-body: 1.6;
+  /* space: a 4 px grid */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 72px;
+  /* shape and motion */
+  --radius-s: 6px; --radius-m: 10px; --radius-l: 14px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms; --dur: 200ms; --dur-slow: 320ms;
+  --sidebar-w: 264px;
+  --read-w: 44rem;
+}
+
+/* status colours per mode */
+[data-mode="dark"] {
+  color-scheme: dark;
+  --ok: #6fdcaa; --ok-soft: rgba(111, 220, 170, 0.12);
+  --warn: #f2c66d; --warn-soft: rgba(242, 198, 109, 0.12);
+  --err: #ff9a94; --err-soft: rgba(255, 154, 148, 0.12);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+[data-mode="light"] {
+  color-scheme: light;
+  --ok: #17683f; --ok-soft: rgba(23, 104, 63, 0.09);
+  --warn: #7a4d00; --warn-soft: rgba(122, 77, 0, 0.09);
+  --err: #a3221d; --err-soft: rgba(163, 34, 29, 0.08);
+  --shadow-1: 0 1px 2px rgba(40, 30, 20, 0.08);
+  --shadow-2: 0 12px 32px rgba(40, 30, 20, 0.14), 0 2px 6px rgba(40, 30, 20, 0.08);
+}
+
+/* Aurora: deep navy with violet and teal; the brand theme. The atmosphere is two faint glows, nothing more. */
+[data-theme="aurora"] {
+  --bg: #0a0f1f; --bg-side: #0c1226; --surface: #111832; --surface-2: #172040; --hover: rgba(160, 175, 255, 0.07);
+  --text: #e9edfb; --text-2: #a5b0d2; --text-3: #8591b8;
+  --border: #1f2a4d; --border-strong: #2e3b68;
+  --accent: #9a8bff; --accent-2: #4fd1c5; --on-accent: #0a0f1f; --accent-soft: rgba(154, 139, 255, 0.14);
+  --focus: #6ee7da;
+  --chart-1: #9a8bff; --chart-2: #4fd1c5; --chart-3: #f2c66d; --chart-4: #ff9a94; --chart-5: #7db4ff;
+  --atmosphere: radial-gradient(60rem 28rem at 12% -8%, rgba(124, 101, 255, 0.16), transparent 70%),
+    radial-gradient(48rem 24rem at 92% -12%, rgba(79, 209, 197, 0.11), transparent 70%);
+}
+/* Pearl: warm white */
+[data-theme="pearl"] {
+  --bg: #faf8f5; --bg-side: #f4f1ec; --surface: #ffffff; --surface-2: #f1eee8; --hover: rgba(60, 40, 20, 0.05);
+  --text: #1f1c19; --text-2: #5a554e; --text-3: #6e685f;
+  --border: #e6e1d8; --border-strong: #cfc8bb;
+  --accent: #3943c4; --accent-2: #1d7f78; --on-accent: #ffffff; --accent-soft: rgba(57, 67, 196, 0.09);
+  --focus: #3943c4;
+  --chart-1: #3943c4; --chart-2: #1d7f78; --chart-3: #a8660d; --chart-4: #b53d36; --chart-5: #3d7ab8;
+  --atmosphere: none;
+}
+/* Obsidian: near-black monochrome */
+[data-theme="obsidian"] {
+  --bg: #0a0a0b; --bg-side: #0e0e10; --surface: #131315; --surface-2: #1a1a1d; --hover: rgba(255, 255, 255, 0.06);
+  --text: #ededee; --text-2: #a6a6ab; --text-3: #8a8a90;
+  --border: #232327; --border-strong: #35353b;
+  --accent: #f2f2f3; --accent-2: #c9c9ce; --on-accent: #0a0a0b; --accent-soft: rgba(255, 255, 255, 0.09);
+  --focus: #ffffff;
+  --chart-1: #f2f2f3; --chart-2: #a6a6ab; --chart-3: #f2c66d; --chart-4: #ff9a94; --chart-5: #7db4ff;
+  --atmosphere: none;
+}
+/* Midnight: deep blue, cool accents */
+[data-theme="midnight"] {
+  --bg: #08111f; --bg-side: #0a1526; --surface: #0f1c33; --surface-2: #15264a; --hover: rgba(120, 170, 255, 0.07);
+  --text: #e7eefb; --text-2: #9fb2d3; --text-3: #8296bb;
+  --border: #1a2b4a; --border-strong: #2a4170;
+  --accent: #6aa9ff; --accent-2: #8fd3ff; --on-accent: #07101e; --accent-soft: rgba(106, 169, 255, 0.14);
+  --focus: #8fd3ff;
+  --chart-1: #6aa9ff; --chart-2: #8fd3ff; --chart-3: #f2c66d; --chart-4: #ff9a94; --chart-5: #a99bff;
+  --atmosphere: radial-gradient(56rem 24rem at 50% -14%, rgba(70, 130, 230, 0.14), transparent 70%);
+}
+/* Rose Quartz: blush and rose */
+[data-theme="rosequartz"] {
+  --bg: #fbf5f5; --bg-side: #f6eded; --surface: #fffdfd; --surface-2: #f5e9ea; --hover: rgba(120, 40, 60, 0.05);
+  --text: #2b1f22; --text-2: #65535a; --text-3: #76646b;
+  --border: #ecdcdf; --border-strong: #d8c0c5;
+  --accent: #a83a62; --accent-2: #7d4b8a; --on-accent: #ffffff; --accent-soft: rgba(168, 58, 98, 0.09);
+  --focus: #a83a62;
+  --chart-1: #a83a62; --chart-2: #7d4b8a; --chart-3: #a8660d; --chart-4: #b53d36; --chart-5: #3d7ab8;
+  --atmosphere: none;
+}
+/* Emerald: deep green and mint */
+[data-theme="emerald"] {
+  --bg: #07130e; --bg-side: #09190f; --surface: #0d1f17; --surface-2: #132b20; --hover: rgba(110, 230, 170, 0.07);
+  --text: #e3f3ea; --text-2: #9dbcab; --text-3: #7fa08d;
+  --border: #173223; --border-strong: #24503a;
+  --accent: #5fe0a6; --accent-2: #9df0cc; --on-accent: #06130d; --accent-soft: rgba(95, 224, 166, 0.13);
+  --focus: #9df0cc;
+  --chart-1: #5fe0a6; --chart-2: #9df0cc; --chart-3: #f2c66d; --chart-4: #ff9a94; --chart-5: #7db4ff;
+  --atmosphere: radial-gradient(52rem 22rem at 8% -10%, rgba(60, 200, 140, 0.11), transparent 70%);
+}
+/* Paper: warm editorial reading */
+[data-theme="paper"] {
+  --bg: #f3eee3; --bg-side: #ece6d8; --surface: #fbf8f0; --surface-2: #ece5d6; --hover: rgba(70, 50, 20, 0.06);
+  --text: #26221b; --text-2: #5b5446; --text-3: #6e6656;
+  --border: #ddd4c1; --border-strong: #c4b89f;
+  --accent: #8a3a10; --accent-2: #4a6a3a; --on-accent: #fffaf0; --accent-soft: rgba(138, 58, 16, 0.09);
+  --focus: #8a3a10;
+  --font-read: var(--font-serif);
+  --chart-1: #8a3a10; --chart-2: #4a6a3a; --chart-3: #a8660d; --chart-4: #a3221d; --chart-5: #3d6a8a;
+  --atmosphere: none;
+}
+/* Cosmic: rich purple, a few distant stars */
+[data-theme="cosmic"] {
+  --bg: #0f0a1e; --bg-side: #130d26; --surface: #1a1230; --surface-2: #231845; --hover: rgba(190, 150, 255, 0.08);
+  --text: #eee9fb; --text-2: #b0a5d2; --text-3: #9488bb;
+  --border: #2a1f4d; --border-strong: #3f2f72;
+  --accent: #bb92ff; --accent-2: #ff9fd0; --on-accent: #0f0a1e; --accent-soft: rgba(187, 146, 255, 0.15);
+  --focus: #ff9fd0;
+  --chart-1: #bb92ff; --chart-2: #ff9fd0; --chart-3: #f2c66d; --chart-4: #ff9a94; --chart-5: #7db4ff;
+  --atmosphere: radial-gradient(1.5px 1.5px at 18% 22%, rgba(255, 255, 255, 0.5), transparent 60%),
+    radial-gradient(1px 1px at 72% 14%, rgba(255, 255, 255, 0.4), transparent 60%),
+    radial-gradient(1.5px 1.5px at 88% 46%, rgba(255, 255, 255, 0.3), transparent 60%),
+    radial-gradient(1px 1px at 38% 62%, rgba(255, 255, 255, 0.28), transparent 60%),
+    radial-gradient(54rem 24rem at 80% -12%, rgba(150, 90, 255, 0.16), transparent 70%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur: 0ms; --dur-slow: 0ms; }
+}

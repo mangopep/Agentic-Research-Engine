@@ -10,6 +10,10 @@ _MAXIMUM = {
     "shutdown_timeout_seconds": 600,
     "max_concurrent_requests": 1000,
     "max_concurrent_model_calls": 64,
+    "max_upload_bytes": 100 * 1024 * 1024,
+    "answer_timeout_seconds": 3600,
+    "requests_per_minute": 100_000,
+    "answers_per_minute": 10_000,
 }
 
 
@@ -24,6 +28,12 @@ class Limits:
     shutdown_timeout_seconds: float = 30
     max_concurrent_requests: int = 16
     max_concurrent_model_calls: int = 2
+    # Routes that take a document, and routes that wait for a model, need more than the general limits.
+    max_upload_bytes: int = 52 * 1024 * 1024
+    answer_timeout_seconds: float = 240
+    # Per signed-in client: all requests, and the questions that wait for a model.
+    requests_per_minute: int = 300
+    answers_per_minute: int = 12
 
     def __post_init__(self) -> None:
         for item in fields(self):

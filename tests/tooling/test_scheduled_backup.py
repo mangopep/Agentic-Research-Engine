@@ -206,12 +206,19 @@ def test_a_backup_that_does_not_match_its_manifest_is_recorded_as_failed(tmp_pat
 def test_the_heartbeat_is_kept_fresh_while_a_slow_backup_runs(tmp_path: Path) -> None:
     ledger = FakeLedger()
 
+    def beats() -> int:
+        return [name for name, _ in list(ledger.calls)].count("heartbeat")
+
     def slow(directory: Path) -> dict[str, object]:
-        time.sleep(0.5)
+        # The backup stays "running" until three beats have been recorded, so the test does not depend on how
+        # fast the machine is; it fails only if the beats never come while the backup runs.
+        deadline = time.monotonic() + 15
+        while beats() < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
         return good_backup(directory)
 
     sb.run(tmp_path, 2, take=slow, now=Clock(), ledger=ledger, heartbeat_seconds=0.1)
-    assert [name for name, _ in ledger.calls].count("heartbeat") >= 3
+    assert beats() >= 3
 
 
 def test_an_unreachable_database_does_not_stop_the_backup_and_the_status_says_so(tmp_path: Path) -> None:

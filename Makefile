@@ -14,7 +14,7 @@ REQUIRE_UV := command -v uv >/dev/null || \
 RANGE ?= HEAD
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test coverage-summary audit-node test-network architecture \
+.PHONY: demo demo-down help bootstrap doctor setup lock lock-check format format-check lint lint-fix typecheck test coverage-summary audit-node test-network architecture \
 	audit licenses workflows dist smoke bench-database docs-assets docs docs-build docs-check diagrams \
 	architecture secrets commits hooks build check clean
 
@@ -71,7 +71,7 @@ architecture: ## Check dependency direction between packages
 	$(UV_RUN) lint-imports --no-cache
 
 test: ## Run tests that need no network, and report which lines they leave unrun
-	$(UV_RUN) pytest -m "not network and not stack" --cov --cov-report=term:skip-covered
+	$(UV_RUN) pytest -m "not network and not stack and not e2e" --cov --cov-report=term:skip-covered
 
 coverage-summary: ## The coverage of the last `make test`, as a Markdown table (for the CI job summary)
 	$(UV_RUN) coverage report --format=markdown --skip-covered
@@ -110,10 +110,16 @@ local-secrets: ## Create missing secret files for Docker Compose (never overwrit
 	$(UV_RUN) python scripts/local_secrets.py
 
 test-models: ## Test the Ollama adapter against a real local server and model (needs ollama and nomic-embed-text)
-	$(UV_RUN) pytest -m model
+	$(UV_RUN) pytest -m "model and not stack"
+
+test-security: ## Real-stack security: clients, isolation, hostile uploads, injection (needs Docker, ollama, the benchmark papers)
+	$(UV_RUN) pytest tests/integration/test_security_stack.py -m "stack and model"
+
+test-e2e: ## Real-browser acceptance against the running application (make demo first; needs uv sync --group e2e)
+	$(UV_RUN) pytest -m e2e tests/e2e
 
 test-stack: ## Build the containers and test startup, failure and recovery (needs Docker)
-	$(UV_RUN) pytest -m "stack and not benchmark"
+	$(UV_RUN) pytest -m "stack and not benchmark and not model"
 
 bench-reconcile: ## Measure save latency during reconciliation on a quiet host, about 40 minutes (needs Docker)
 	$(UV_RUN) pytest -m benchmark tests/integration/test_reconcile_diagnostic.py
@@ -126,6 +132,12 @@ soak-storage: ## Run mixed storage load with injected faults for MINUTES (defaul
 
 memory-storage: ## Measure the object store's memory over repeating load (needs Docker; about 30 minutes)
 	$(UV_RUN) python scripts/memory_trend_storage.py
+demo: ## Start the whole application with real papers and print where to open it (Docker, network, ollama)
+	$(UV_RUN) python scripts/demo.py up $(if $(PAPERS),--papers $(PAPERS),)
+
+demo-down: ## Stop the demo (FORGET=1 also deletes its data)
+	$(UV_RUN) python scripts/demo.py down $(if $(FORGET),--forget,)
+
 live-ingest: ## Ingest real PMC articles into the real stack (needs Docker and network)
 	$(UV_RUN) python scripts/live_ingest.py $(MAX)
 

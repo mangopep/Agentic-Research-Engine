@@ -5,7 +5,10 @@ No file is read unless the caller names it, so a `.env` in the working directory
 """
 
 import ipaddress
+import math
 import os
+import zlib
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
@@ -18,6 +21,27 @@ from rag_engine.engine.core.limits import Limits
 
 PREFIX = "RAG_"
 MIN_TOKEN_LENGTH = 32
+MIN_TOKEN_DISTINCT = 10  # a token made of a few repeated characters is a password in disguise
+MIN_TOKEN_BITS_PER_CHARACTER = 3.0  # Shannon entropy of its characters; generated tokens measure about 5
+MIN_TOKEN_COMPRESSED_SHARE = 0.75  # a token that repeats itself shrinks; a random one does not
+
+
+def token_weakness(token: str) -> str:
+    """Why an operator-chosen token is guessable, or "" when it looks random enough.
+
+    The supported way to get a token is `scripts/local_secrets.py` or `scripts/principals.py add`, which draw
+    256 random bits. This only stops the obvious mistakes of a hand-typed one (`aaaa...`, `abcabc...`):
+    a floor, not a proof of randomness.
+    """
+    if len(set(token)) < MIN_TOKEN_DISTINCT:
+        return f"it uses only {len(set(token))} different characters"
+    counts = Counter(token)
+    bits = -sum(n / len(token) * math.log2(n / len(token)) for n in counts.values())
+    if bits < MIN_TOKEN_BITS_PER_CHARACTER:
+        return f"its characters carry {bits:.1f} bits each, too regular for a secret"
+    if len(zlib.compress(token.encode(), 9)) / len(token) < MIN_TOKEN_COMPRESSED_SHARE:
+        return "it repeats itself"
+    return ""
 
 
 class ConfigurationError(EngineError):
@@ -40,6 +64,8 @@ class Settings(BaseSettings):
     bind_host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     api_token: SecretStr | None = Field(default=None, min_length=MIN_TOKEN_LENGTH)
+    # Named clients with roles and collections (token hashes only); see apps/principals.py.
+    principals_file: Path | None = None
     database_host: str = "127.0.0.1"
     database_port: int = Field(default=5432, ge=1, le=65535)
     database_name: str = "rag"
@@ -77,14 +103,52 @@ class Settings(BaseSettings):
     opensearch_indexer_password: SecretStr | None = Field(default=None, min_length=1)
     opensearch_searcher_user: str = "rag-searcher"
     opensearch_searcher_password: SecretStr | None = Field(default=None, min_length=1)
+    # The model that writes answers (and judges passages when reranking is on), and where the versioned
+    # prompts are. Answers need the Ollama server and the search index above.
+    chat_model: str = Field(default="qwen2.5:7b-instruct", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$")
+    # Reranking, asked for per request as "fast" or "precise" (ADR 0018). Fast is a small cross-encoder on the
+    # CPU; it needs the `rerank` extra and is simply unavailable without it. Precise asks the chat model about
+    # each passage. Each reads at most `pool` fused candidates and is cut off after `timeout` seconds, when
+    # the fused order is kept and the response says so.
+    rerank_fast_model: str = Field(
+        default="Xenova/ms-marco-MiniLM-L-6-v2", pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$"
+    )
+    rerank_fast_pool: int = Field(default=20, ge=1, le=50)
+    rerank_fast_timeout_seconds: float = Field(default=3.0, gt=0, le=60)
+    rerank_precise_pool: int = Field(default=20, ge=1, le=50)
+    rerank_precise_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    rerank_cache_dir: Path | None = None
+    # Optional: also show model calls in a Langfuse that you run. Without all three nothing is sent.
+    langfuse_url: str | None = Field(default=None, pattern=r"^(https?://[^\s@/]+)?$")
+    langfuse_public_key: SecretStr | None = Field(default=None, min_length=1)
+    langfuse_secret_key: SecretStr | None = Field(default=None, min_length=1)
+    # A model also checks that each sentence follows from the passages it cites, and an answer says whether
+    # that was done. Off, answers say only that numbers and citations were checked.
+    check_support: bool = True
+    support_threshold: float = Field(default=0.5, gt=0, lt=1)
+    answer_prompt_version: int | None = Field(
+        default=None, ge=1, le=99
+    )  # pin an answer prompt; none: the newest
+    prompts_dir: Path = Path("prompts")
     build_commit: str = "unknown"  # set by the container build
     limits: Limits = Limits()
 
-    @field_validator("opensearch_url", mode="before")
+    @field_validator(
+        "opensearch_url", "langfuse_url", "langfuse_public_key", "langfuse_secret_key", mode="before"
+    )
     @classmethod
     def empty_search_address_is_none(cls, value: object) -> object:
         """Compose passes an empty address when no search index is configured."""
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("api_token")
+    @classmethod
+    def api_token_is_not_obviously_guessable(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and (weak := token_weakness(value.get_secret_value())):
+            raise ValueError(
+                f"RAG_API_TOKEN is too guessable: {weak}; make one with scripts/local_secrets.py"
+            )
+        return value
 
     @field_validator("arxiv_arrangement", mode="before")
     @classmethod
@@ -95,9 +159,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_token_beyond_this_machine(self) -> "Settings":
-        if not is_loopback(self.bind_host) and self.api_token is None:
+        if not is_loopback(self.bind_host) and self.api_token is None and self.principals_file is None:
             raise ValueError(
-                f"{PREFIX}API_TOKEN is required when {PREFIX}BIND_HOST is not a loopback address"
+                f"{PREFIX}API_TOKEN is required (or {PREFIX}PRINCIPALS_FILE) when "
+                f"{PREFIX}BIND_HOST is not a loopback address"
             )
         return self
 
@@ -115,6 +180,8 @@ class Settings(BaseSettings):
             self.s3_admin_secret_key,
             self.opensearch_indexer_password,
             self.opensearch_searcher_password,
+            self.langfuse_public_key,
+            self.langfuse_secret_key,
         )
         values = [s.get_secret_value() for s in secrets if s]
         if self.s3_group_keys_dir and self.s3_group_keys_dir.is_dir():

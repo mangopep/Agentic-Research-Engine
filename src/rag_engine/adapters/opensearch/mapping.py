@@ -143,3 +143,59 @@ def document(chunk: Any, indexed_at: str) -> dict[str, Any]:
 def collection_filter(collection_ids: Any) -> dict[str, Any]:
     """The filter every search carries. Built from an `AccessScope`, which cannot be empty."""
     return {"terms": {"collection_id": sorted(str(c) for c in collection_ids)}}
+
+
+def scope_filters(scope: Any) -> list[dict[str, Any]]:
+    """The filters every search carries: the collections, and the chosen documents when there are any."""
+    filters = [collection_filter(scope.collection_ids)]
+    if scope.document_ids:
+        filters.append({"terms": {"document_id": sorted(str(d) for d in scope.document_ids)}})
+    return filters
+
+
+MAX_QUERY_CHARS = 2000
+
+
+def keyword_query(text: str, scope: Any, size: int) -> dict[str, Any]:
+    """BM25 over the chunk's text (stemmed, and unstemmed for exact terms), its title and its section name.
+    The collection filter is part of the query body, not an option: there is no way to build it without."""
+    return {
+        "size": size,
+        "_source": False,
+        "docvalue_fields": ["chunk_id"],
+        "track_total_hits": False,
+        "query": {
+            "bool": {
+                "must": [
+                    {
+                        "multi_match": {
+                            "query": text[:MAX_QUERY_CHARS],
+                            "type": "best_fields",
+                            "fields": ["text^3", "text.exact^1.5", "title^2", "section^1.5"],
+                        }
+                    }
+                ],
+                "filter": scope_filters(scope),
+            }
+        },
+    }
+
+
+def vector_query(vector: Any, scope: Any, size: int) -> dict[str, Any]:
+    """Approximate nearest neighbours. The filter is applied while the graph is walked (Lucene engine), so a
+    collection with few chunks still gets `size` results if it has them."""
+    return {
+        "size": size,
+        "_source": False,
+        "docvalue_fields": ["chunk_id"],
+        "track_total_hits": False,
+        "query": {
+            "knn": {
+                "embedding": {
+                    "vector": list(vector),
+                    "k": size,
+                    "filter": {"bool": {"filter": scope_filters(scope)}},
+                }
+            }
+        },
+    }
