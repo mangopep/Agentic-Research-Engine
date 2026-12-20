@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from playwright.sync_api import Page
@@ -33,4 +34,36 @@ def shot(page: Page, name: str) -> Path:
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = SHOTS / f"{name}.png"
     page.screenshot(path=str(path), full_page=False)
+    cast(Any, page).screenshotted = True  # WebKit reports the style Playwright adds to take it (see conftest)
     return path
+
+
+def forget_uploaded(title: str, collection_id: str, headers: dict[str, str]) -> None:
+    """Remove the document a test uploaded, through the application's own soft delete, so that a test does not
+    leave its fixture in the corpus a person will test by hand. Best effort: it needs the local database, and an
+    installation the tests can only reach over HTTP is left as it is."""
+    import asyncio
+    from uuid import UUID
+
+    import httpx
+
+    try:
+        listed = httpx.get(
+            f"{URL}/v1/collections/{collection_id}/documents?limit=200", headers=headers, timeout=30
+        )
+        ids = [d["id"] for d in listed.json()["documents"] if d["title"] == title]
+
+        async def delete() -> None:
+            import demo  # scripts/demo.py: where the local database's address and password are
+            from rag_engine.adapters.postgres import DocumentStore
+
+            database = await demo.database()
+            try:
+                for each in ids:
+                    await DocumentStore(database).delete(UUID(each))
+            finally:
+                await database.close()
+
+        asyncio.run(delete())
+    except Exception:
+        return

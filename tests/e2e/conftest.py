@@ -65,7 +65,12 @@ else:
         )
         cast(Any, p).allowed = []  # messages a test provokes on purpose
         yield p
-        unexpected = [e for e in errors if not any(a in e for a in cast(Any, p).allowed)]
+        # WebKit reports, against the page's policy, the stylesheet Playwright adds in order to take a screenshot.
+        # The page itself logs nothing of the kind (checked: load, sign-in, a wrong token, a question and its
+        # answer), so this is excused only for a test that took one.
+        taken = getattr(p, "screenshotted", False)
+        excused = [*cast(Any, p).allowed, *(["Refused to apply a stylesheet"] if taken else [])]
+        unexpected = [e for e in errors if not any(a in e for a in excused)]
         assert unexpected == [], f"the page logged errors: {unexpected}"
 
     @pytest.fixture
