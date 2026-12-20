@@ -26,8 +26,8 @@ A client limited to some collections sees only those: the others are absent from
 | `GET /v1/passages/{chunk_id}` | viewer | One stored passage: text only where its licence allows quoting, its paper, section, pages, stored version, licence and credit. |
 | `POST /v1/answers` | viewer | `question`, optional `collection`, `documents`, `rerank`, `stream`. See below. |
 | `POST /v1/compare` | viewer | Like answers, for `documents` (2–6 required): each paper is searched on its own. |
-| `POST /v1/answers/{trace_id}/feedback` | viewer | `rating` (`helpful`, `wrong`, `unsupported`, `not-helpful`) and an optional `note`. |
-| `GET /v1/feedback?limit` | admin | Recent ratings. |
+| `POST /v1/answers/{trace_id}/feedback` | viewer | `rating` (`helpful`, `wrong`, `unsupported`, `not-helpful`) and an optional `note`. Accepted only from the client the answer was made for (the trace id comes from `X-Trace-ID`) and only while that client may still use every collection the answer drew on; a second rating replaces the first. Any other case, a missing answer, someone else's answer, a collection since lost, is the same `404`. It is not used as evaluation or training data. |
+| `GET /v1/feedback?limit` | admin | Recent ratings, with who gave them (`unattributed` for those written before authorship was recorded). |
 | `GET /v1/system/status` | viewer | Whether answering is ready, the models in use, what is missing, and whether each reranking profile is `ready`, `loading` or `unavailable`. |
 | `GET /health/live`, `GET /health/ready`, `GET /version` | none | Probes and the build. |
 | `GET /ui/` | none | The browser interface (its files only; every data call needs the token). |

@@ -1,5 +1,6 @@
 """What the interface lists: collections, their documents and their state, and feedback on answers."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -18,6 +19,14 @@ class CollectionInfo:
     documents: int  # live documents
     searchable: int  # with an active, ready version
     chunks: int
+
+
+@dataclass(frozen=True)
+class AnswerTrace:
+    """Who an answer was made for and the collections it drew on."""
+
+    principal: str
+    collection_ids: frozenset[UUID]
 
 
 @dataclass(frozen=True)
@@ -107,18 +116,42 @@ class Catalog:
             )  # fmt: skip
         return _document(row) if row else None
 
-    async def add_feedback(self, trace_id: str, rating: str, note: str) -> UUID:
+    async def record_trace(
+        self, trace_id: str, principal: str, collection_ids: Sequence[UUID], kind: str
+    ) -> None:
+        """Remember who an answer was made for and which collections it used. The first record of a trace id
+        stands: a later one with the same id changes nothing."""
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                "INSERT INTO answer_traces (trace_id, principal, collection_ids, kind) "
+                "VALUES ($1, $2, $3, $4) ON CONFLICT (trace_id) DO NOTHING",
+                trace_id[:100], principal[:60], list(collection_ids), kind,
+            )  # fmt: skip
+
+    async def trace_of(self, trace_id: str) -> AnswerTrace | None:
+        async with self._database.transaction() as connection:
+            row = await connection.fetchrow(
+                "SELECT principal, collection_ids FROM answer_traces WHERE trace_id = $1", trace_id[:100]
+            )
+        return AnswerTrace(row["principal"], frozenset(row["collection_ids"])) if row else None
+
+    async def add_feedback(self, trace_id: str, principal: str, rating: str, note: str) -> UUID:
+        """One rating per person per answer: a second one replaces the first."""
         async with self._database.transaction() as connection:
             feedback_id: UUID = await connection.fetchval(
-                "INSERT INTO answer_feedback (trace_id, rating, note) VALUES ($1, $2, $3) RETURNING id",
-                trace_id[:100], rating, note[:2000],
+                "INSERT INTO answer_feedback (trace_id, principal, rating, note) "
+                "VALUES ($1, $2, $3, $4) "
+                "ON CONFLICT (trace_id, principal) WHERE principal <> 'unattributed' "
+                "DO UPDATE SET rating = EXCLUDED.rating, note = EXCLUDED.note, created_at = now() "
+                "RETURNING id",
+                trace_id[:100], principal[:60], rating, note[:2000],
             )  # fmt: skip
         return feedback_id
 
     async def recent_feedback(self, limit: int) -> list[dict[str, Any]]:
         async with self._database.transaction() as connection:
             rows = await connection.fetch(
-                "SELECT trace_id, rating, note, created_at FROM answer_feedback "
+                "SELECT trace_id, principal, rating, note, created_at FROM answer_feedback "
                 "ORDER BY created_at DESC LIMIT $1",
                 limit,
             )

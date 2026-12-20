@@ -226,6 +226,7 @@ def router(research: Research) -> APIRouter:
         _, service, _ = research.require()
         scope = await research.scope(body.collection, body.documents, who.collections)
         trace = str(uuid4())
+        await remember(research, trace, who, scope, "answer")
         if not body.stream:
             async with research.model_slot():
                 answer = await service.answer(scope, body.question, trace_id=trace, rerank=body.rerank)
@@ -244,6 +245,7 @@ def router(research: Research) -> APIRouter:
         _, service, _ = research.require()
         scope = await research.scope(body.collection, body.documents, who.collections)
         trace = str(uuid4())
+        await remember(research, trace, who, scope, "compare")
         if not body.stream:
             async with research.model_slot():
                 answer = await service.compare(scope, body.question, trace_id=trace, rerank=body.rerank)
@@ -258,10 +260,21 @@ def router(research: Research) -> APIRouter:
         )
 
     @api.post("/answers/{trace_id}/feedback", status_code=201)
-    async def feedback(trace_id: str, body: FeedbackRequest) -> dict[str, str]:
+    async def feedback(trace_id: str, body: FeedbackRequest, who: Who) -> dict[str, str]:
+        """A rating, from the person the answer was made for and only while she may still use every collection
+        it drew on. Anything else, an answer that does not exist, one made for someone else, one that used a
+        collection she has lost, is the same "no such answer": nothing says which. An unguessable id is not
+        the check; the recorded owner is."""
         if not trace_id or len(trace_id) > 100:
             raise NotFoundError("there is no such answer")
-        feedback_id = await research.catalog.add_feedback(trace_id, body.rating, body.note)
+        trace = await research.catalog.trace_of(trace_id)
+        if (
+            trace is None
+            or trace.principal != who.name
+            or not trace.collection_ids <= await _usable(research, who)
+        ):
+            raise NotFoundError("there is no such answer")
+        feedback_id = await research.catalog.add_feedback(trace_id, who.name, body.rating, body.note)
         research.observer.feedback_given(body.rating)
         return {"id": str(feedback_id)}
 
@@ -351,6 +364,15 @@ async def stream(
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def remember(research: Research, trace: str, who: Principal, scope: Any, kind: str) -> None:
+    """Record who this answer is for. If that cannot be written, the answer is still given, and feedback on it
+    will be refused, which is the safe side of the failure."""
+    try:
+        await research.catalog.record_trace(trace, who.name, sorted(scope.collection_ids), kind)
+    except Exception:
+        log.warning("the owner of an answer could not be recorded", exc_info=True)
 
 
 async def _usable(research: Research, who: Principal) -> set[UUID]:

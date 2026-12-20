@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
 
-from rag_engine.adapters.postgres.catalog import CollectionInfo, DocumentInfo
+from rag_engine.adapters.postgres.catalog import AnswerTrace, CollectionInfo, DocumentInfo
 from rag_engine.apps.api import create_app
 from rag_engine.apps.config import Settings
 from rag_engine.apps.principals import Directory, Principal, RateLimiter, Role, token_digest
@@ -54,8 +54,19 @@ class FakeCatalog:
     async def recent_feedback(self, limit: int) -> list[dict[str, Any]]:
         return [{"trace_id": "t1", "rating": "wrong", "note": "off by one", "created_at": NOW}][:limit]
 
-    async def add_feedback(self, trace_id: str, rating: str, note: str) -> UUID:
-        self.last = (trace_id, rating, note)
+    traces: dict[str, AnswerTrace]
+
+    async def record_trace(self, trace_id: str, principal: str, collection_ids: Any, kind: str) -> None:
+        if not hasattr(self, "traces"):
+            self.traces = {}
+        self.traces.setdefault(trace_id, AnswerTrace(principal, frozenset(collection_ids)))
+
+    async def trace_of(self, trace_id: str) -> AnswerTrace | None:
+        return getattr(self, "traces", {}).get(trace_id)
+
+    async def add_feedback(self, trace_id: str, principal: str, rating: str, note: str) -> UUID:
+        self.last = (trace_id, principal, rating, note)
+        self.given = [*getattr(self, "given", []), self.last]
         return UUID(int=77)
 
 
@@ -138,7 +149,7 @@ class FakeResearch:
         documents: list[UUID] | None = None,
         allowed: frozenset[str] | None = None,
     ) -> AccessScope:
-        known = {"papers": COLLECTION, "secret": SECRET}
+        known = {c.name: c.id for c in await self.catalog.collections()}  # as the real one: from the catalog
         usable = {n: i for n, i in known.items() if allowed is None or n in allowed}
         if collection is not None and collection not in usable:
             raise NotFoundError("there is no such collection")
@@ -238,7 +249,8 @@ def test_an_answer_has_claims_citations_and_a_trace_the_feedback_can_use() -> No
     assert body["citations"][0]["chunk_id"] == "c1"
     assert body["numbers_caution"] is False
     assert feedback.status_code == 201
-    assert research.catalog.last == (trace, "wrong", "number off")
+    # the single configured token is the administrator, and the rating is stored under that name
+    assert research.catalog.last == (trace, "admin", "wrong", "number off")
 
 
 def test_a_rating_must_be_one_of_the_known_ones() -> None:
@@ -439,6 +451,7 @@ def build_for_principals(tmp_path: Any, **limits: Any) -> tuple[FastAPI, dict[st
     research = FakeResearch(TwoCollections(), FakeRetriever(), FakeAnswers())
     settings = Settings(principals_file=file, limits=Limits(**limits))
     app = create_app(settings, [], research=research)  # type: ignore[arg-type]
+    app.state.research_for_tests = research  # so a test can look inside the fake
     return app, {n: {"authorization": f"Bearer {t}"} for n, t in tokens.items()}
 
 
@@ -474,9 +487,6 @@ def test_a_viewer_sees_only_her_collections_and_cannot_add_documents_or_read_fee
         out["feedback_viewer"] = (await client.get("/v1/feedback", headers=who["alice"])).status_code
         out["feedback_editor"] = (await client.get("/v1/feedback", headers=who["bob"])).status_code
         out["feedback_admin"] = (await client.get("/v1/feedback", headers=who["root"])).status_code
-        out["rate_feedback_viewer"] = (
-            await client.post("/v1/answers/t1/feedback", json={"rating": "helpful"}, headers=who["alice"])
-        ).status_code
         return out
 
     async def run() -> dict[str, Any]:
@@ -493,7 +503,6 @@ def test_a_viewer_sees_only_her_collections_and_cannot_add_documents_or_read_fee
     assert got["upload_viewer"] == 403
     assert got["upload_editor"] == 503  # allowed by role; the fake has no object store
     assert (got["feedback_viewer"], got["feedback_editor"], got["feedback_admin"]) == (403, 403, 200)
-    assert got["rate_feedback_viewer"] == 201
 
 
 def test_a_viewer_never_reads_a_passage_of_a_collection_she_may_not_use(tmp_path: Any) -> None:
@@ -577,3 +586,104 @@ def test_every_route_of_the_api_is_described_in_the_api_page() -> None:
     paths = {str(getattr(r, "path", "")) for r in app.routes if str(getattr(r, "path", "")).startswith("/v1")}
     missing = [p for p in sorted(paths) if p.replace("{collection_id}", "{id}") not in page]
     assert missing == [], f"routes missing from docs/reference/api.md: {missing}"
+
+
+def test_feedback_is_accepted_only_from_the_person_the_answer_was_made_for(tmp_path: Any) -> None:
+    """Positive, negative and cross-user cases. An unguessable trace id is not the check; the owner is."""
+    app, who = build_for_principals(tmp_path)
+
+    async def ask(client: httpx.AsyncClient, name: str, **body: Any) -> str:
+        response = await client.post("/v1/answers", json={"question": "what?", **body}, headers=who[name])
+        assert response.status_code == 200, response.text
+        return str(response.headers["x-trace-id"])
+
+    async def rate(
+        client: httpx.AsyncClient, name: str, trace: str, rating: str = "helpful"
+    ) -> httpx.Response:
+        return await client.post(f"/v1/answers/{trace}/feedback", json={"rating": rating}, headers=who[name])
+
+    async def scenario(client: httpx.AsyncClient) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        alice_trace = await ask(client, "alice")
+        bob_trace = await ask(client, "bob")
+        out["owner"] = (await rate(client, "alice", alice_trace)).status_code  # her own answer
+        out["owner_again"] = (
+            await rate(client, "alice", alice_trace, "wrong")
+        ).status_code  # may change her mind
+        out["other_user"] = await rate(client, "bob", alice_trace)  # an editor, not the owner
+        out["admin_other"] = await rate(client, "root", alice_trace)  # not even an administrator
+        out["viewer_on_editor"] = await rate(client, "alice", bob_trace)
+        out["unknown"] = await rate(client, "alice", "00000000-0000-0000-0000-000000000000")
+        out["anonymous"] = (
+            await client.post(f"/v1/answers/{alice_trace}/feedback", json={"rating": "helpful"})
+        ).status_code
+        out["too_long"] = (await rate(client, "alice", "x" * 101)).status_code
+        out["admin_own"] = (await rate(client, "root", await ask(client, "root"))).status_code
+        return out
+
+    async def run() -> dict[str, Any]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await scenario(client)
+
+    got = asyncio.run(run())
+    assert (got["owner"], got["owner_again"], got["admin_own"]) == (201, 201, 201)
+    assert got["anonymous"] == 401
+    # Someone else's answer, an administrator's attempt, a missing answer: the very same response
+    refusals = [got[k] for k in ("other_user", "admin_other", "viewer_on_editor", "unknown")]
+    assert [r.status_code for r in refusals] == [404, 404, 404, 404]
+    bodies = [{k: v for k, v in r.json().items() if k not in {"instance", "request_id"}} for r in refusals]
+    assert all(b == bodies[0] for b in bodies), "the refusals must not tell which case it was"
+    assert got["too_long"] == 404
+
+
+def test_feedback_stops_when_the_owner_loses_a_collection_the_answer_used(tmp_path: Any) -> None:
+    app, who = build_for_principals(tmp_path)
+    research = app.state.research_for_tests
+
+    async def scenario(client: httpx.AsyncClient) -> tuple[int, int]:
+        asked = await client.post(
+            "/v1/answers", json={"question": "what?"}, headers=who["bob"]
+        )  # all collections
+        trace = asked.headers["x-trace-id"]
+        before = await client.post(
+            f"/v1/answers/{trace}/feedback", json={"rating": "helpful"}, headers=who["bob"]
+        )
+        research.catalog.traces[trace] = AnswerTrace("bob", frozenset({COLLECTION, SECRET, UUID(int=999)}))
+        after = await client.post(
+            f"/v1/answers/{trace}/feedback", json={"rating": "helpful"}, headers=who["bob"]
+        )
+        return before.status_code, after.status_code
+
+    async def run() -> tuple[int, int]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await scenario(client)
+
+    assert asyncio.run(run()) == (201, 404)  # a collection that is not hers any more closes the answer
+
+
+def test_a_failure_to_record_the_owner_never_opens_feedback(tmp_path: Any) -> None:
+    app, who = build_for_principals(tmp_path)
+    research = app.state.research_for_tests
+
+    async def broken(*a: Any, **k: Any) -> None:
+        raise RuntimeError("the database is down")
+
+    research.catalog.record_trace = broken
+
+    async def scenario(client: httpx.AsyncClient) -> tuple[int, int]:
+        asked = await client.post("/v1/answers", json={"question": "what?"}, headers=who["alice"])
+        rated = await client.post(
+            f"/v1/answers/{asked.headers['x-trace-id']}/feedback",
+            json={"rating": "helpful"},
+            headers=who["alice"],
+        )
+        return asked.status_code, rated.status_code
+
+    async def run() -> tuple[int, int]:
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await scenario(client)
+
+    assert asyncio.run(run()) == (200, 404)  # the answer is given; a rating of it is not accepted
