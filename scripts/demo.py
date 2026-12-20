@@ -42,7 +42,7 @@ API_PORT = os.environ.get("RAG_API_PUBLISHED_PORT", "8000")
 
 
 def compose(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    command = ["docker", "compose", "--profile=app", *arguments]
+    command = ["docker", "compose", "--profile=app", "--profile=models", *arguments]  # models: the pipeline
     return subprocess.run(command, cwd=ROOT, check=check, text=True, timeout=3600)  # noqa: S603
 
 
