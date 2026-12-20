@@ -110,7 +110,10 @@ local-secrets: ## Create missing secret files for Docker Compose (never overwrit
 	$(UV_RUN) python scripts/local_secrets.py
 
 test-models: ## Test the Ollama adapter against a real local server and model (needs ollama and nomic-embed-text)
-	$(UV_RUN) pytest -m model
+	$(UV_RUN) pytest -m "model and not stack"
+
+test-security: ## Real-stack security: clients, isolation, hostile uploads, injection (needs Docker, ollama, the benchmark papers)
+	$(UV_RUN) pytest tests/integration/test_security_stack.py -m "stack and model"
 
 test-e2e: ## Real-browser acceptance against the running application (make demo first; needs uv sync --group e2e)
 	$(UV_RUN) pytest -m e2e tests/e2e
