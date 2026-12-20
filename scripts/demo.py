@@ -110,7 +110,7 @@ def up(papers: int) -> int:
     )
     # `migrate` runs once and exits. Waiting on it with `up --wait` can report a failure for a clean exit, so it is
     # run as its own command, whose exit status is the migration's.
-    compose("run", "--rm", "migrate")
+    compose("run", "--rm", "--build", "migrate")  # --build: the image the app runs is built from this tree
     asyncio.run(prepare_collection())
     compose("up", "--detach", "--wait", "--wait-timeout=300", "api", "pipeline")
     n, ok, failed = asyncio.run(counts())

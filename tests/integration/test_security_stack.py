@@ -80,6 +80,9 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
             ]
         )
     )
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
     environment = os.environ | {
         "COMPOSE_SECRETS_DIR": str(secrets_dir),
         "RAG_PRINCIPALS_PATH": str(principals),
@@ -89,6 +92,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
         "RAG_S3_PUBLISHED_PORT": PORTS["s3"],
         "RAG_OTLP_ENDPOINT": "",
         "RAG_TRACES_EXPORTER": "nop",
+        "BUILD_COMMIT": head,  # stamped into the image, and checked below: the suite must test THIS tree
     }
 
     def compose(*arguments: str) -> str:
@@ -126,9 +130,17 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
             "objectstore",
             "opensearch",
         )
-        compose("run", "--rm", "migrate")  # a one-shot service: waiting on it with `up --wait` races its exit
+        # The application image is built here from this working tree (a one-shot service: waiting on it with
+        # `up --wait` races its exit, so it runs on its own). Without --build the suite would test an old image.
+        compose("run", "--rm", "--build", "migrate")
         ids = asyncio.run(make_collections())
         compose("up", "--detach", "--wait", "--wait-timeout=300", "api", "pipeline")
+        running = httpx.get(
+            f"{BASE}/version", headers={"authorization": f"Bearer {tokens['root']}"}, timeout=30
+        )
+        assert running.json()["commit"] == head, (
+            "the running image is not this working tree: it was not rebuilt"
+        )
         yield {"tokens": tokens, "ids": ids, "compose": compose}
     finally:
         subprocess.run(
