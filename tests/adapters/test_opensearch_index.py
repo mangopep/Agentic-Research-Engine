@@ -338,3 +338,24 @@ async def test_a_search_is_bounded_and_refuses_a_bad_question_or_vector() -> Non
         await store.vector(scope, (0.1, 0.2), 5)  # the model has 3 dimensions
     with pytest.raises(InvalidInputError):
         await store.vector(scope, (0.1, 0.2, 0.3), 0)
+
+
+@sync
+async def test_readiness_asks_a_question_the_read_only_account_may_ask() -> None:
+    """The health page said "unavailable" while answers were given: it looked up the alias, which the searcher's
+    role (read, nothing more) refuses with a 403. Counting what the alias holds is a read."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if "_alias" in request.url.path:
+            return httpx.Response(403, json={"error": "no permissions for [indices:admin/aliases/get]"})
+        return ok({"count": 12})
+
+    assert await index(Server(handler)).readable() is True
+    assert not any("_alias" in path for path in seen), "readiness must not need alias metadata"
+
+    def missing(request: httpx.Request) -> httpx.Response:
+        return ok(status=404)
+
+    assert await index(Server(missing)).readable() is False  # no index yet: not ready, and not an error

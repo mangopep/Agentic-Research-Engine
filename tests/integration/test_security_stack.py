@@ -467,6 +467,23 @@ def test_errors_say_nothing_about_the_inside(client: Client) -> None:
         assert "root:x" not in got.text
 
 
+def test_the_application_reports_itself_ready_and_the_fast_reranker_loads_in_the_hardened_container(
+    client: Client,
+) -> None:
+    """Found on the demo stack: the health page said answering was unavailable (the search account was asked
+    for alias metadata it may not read) while answers were given, and the fast reranker never loaded (the hub
+    client wrote to a read-only home folder), so every question waited for its limit and fell back."""
+    deadline = time.monotonic() + 600
+    status: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        status = client.call("root", "GET", "/v1/system/status").json()
+        if status.get("rerank", {}).get("fast") == "ready":
+            break
+        time.sleep(5)
+    assert status["answering"] == "ready", status.get("checks")
+    assert status["rerank"]["fast"] == "ready", f"the fast reranker did not load: {status['rerank']}"
+
+
 # The two tests below come last, in this order. Every failed sign-in counts against the address (20 in a minute,
 # then the address is paused whatever token it presents), and every test here comes from one address.
 

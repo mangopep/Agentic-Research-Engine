@@ -222,7 +222,8 @@ class Research:
         if self.missing or self._chat is None or self._index is None:
             raise DependencyUnavailableError("; ".join(self.missing) or "not started")
         await self._chat.identity(self._settings.chat_model)
-        await self._index.current()
+        if not await self._index.readable():  # with the search account, which may only read
+            raise DependencyUnavailableError("the search index has no passages yet")
 
     async def close(self) -> None:
         for closer in (self._chat, self._provider, self._index):

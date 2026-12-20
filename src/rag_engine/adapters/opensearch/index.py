@@ -169,6 +169,13 @@ class OpenSearchIndex:
             )
         return names[0]
 
+    async def readable(self) -> bool:
+        """Whether the search alias answers a search. The question-answering account may read the chunk
+        indexes and nothing more, and looking up an alias is a different permission (it answered 403, and the
+        health page said "unavailable" while answers were being given). A count is a read."""
+        status, _ = await self._call("GET", f"/{quote(self._config.alias)}/_count", None, allow={404})
+        return status != 404
+
     async def _meta(self, index: str) -> dict[str, Any]:
         _, body = await self._call("GET", f"/{quote(index)}/_mapping", None)
         return dict(body.get(index, {}).get("mappings", {}).get("_meta", {}))

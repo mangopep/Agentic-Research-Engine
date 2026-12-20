@@ -196,6 +196,12 @@ services:
       RAG_LANGFUSE_PUBLIC_KEY: ${RAG_LANGFUSE_PUBLIC_KEY:-}
       RAG_LANGFUSE_SECRET_KEY: ${RAG_LANGFUSE_SECRET_KEY:-}
       RAG_RERANK_CACHE_DIR: /models # the Quick reranker's model, fetched once on first start
+      # The container's own files are read-only and its home is not writable; only /tmp and /models are. The hub
+      # client's fast transfer engine (xet) writes its logs and cache to the home folder and fails there, which
+      # left the Quick reranker unable to load while every request waited for its time limit. Plain downloads
+      # are used instead (every file is checked against a pinned hash anyway), with the hub's state on the volume.
+      HF_HUB_DISABLE_XET: "1"
+      HF_HOME: /models/hf
       RAG_PRINCIPALS_FILE: /run/principals.json # named clients with roles; none by default (see docs/production/security.md)
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
