@@ -90,7 +90,7 @@ class OllamaEmbeddings:
             base_url=_base_url(base_url),
             timeout=httpx.Timeout(read_timeout, connect=connect_timeout),
             follow_redirects=False,
-            limits=httpx.Limits(max_connections=max(1, max_concurrent) + 1),
+            limits=limits_for(max_concurrent),
         )
         try:
             digest = await cls._digest(http, name)
@@ -150,6 +150,13 @@ class OllamaEmbeddings:
     @staticmethod
     async def _post(client: httpx.AsyncClient, path: str, body: dict[str, Any]) -> dict[str, Any]:
         return await _request(client, "POST", path, body)
+
+
+def limits_for(max_concurrent: int) -> httpx.Limits:
+    """No connection is kept for reuse. The server is on this machine, often behind a container's host proxy;
+    when it restarts, that proxy can keep the old connection open, and a request written to it is never
+    answered until the read timeout. A new connection costs milliseconds against calls that take seconds."""
+    return httpx.Limits(max_connections=max(1, max_concurrent) + 1, max_keepalive_connections=0)
 
 
 async def _request(

@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 
-from rag_engine.adapters.ollama import _base_url, _request
+from rag_engine.adapters.ollama import _base_url, _request, limits_for
 from rag_engine.engine.core.chat import MAX_TOKENS_LIMIT, ChatMessage, Completion
 from rag_engine.engine.core.errors import (
     DependencyFailedError,
@@ -54,7 +54,7 @@ class OllamaChat:
             base_url=_base_url(base_url),
             timeout=httpx.Timeout(read_timeout, connect=connect_timeout),
             follow_redirects=False,
-            limits=httpx.Limits(max_connections=max(1, max_concurrent) + 1),
+            limits=limits_for(max_concurrent),
         )
         self._identities: dict[str, str] = {}
 
