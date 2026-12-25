@@ -43,6 +43,8 @@ def forget_uploaded(title: str, collection_id: str, headers: dict[str, str]) -> 
     leave its fixture in the corpus a person will test by hand. Best effort: it needs the local database, and an
     installation the tests can only reach over HTTP is left as it is."""
     import asyncio
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
     from uuid import UUID
 
     import httpx
@@ -64,6 +66,10 @@ def forget_uploaded(title: str, collection_id: str, headers: dict[str, str]) -> 
             finally:
                 await database.close()
 
-        asyncio.run(delete())
-    except Exception:
-        return
+        # The browser tests run inside an event loop (Playwright's synchronous API), where asyncio.run refuses to
+        # start; a thread of its own has none. Called here directly, its failure was swallowed and nothing was
+        # ever deleted.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(asyncio.run, delete()).result(timeout=60)
+    except Exception as error:  # cleanup must never turn a result into an error, but it must say so
+        print(f"could not remove {title!r} after the test: {type(error).__name__}: {error}", file=sys.stderr)
